@@ -102,13 +102,14 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
   // Paginated server search (dashboard list). Runtime status/tool-name
   // matching is merged in Rust; page is 1-based like the dashboard list.
   if (p === 'servers/search' && m === 'POST') {
-    const b = body as { search?: string; typeFilter?: string; statusFilter?: string; page?: number; pageSize?: number } | null;
+    const b = body as { search?: string; typeFilter?: string; statusFilter?: string; tag?: string; page?: number; pageSize?: number } | null;
     return {
       command: 'search_servers',
       args: {
         search: b?.search ?? '',
         typeFilter: b?.typeFilter ?? 'custom',
         statusFilter: b?.statusFilter ?? 'all',
+        tag: b?.tag ?? '',
         page: b?.page ?? 1,
         pageSize: b?.pageSize ?? 10,
       },

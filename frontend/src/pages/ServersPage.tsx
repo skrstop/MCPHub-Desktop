@@ -1,6 +1,6 @@
 import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, RefreshCw, Search, Upload, FileCode, AlertCircle, X, Loader2, Sparkles, SlidersHorizontal } from 'lucide-react';
 import { Server } from '@/types';
 import ServerCard from '@/components/ServerCard';
@@ -21,8 +21,15 @@ import { buildSmartSearchScopes } from '@/utils/smartSearchScope';
 import { isTauri } from '@/utils/tauriClient';
 import { useCostData } from '@/hooks/useCostData';
 import { serverCostRevision } from '@/utils/costRevision';
-import { selectServerPage, getServerFilterCounts, type ServerFilter } from '@/utils/serverFilters';
+import { selectServerPage, getServerFilterCounts, filterServers, type ServerFilter } from '@/utils/serverFilters';
 import { resolveDuplicateResponse } from '@/utils/serverDuplicate';
+import {
+  buildTagFilterOptions,
+  getServerTagOptions,
+  serverHasTag,
+  shouldClearTagFilter,
+  tagKey,
+} from '@/utils/serverTags';
 
 const ServersPage: React.FC = () => {
   const { t } = useTranslation();
@@ -47,6 +54,7 @@ const ServersPage: React.FC = () => {
     handleServerReinstall,
     handleServerOAuthDisconnect,
     triggerRefresh,
+    hasLoadedServers,
   } = useServerData({ refreshOnMount: true });
 
   // Memoized: the revision serializes every server's full tool schemas —
@@ -84,6 +92,24 @@ const ServersPage: React.FC = () => {
   const [showSmartRoutingSettings, setShowSmartRoutingSettings] = useState(false);
   const [filter, setFilter] = useState<ServerFilter>('all');
   const [search, setSearch] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tagFilter = tagKey(searchParams.get('tag') ?? '');
+  const setTagFilter = useCallback(
+    (value: string) =>
+      setSearchParams(
+        (previous) => {
+          const next = new URLSearchParams(previous);
+          if (value) {
+            next.set('tag', value);
+          } else {
+            next.delete('tag');
+          }
+          return next;
+        },
+        { replace: true },
+      ),
+    [setSearchParams],
+  );
   // Server-type filter: 'custom' (default) hides builtin servers, 'builtin'
   // shows only them, 'all' shows both. Builtin servers (RAG) are virtual.
   const [typeFilter, setTypeFilter] = useState<'custom' | 'builtin' | 'all'>('custom');
@@ -96,6 +122,24 @@ const ServersPage: React.FC = () => {
   }, [allServers, typeFilter]);
 
   const counts = useMemo(() => getServerFilterCounts(typeFilteredServers), [typeFilteredServers]);
+  const tabCounts = useMemo(
+    () =>
+      tagFilter
+        ? getServerFilterCounts(typeFilteredServers.filter((server) => serverHasTag(server, tagFilter)))
+        : counts,
+    [typeFilteredServers, tagFilter, counts],
+  );
+  const tagOptions = useMemo(
+    () => buildTagFilterOptions(filterServers(typeFilteredServers, filter), typeFilteredServers, tagFilter),
+    [typeFilteredServers, filter, tagFilter],
+  );
+  const allTagOptions = useMemo(() => getServerTagOptions(allServers), [allServers]);
+
+  useEffect(() => {
+    if (shouldClearTagFilter(tagFilter, hasLoadedServers, allTagOptions)) {
+      setTagFilter('');
+    }
+  }, [hasLoadedServers, allTagOptions, tagFilter, setTagFilter]);
 
   // Whether any npx/uvx stdio server exists — gates the "stdio update check"
   // button (only package-manager-backed stdio servers have a registry to check).
@@ -131,6 +175,7 @@ const ServersPage: React.FC = () => {
           search: search.trim(),
           typeFilter,
           statusFilter: filter,
+          tag: tagFilter,
           page: currentPage,
           pageSize: serversPerPage,
         });
@@ -144,12 +189,12 @@ const ServersPage: React.FC = () => {
       }
     }, 250);
     return () => clearTimeout(timer);
-  }, [searchActive, search, filter, typeFilter, currentPage, serversPerPage]);
+  }, [searchActive, search, filter, typeFilter, tagFilter, currentPage, serversPerPage]);
 
   // Client-side path (empty search): full list filter + pagination, fed by polling.
   const { servers: clientVisibleServers, pagination: clientPagination } = useMemo(
-    () => selectServerPage(typeFilteredServers, filter, search, currentPage, serversPerPage),
-    [typeFilteredServers, filter, search, currentPage, serversPerPage],
+    () => selectServerPage(typeFilteredServers, filter, search, currentPage, serversPerPage, tagFilter),
+    [typeFilteredServers, filter, search, currentPage, serversPerPage, tagFilter],
   );
 
   const visibleServers = searchActive ? serverPageItems : clientVisibleServers;
@@ -387,10 +432,10 @@ const ServersPage: React.FC = () => {
         >
           {(
             [
-              ['all', t('common.all') || 'All', counts.all],
-              ['online', t('status.online'), counts.online],
-              ['issues', t('common.inactive') || 'Issues', counts.issues],
-              ['disabled', t('pages.dashboard.disabledServers') || 'Disabled', counts.disabled],
+              ['all', t('common.all') || 'All', tabCounts.all],
+              ['online', t('status.online'), tabCounts.online],
+              ['issues', t('common.inactive') || 'Issues', tabCounts.issues],
+              ['disabled', t('pages.dashboard.disabledServers') || 'Disabled', tabCounts.disabled],
             ] as [ServerFilter, string, number][]
           ).map(([k, l, n]) => (
             <button
@@ -412,6 +457,28 @@ const ServersPage: React.FC = () => {
             </button>
           ))}
         </div>
+
+        {allTagOptions.length > 0 && (
+          <select
+            value={tagFilter}
+            onChange={(e) => setTagFilter(e.target.value)}
+            aria-label={t('server.tagFilter')}
+            className="hub-card px-2 text-[12px] outline-none"
+            style={{
+              height: 30,
+              maxWidth: 200,
+              background: 'var(--hub-surface)',
+              color: tagFilter ? 'var(--hub-ink)' : 'var(--hub-ink-3)',
+            }}
+          >
+            <option value="">{t('server.allTags')}</option>
+            {tagOptions.map(({ value, label, count }) => (
+              <option key={value} value={value}>
+                {label} ({count})
+              </option>
+            ))}
+          </select>
+        )}
 
         <div
           className="hub-card flex items-center gap-2 px-2.5 flex-1"

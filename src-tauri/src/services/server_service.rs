@@ -30,7 +30,7 @@ fn encode_server_type(t: &ServerType) -> &'static str {
 
 pub async fn list_all_enabled() -> Result<Vec<ServerConfig>> {
     let rows = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, enabled
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, enabled
          FROM servers WHERE enabled = 1",
     )
     .fetch_all(db::pool())
@@ -40,7 +40,7 @@ pub async fn list_all_enabled() -> Result<Vec<ServerConfig>> {
 
 pub async fn list_all() -> Result<Vec<ServerConfig>> {
     let rows = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, enabled
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, enabled
          FROM servers ORDER BY name",
     )
     .fetch_all(db::pool())
@@ -56,7 +56,7 @@ pub async fn search_configs(search_key: &str) -> Result<Vec<ServerConfig>> {
     let key = search_key.trim();
     if key.is_empty() {
         let rows = sqlx::query(
-            "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, enabled \
+            "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, enabled \
              FROM servers ORDER BY name",
         )
         .fetch_all(db::pool())
@@ -78,7 +78,7 @@ pub async fn search_configs(search_key: &str) -> Result<Vec<ServerConfig>> {
             let counts: std::collections::HashMap<String, i64> =
                 weighted.into_iter().collect();
             let all = sqlx::query(
-                "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, enabled \
+                "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, enabled \
                  FROM servers ORDER BY name",
             )
             .fetch_all(db::pool())
@@ -111,11 +111,13 @@ async fn like_search(key: &str) -> Result<Vec<ServerConfig>> {
             .replace('_', "\\_")
     );
     let rows = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, enabled \
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, enabled \
          FROM servers \
          WHERE LOWER(name) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(description, '')) LIKE ? ESCAPE '\\' \
+         OR LOWER(COALESCE(tags, '[]')) LIKE ? ESCAPE '\\' \
          ORDER BY name",
     )
+    .bind(&pattern)
     .bind(&pattern)
     .bind(&pattern)
     .fetch_all(db::pool())
@@ -125,7 +127,7 @@ async fn like_search(key: &str) -> Result<Vec<ServerConfig>> {
 
 pub async fn get_by_name(name: &str) -> Result<Option<ServerConfig>> {
     let row = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, enabled
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, enabled
          FROM servers WHERE name = ?",
     )
     .bind(name)
@@ -193,10 +195,30 @@ fn validate_protocol_negotiation(cfg: &ServerConfig) -> Result<()> {
 }
 
 /// servers 的 FTS 可搜索文本（P3：多字段单空格拼接）：name + description
-fn server_fts_text(name: &str, description: Option<&str>) -> String {
-    match description {
+fn server_fts_text(name: &str, description: Option<&str>, tags: Option<&[String]>) -> String {
+    let mut text = match description {
         Some(d) if !d.is_empty() => format!("{name} {d}"),
         _ => name.to_string(),
+    };
+    if let Some(tags) = tags {
+        for tag in tags {
+            text.push(' ');
+            text.push_str(tag);
+        }
+    }
+    text
+}
+
+/// Serialize tags for the `tags` column (JSON array) after normalization.
+/// Returns the normalized list so the FTS text stays consistent with the
+/// persisted column (same normalization, single source of truth).
+fn tags_normalized_json(cfg: &ServerConfig) -> Result<Option<Vec<String>>> {
+    match &cfg.tags {
+        None => Ok(None),
+        Some(values) => match crate::models::server::normalize_tags(values) {
+            Ok(tags) => Ok(tags),
+            Err(e) => Err(anyhow!(e)),
+        },
     }
 }
 
@@ -229,18 +251,20 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {
         .as_ref()
         .map(serde_json::to_string)
         .transpose()?;
+    let tags = tags_normalized_json(cfg)?;
+    let tags_json = tags.as_ref().map(|t| serde_json::to_string(t)).transpose()?;
     let server_type = encode_server_type(&cfg.server_type);
     let enabled = cfg.enabled as i64;
     let per_session_client = cfg.per_session_client.unwrap_or(false) as i64;
     let start_on_demand = cfg.start_on_demand.unwrap_or(false) as i64;
     let idle_timeout_ms = cfg.idle_timeout_ms.unwrap_or(0) as i64;
 
-    let fts_text = server_fts_text(&cfg.name, cfg.description.as_deref());
+    let fts_text = server_fts_text(&cfg.name, cfg.description.as_deref(), tags.as_deref());
 
     let mut tx = db::pool().begin().await?;
     sqlx::query(
-        "INSERT INTO servers (id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, enabled)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO servers (id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, enabled)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&cfg.name)
@@ -262,6 +286,7 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {
     .bind(&cfg.protocol_negotiation)
     .bind(&passthrough_headers)
     .bind(&oauth)
+    .bind(&tags_json)
     .bind(enabled)
     .execute(&mut *tx)
     .await
@@ -320,18 +345,20 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
         .as_ref()
         .map(serde_json::to_string)
         .transpose()?;
+    let tags = tags_normalized_json(cfg)?;
+    let tags_json = tags.as_ref().map(|t| serde_json::to_string(t)).transpose()?;
     let server_type = encode_server_type(&cfg.server_type);
     let enabled = cfg.enabled as i64;
     let per_session_client = cfg.per_session_client.unwrap_or(false) as i64;
     let start_on_demand = cfg.start_on_demand.unwrap_or(false) as i64;
     let idle_timeout_ms = cfg.idle_timeout_ms.unwrap_or(0) as i64;
 
-    let fts_text = server_fts_text(&cfg.name, cfg.description.as_deref());
+    let fts_text = server_fts_text(&cfg.name, cfg.description.as_deref(), tags.as_deref());
 
     let mut tx = db::pool().begin().await?;
     let result = sqlx::query(
         "UPDATE servers SET name=?, server_type=?, description=?, command=?, args=?, env=?, url=?,
-         headers=?, options=?, openapi=?, per_session_client=?, start_on_demand=?, idle_timeout_ms=?, proxy=?, enable_keep_alive=?, keep_alive_interval=?, protocol_negotiation=?, passthrough_headers=?, oauth=?, enabled=?, updated_at=datetime('now') WHERE name=?",
+         headers=?, options=?, openapi=?, per_session_client=?, start_on_demand=?, idle_timeout_ms=?, proxy=?, enable_keep_alive=?, keep_alive_interval=?, protocol_negotiation=?, passthrough_headers=?, oauth=?, tags=?, enabled=?, updated_at=datetime('now') WHERE name=?",
     )
     .bind(&cfg.name)
     .bind(server_type)
@@ -352,6 +379,7 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
     .bind(&cfg.protocol_negotiation)
     .bind(&passthrough_headers)
     .bind(&oauth)
+    .bind(&tags_json)
     .bind(enabled)
     .bind(name)
     .execute(&mut *tx)
@@ -718,6 +746,18 @@ fn map_row(r: sqlx::sqlite::SqliteRow) -> Result<ServerConfig> {
         .as_deref()
         .map(serde_json::from_str)
         .transpose()?;
+    // Defensive read (origin readStoredServerTags parity): one row of bad
+    // JSON must not make every server vanish from all lists.
+    let tags: Option<Vec<String>> = r
+        .try_get::<Option<String>, _>("tags")?
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|e| {
+            log::warn!("[servers] invalid tags column value ({}), treated as untagged", e);
+        })
+        .ok()
+        .flatten();
     Ok(ServerConfig {
         id: r.try_get("id")?,
         name: r.try_get("name")?,
@@ -736,6 +776,7 @@ fn map_row(r: sqlx::sqlite::SqliteRow) -> Result<ServerConfig> {
         protocol_negotiation,
         passthrough_headers,
         oauth,
+        tags,
         per_session_client: Some(r.try_get::<i64, _>("per_session_client")? != 0),
         start_on_demand: Some(r.try_get::<i64, _>("start_on_demand")? != 0),
         idle_timeout_ms: {
@@ -769,6 +810,7 @@ mod protocol_negotiation_tests {
             protocol_negotiation: mode.map(|s| s.to_string()),
             passthrough_headers: None,
             oauth: None,
+            tags: None,
             per_session_client: None,
             start_on_demand: None,
             idle_timeout_ms: None,

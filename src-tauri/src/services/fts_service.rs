@@ -757,7 +757,11 @@ const REBUILD_TABLES: [FtsTable; 5] = [
 impl FtsTable {
     pub fn text_columns(self) -> &'static [&'static str] {
         match self {
-            FtsTable::Servers => &["name", "description"],
+            // `tags`（origin #1507）：JSON 字符串数组，分词器剥离括号/引号后
+            // 与写路径 server_fts_text 的空格拼接产生相同 token——缺了它，
+            // rebuild_all 每次启动都会把 create/update 写入的标签从索引抹掉
+            //（Round 10 复核发现）。非敏感列，可安全索引。
+            FtsTable::Servers => &["name", "description", "tags"],
             FtsTable::Groups => &["name", "description"],
             FtsTable::RagDocs => &["name"],
             FtsTable::Skills => &["dir_name", "name", "description"],

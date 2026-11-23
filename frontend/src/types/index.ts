@@ -674,6 +674,7 @@ export interface ServerConfig {
   id?: string;
   type?: 'stdio' | 'sse' | 'streamable-http' | 'openapi' | 'builtin';
   description?: string;
+  tags?: string[];
   url?: string;
   command?: string;
   args?: string[];
@@ -847,6 +848,7 @@ export interface EnvVar {
 export interface ServerFormData {
   name: string;
   description?: string;
+  tags?: string[];
   url: string;
   command: string;
   arguments: string;

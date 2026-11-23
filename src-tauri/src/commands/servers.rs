@@ -54,15 +54,30 @@ pub async fn list_servers(session: tauri::State<'_, SessionState>) -> Result<Vec
     Ok(result)
 }
 
+/// Tag filter predicate (origin #1507): empty key matches everything;
+/// otherwise case-insensitive exact match against the server's tag list.
+/// Servers without tags never match a non-empty key.
+fn server_matches_tag(cfg: &ServerConfig, tag: &str) -> bool {
+    let tag_key = tag.trim().to_lowercase();
+    if tag_key.is_empty() {
+        return true;
+    }
+    cfg.tags
+        .as_ref()
+        .map(|tags| tags.iter().any(|t| t.trim().to_lowercase() == tag_key))
+        .unwrap_or(false)
+}
+
 /// Paginated server search for the dashboard list. SQL does the name/description
 /// substring prefilter (`ORDER BY name` served by the UNIQUE index); runtime-only
 /// fields (connection status, live tool names) are merged in Rust for the
 /// candidates. The search haystack keeps the previous client-side behavior:
-/// name + description + tool names.
+/// name + description + tags + tool names.
 ///
 /// `search` empty = match all. `type_filter`: "custom" (exclude builtin) |
 /// "builtin" (only builtin) | "all". `status_filter`: "all" | "online" |
 /// "issues" | "disabled" — these depend on runtime state, applied in Rust.
+/// `tag`: case-insensitive exact tag match (origin #1507), empty = match all.
 /// `page` is 1-based (matches the dashboard's pagination).
 #[tauri::command]
 pub async fn search_servers(
@@ -70,6 +85,7 @@ pub async fn search_servers(
     search: String,
     type_filter: String,
     status_filter: String,
+    tag: String,
     page: u32,
     page_size: u32,
 ) -> Result<ServerPage, String> {
@@ -109,9 +125,10 @@ pub async fn search_servers(
         // → 稳定排序保持 name 序不变；工具名候选计数较小 → 排在名称命中之后）
         for cfg in &candidates {
             let hay = format!(
-                "{} {}",
+                "{} {} {}",
                 cfg.name,
-                cfg.description.as_deref().unwrap_or("")
+                cfg.description.as_deref().unwrap_or(""),
+                cfg.tags.as_ref().map(|t| t.join(" ")).unwrap_or_default()
             )
             .to_lowercase();
             counts.insert(
@@ -220,6 +237,9 @@ pub async fn search_servers(
             "issues" => !i.status.connected && i.config.enabled,
             _ => true,
         })
+        // Tag filter (origin #1507): case-insensitive exact tag match; the
+        // builtin RAG server carries no tags and is excluded when one is set.
+        .filter(|i| server_matches_tag(&i.config, &tag))
         .collect();
 
     let total = filtered.len() as u64;
@@ -496,6 +516,9 @@ fn to_connection_relevant(cfg: &ServerConfig) -> serde_json::Value {
         "id",
         "name",
         "description",
+        // Tags (origin #1507) are purely organizational: editing them must NOT
+        // force a reconnect (matches origin's comparable() which strips tags).
+        "tags",
         // visibility/owner/sharedWithUsers are access metadata (desktop keeps
         // them off the Rust model anyway); a change must NOT force a reconnect.
     ] {
@@ -1060,5 +1083,41 @@ mod connection_relevance_tests {
 
         let cmd_changed = cfg_from(json!({"description": "old", "command": "uvx"}));
         assert!(has_connection_relevant_change(&prev, &cmd_changed));
+    }
+}
+
+#[cfg(test)]
+mod tag_filter_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn cfg_with_tags(tags: Option<Vec<String>>) -> ServerConfig {
+        serde_json::from_value(json!({
+            "name": "s1",
+            "serverType": "stdio",
+            "command": "npx",
+            "tags": tags,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn empty_key_matches_everything() {
+        assert!(server_matches_tag(&cfg_with_tags(None), ""));
+        assert!(server_matches_tag(&cfg_with_tags(Some(vec!["a".into()])), ""));
+    }
+
+    #[test]
+    fn case_insensitive_exact_match() {
+        let cfg = cfg_with_tags(Some(vec!["Frontend".into(), "data-etl".into()]));
+        assert!(server_matches_tag(&cfg, "frontend"));
+        assert!(server_matches_tag(&cfg, "DATA-ETL"));
+        assert!(!server_matches_tag(&cfg, "front"));
+        assert!(!server_matches_tag(&cfg, "backend"));
+    }
+
+    #[test]
+    fn untagged_server_never_matches_non_empty_key() {
+        assert!(!server_matches_tag(&cfg_with_tags(None), "frontend"));
     }
 }

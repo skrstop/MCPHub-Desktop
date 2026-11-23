@@ -2485,6 +2485,7 @@ pub async fn builtin_server_info() -> Option<crate::models::server::ServerInfo> 
             protocol_negotiation: None,
             passthrough_headers: None,
             oauth: None,
+            tags: None,
             enabled: true,
         },
         status: ServerStatus {

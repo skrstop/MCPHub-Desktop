@@ -13,13 +13,15 @@
 
 ## 项目简介
 
-**MCPHub Desktop** 是一款基于 [Tauri 2](https://tauri.app/) 构建的**本地优先（Local-first）**桌面客户端，用于在个人电脑上统一管理 MCP（Model Context Protocol）服务器、**Skills**、**RAG 知识库**与**嵌入模型**。所有进程、配置、密钥与向量数据都运行/保存在用户自己的机器上，不依赖任何远端服务。
+**MCPHub Desktop** 是一款基于 [Tauri 2](https://tauri.app/) 构建的**本地优先（Local-first）**桌面客户端，用于在个人电脑上统一管理 MCP（Model Context Protocol）服务器、**Skills**、**RAG 知识库**、**本地模型（嵌入 + 决策）**与**智能路由**。所有进程、配置、密钥与向量数据都运行/保存在用户自己的机器上，不依赖任何远端服务。
 
-除 MCP 服务器聚合外，本项目面向个人用户重点扩展了三大本地能力：
+除 MCP 服务器聚合外，本项目面向个人用户重点扩展了五大本地能力：
 
 - **Skills 管理** —— 统一管理 AI Agent 的技能库，一键安装/导出到数十种 Agent。
 - **RAG 知识库** —— 本地文档自动分块、向量化、入库与混合检索，作为 Agent 的**本地长期记忆（Long-term Memory）**。
-- **嵌入模型管理** —— 多架构 GGUF 嵌入模型随包分发，本地推理、数据不出本机。
+- **本地模型管理** —— 多架构 GGUF 模型随包分发或按需下载（多下载源、进度/取消），本地推理、数据不出本机；涵盖**向量模型**（RAG 检索）与**决策模型**（结构化决策）两类，运行设备（GPU/CPU）独立可配。
+- **决策支持** —— 内置小型本地决策模型，经 `decision_decide` MCP 工具为 Agent 提供选项挑选、等级评分、真假判断等**结构化决策**能力。
+- **智能路由** —— 基于工具索引的混合检索（向量 + 关键词，支持中英互查），Agent 经 `$smart` 元工具按语义自动路由到最合适的服务器工具。
 
 > 💡 **本地长期记忆**：RAG 知识库让 AI Agent 拥有跨会话、可检索、可增删的长期记忆 —— 你上传的文档、笔记、代码、规范会被分块并向量化保存在本机，Agent 通过语义 + 关键词混合检索按需取用，不再受单次会话上下文窗口限制。所有向量数据**只存于你的电脑**，隐私可控、离线可用。
 
@@ -34,6 +36,9 @@
 - 本地统一查看、启停、调试、分组多个 MCP Server，进程由 Rust 托管。
 - 随包分发 Node / UV / Bun 运行时（见 [`src-tauri/runtimes/`](./src-tauri/runtimes)），装上即用、无需预装环境。
 - 支持分组、智能路由、Bearer Key 鉴权、OAuth/OIDC、活动日志。
+- **智能路由**：开启后内置服务器暴露 `$smart` 元工具（`smart_route_search` / `smart_route_describe` / `smart_route_call`），Agent 用自然语言描述需求即可语义检索并调用最合适的工具；索引按向量 + 关键词混合检索，**支持中英文互查**（中文查询可命中英文工具描述，反之亦然）。
+- **相关度搜索**：服务器管理页提供基于智能路由索引的检索对话框，支持 全部 / 分组 / 单个服务器 三级范围，展示带相关度评分的匹配结果（含低于阈值的匹配供判断）。
+- **MCP 工具语言**：内置工具（`rag_*`、`decision_decide`、`smart_route_*` 等）的描述与参数说明支持 7 种语言（跟随界面语言 / English / 中文 / Français / Türkçe / Tiếng Việt / Español），变更后自动重建智能路由索引。
 
 ### Skills 管理
 - 本地统一管理 **Skills 库**：导入（扫描已安装 Agent 的技能目录或手动指定文件夹）、卸载、查看，集中沉淀个人技能资产。
@@ -46,17 +51,26 @@
 - **语义化分块（策略模式）**：基于 [`text-splitter`](https://crates.io/crates/text-splitter) —— 普通文本走 Unicode 词/句边界，Markdown 走块/标题边界，源代码走 tree-sitter AST 边界（按扩展名自动分派）。
 - **分块参数模型自适应**：`chunk_size` / `chunk_overlap` 默认 "Auto"（按模型 `deploy.json` 推荐值取用，受模型上下文窗口钳制）；关闭 Auto 后可手动覆盖。
 - 支持查看任意文档的分片内容、按 Tag 过滤检索、文档删除时同步清理本地文件与向量。
+- **文件版本历史**：文档更新自动保留历史版本，可查看任意两版本的差异（diff）、回溯历史内容。
 - **文件查看可视化**：Markdown / 代码 / 纯文本按类型渲染（代码经 highlight.js 着色），搜索片段同样按类型高亮。
-- **MCP 工具暴露**：`rag_file_create` / `rag_file_update` / `rag_search` / `rag_get` / `rag_tag_search` 等工具经 MCP `tools/call` 暴露，Agent 可直接读写知识库 —— 即**把长期记忆当成可调用的工具**。
+- **MCP 工具暴露**：`rag_file_create` / `rag_file_update` / `rag_search` / `rag_get` / `rag_tag_search` / `rag_file_history_*` 等工具经 MCP `tools/call` 暴露，Agent 可直接读写知识库 —— 即**把长期记忆当成可调用的工具**。
 
-### 嵌入模型管理
+### 决策支持（Agent 结构化决策）
+- 内置小型本地决策模型（Julia-1、Laya-multilingual、Statim-multilingual-base、Jev-Style-0.8B，按精度/速度分档，随包分发或按需下载），本地推理、数据不出本机。
+- **`decision_decide` MCP 工具**：支持三种决策类型——`choice`（从候选选项中挑选）、`score`（按有序等级打分）、`noul`（真假陈述判断），输出每个选项的分数、概率与选中项；参数错误返回 -32602（MCP）/ 400（REST），客户端可区分「改参数」与「服务器错误」。
+- **请求历史**：决策历史按时间倒序分页展示（RAG 同款分页页脚，默认每页 10 条），支持详情查看、一键重试（使用当前所选模型重跑）、一键清空；全局定时清理（15 天保留 + 10 万行上限）。
+- **运行设备可配**：决策模型运行设备（自动/GPU/CPU）独立于向量模型设置，保存后热生效；macOS 走 Metal GPU，Linux/Windows 回退 CPU。
+- 工具描述明确声明能力边界：适合选项挑选/工具路由/相关度评分，不适合事实性、计算或知识类问题。
+
+### 本地模型管理（向量 + 决策）
 - 支持 GGUF（candle）后端，格式自动探测。
-- 已支持架构：Gemma3、Qwen3、nomic-bert-moe、LFM2、**modern-bert**（Granite Embedding 97M Multilingual R2 等）。
-- 模型随包分发或按需下载，GPU 优先（Metal / CUDA）、CPU 兜底。
-- 每个模型尺寸带 `deploy.json`：声明平台（GPU/CPU/AUTO）、描述、是否默认、非对称嵌入前缀、推荐分块尺寸。
+- 向量模型已支持架构：Gemma3、Qwen3、nomic-bert-moe、LFM2、**modern-bert**（Granite Embedding 97M Multilingual R2 等）、decoder_embed（F2LLM-v2-330M 等第三方模型）。
+- 决策模型：Julia-1（内置）、Laya-multilingual、Statim-multilingual-base、Jev-Style-0.8B（高精度档）。
+- 模型随包分发或按需下载（ModelScope / GitHub 多下载源、进度与取消），GPU 优先（Metal / CUDA）、CPU 兜底；向量与决策模型的运行设备相互独立。
+- 每个模型尺寸带 `deploy.json`：声明平台（GPU/CPU/AUTO）、多语言描述、是否默认、非对称嵌入前缀、推荐分块尺寸、下载源。
 
 ### 其他
-- 多语言界面（en / zh / fr / tr）、托盘常驻、自动更新、暗色模式同步。
+- 多语言界面（en / zh / fr / tr / vi / es）、托盘常驻、自动更新、暗色模式同步。
 - 鉴权密钥写入操作系统钥匙串（keyring）；数据存于本机 SQLite（`$APPDATA/mcphub.db`）。
 
 ## 与上游项目的定位差异
@@ -73,10 +87,10 @@
 | 鉴权 | JWT + bcrypt（环境变量配置） | JWT + bcrypt，密钥写入操作系统钥匙串（keyring 3） |
 | MCP 进程 | 由 Node 服务托管 | 由 Rust 进程托管，随包分发 Node/UV/Bun 运行时（见 [`src-tauri/runtimes/`](./src-tauri/runtimes)） |
 | 通信方式 | HTTP `/api/*` | Tauri `invoke`（前端 `fetchInterceptor` 透明转发） |
-| RAG / Skills / 嵌入模型 | 无 | 内置：Skills 一键分发 + RAG 知识库作本地长期记忆（GGUF 嵌入 + lancedb 向量库 + tree-sitter 分块 + MCP 工具暴露） |
+| RAG / Skills / 本地模型 / 决策支持 / 智能路由 | 无 | 内置：Skills 一键分发 + RAG 知识库作本地长期记忆（GGUF 嵌入 + lancedb 向量库 + tree-sitter 分块 + MCP 工具暴露）+ 决策支持（本地决策模型 + `decision_decide` 工具）+ 智能路由（$smart 元工具 + 混合检索） |
 | 安装与分发 | Docker / npm CLI | 平台原生安装包（dmg / msi / AppImage），支持自动更新 |
 
-本项目在**保留上游前端 UI 与交互**的前提下，将后端用 Rust + Tauri 重新实现，并扩展了 **Skills 管理、RAG 知识库（Agent 本地长期记忆）、嵌入模型管理** 三大本地能力，沉淀为面向个人用户的桌面客户端。
+本项目在**保留上游前端 UI 与交互**的前提下，将后端用 Rust + Tauri 重新实现，并扩展了 **Skills 管理、RAG 知识库（Agent 本地长期记忆）、本地模型管理（向量 + 决策）、决策支持、智能路由** 等本地能力，沉淀为面向个人用户的桌面客户端。
 
 ## 仓库结构
 
@@ -88,7 +102,7 @@ mcphub-desktop/
 ├── src-tauri/         # Tauri / Rust 后端
 │   ├── src/           #   Rust 源码（业务逻辑、MCP 管理、鉴权、SQLite、RAG、Skills 等）
 │   ├── migrations/    #   SQLite 迁移脚本
-│   ├── runtimes/      #   随包分发的本地运行时（Node / UV / Bun）+ 嵌入模型
+│   ├── runtimes/      #   随包分发的本地运行时（Node / UV / Bun）+ 本地模型（向量 / 决策）
 │   └── tauri.conf.json
 ├── locales/           # i18n 翻译文件（en / zh / fr / tr）
 ├── scripts/           # 构建辅助脚本（运行时下载、暗色模式同步等）

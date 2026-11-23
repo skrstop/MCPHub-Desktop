@@ -250,11 +250,43 @@ pub struct ServerConfig {
     /// connection-relevance comparison: endpoint/scope changes must reconnect.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth: Option<ServerOauthConfig>,
+    /// Server tags (origin #1507): normalized string array (trimmed, whitespace
+    /// collapsed, case-insensitively deduplicated, each ≤64 chars). NULL in DB
+    /// = untagged. Purely organizational — never connection-relevant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
     #[serde(default = "default_true")]
     pub enabled: bool,
 }
 
 fn default_true() -> bool { true }
+
+/// Maximum length of a single tag (origin #1507 `SERVER_TAG_MAX_LENGTH`).
+pub const SERVER_TAG_MAX_LENGTH: usize = 64;
+
+/// Normalize a tag list (origin #1507 `normalizeServerTags`): trim each entry,
+/// collapse internal whitespace, drop empties, dedupe case-insensitively, and
+/// reject entries longer than [`SERVER_TAG_MAX_LENGTH`]. An empty result
+/// normalizes to `None` (untagged).
+pub fn normalize_tags(values: &[String]) -> Result<Option<Vec<String>>, String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut tags: Vec<String> = Vec::new();
+    for raw in values {
+        let tag = raw.trim().split_whitespace().collect::<Vec<_>>().join(" ");
+        if tag.is_empty() {
+            continue;
+        }
+        if tag.encode_utf16().count() > SERVER_TAG_MAX_LENGTH {
+            // UTF-16 length matches origin's JS `String.length` semantics.
+            return Err(format!("tags must be at most {} characters", SERVER_TAG_MAX_LENGTH));
+        }
+        let key = tag.to_lowercase();
+        if seen.insert(key) {
+            tags.push(tag);
+        }
+    }
+    Ok(if tags.is_empty() { None } else { Some(tags) })
+}
 
 /// Runtime status of a connected MCP server
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -394,4 +426,47 @@ pub struct ServerPage {
     pub total: u64,
     pub page: u32,
     pub page_size: u32,
+}
+
+#[cfg(test)]
+mod tag_tests {
+    use super::*;
+
+    #[test]
+    fn normalize_trims_collapses_and_dedupes_case_insensitively() {
+        let out = normalize_tags(&[
+            "  Frontend ".into(),
+            "frontend".into(),
+            "".into(),
+            "   ".into(),
+            "data  etl".into(),
+        ])
+        .unwrap();
+        assert_eq!(out, Some(vec!["Frontend".into(), "data etl".into()]));
+    }
+
+    #[test]
+    fn empty_list_normalizes_to_none() {
+        assert_eq!(normalize_tags(&[]).unwrap(), None);
+        assert_eq!(normalize_tags(&["  ".into()]).unwrap(), None);
+    }
+
+    #[test]
+    fn overlong_tag_is_rejected() {
+        let long = "x".repeat(SERVER_TAG_MAX_LENGTH + 1);
+        assert!(normalize_tags(&[long]).is_err());
+        let ok = "x".repeat(SERVER_TAG_MAX_LENGTH);
+        assert!(normalize_tags(&[ok]).is_ok());
+    }
+
+    #[test]
+    fn serde_round_trip_omits_none() {
+        let cfg: ServerConfig = serde_json::from_str(r#"{"name":"s","type":"stdio"}"#).unwrap();
+        assert!(cfg.tags.is_none());
+        let json = serde_json::to_string(&cfg).unwrap();
+        assert!(!json.contains("tags"));
+        let cfg2: ServerConfig =
+            serde_json::from_str(r#"{"name":"s","type":"stdio","tags":["a","b"]}"#).unwrap();
+        assert_eq!(cfg2.tags, Some(vec!["a".to_string(), "b".to_string()]));
+    }
 }

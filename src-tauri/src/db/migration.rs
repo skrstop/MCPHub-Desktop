@@ -9,7 +9,7 @@ use anyhow::{anyhow, Result};
 use sqlx::{Row, SqlitePool};
 
 /// Current target schema version — bump this when adding new migrations.
-pub const TARGET_VERSION: i64 = 41;
+pub const TARGET_VERSION: i64 = 42;
 
 /// Check whether any migration is pending (schema version below target).
 /// Used by the pre-migration backup step in `db::initialize`.
@@ -284,6 +284,7 @@ async fn apply_migration(pool: &SqlitePool, version: i64) -> Result<()> {
         39 => migrate_v39(pool).await,
         40 => migrate_v40(pool).await,
         41 => migrate_v41(pool).await,
+        42 => migrate_v42(pool).await,
         _ => Err(anyhow!("Unknown migration version: {}", version)),
     }
 }
@@ -594,6 +595,24 @@ async fn migrate_v41(pool: &SqlitePool) -> Result<()> {
         log::info!("[db] migration v41: added decision_history.model column");
     } else {
         log::info!("[db] migration v41: decision_history.model already present, skipped");
+    }
+    Ok(())
+}
+
+/// v41 → v42 (origin #1507 parity): server tags. JSON string array on the
+/// servers row; NULL/absent = untagged. Mirrors origin's `servers.tags` text
+/// column (docs/migrations/0009-server-tags.sql).
+async fn migrate_v42(pool: &SqlitePool) -> Result<()> {
+    let has_tags: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pragma_table_info('servers') WHERE name = 'tags'",
+    )
+    .fetch_one(pool)
+    .await?;
+    if has_tags == 0 {
+        sqlx::query("ALTER TABLE servers ADD COLUMN tags TEXT").execute(pool).await?;
+        log::info!("[db] migration v42: added servers.tags column");
+    } else {
+        log::info!("[db] migration v42: servers.tags already present, skipped");
     }
     Ok(())
 }
@@ -2839,5 +2858,56 @@ mod tests {
         .execute(&pool)
         .await
         .expect("snapshot save must work after table recreation");
+    }
+
+    /// v42（origin #1507 服务器标签）：fresh DB 直升 TARGET_VERSION 后
+    /// servers 必须带 tags 列（NULL = untagged），可直插直查；重跑幂等。
+    #[tokio::test]
+    async fn v42_servers_tags_column() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect in-memory sqlite");
+
+        run_pending(&pool).await.expect("run migrations");
+
+        sqlx::query("INSERT INTO servers (id, name) VALUES ('t-id', 't')")
+            .execute(&pool)
+            .await
+            .expect("insert without tags (untagged) must succeed");
+        let tags: Option<String> = sqlx::query_scalar("SELECT tags FROM servers WHERE id = 't-id'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(tags, None);
+
+        sqlx::query("UPDATE servers SET tags = ? WHERE id = 't-id'")
+            .bind(r#"["Frontend","data-etl"]"#)
+            .execute(&pool)
+            .await
+            .expect("tags write must succeed");
+        let tags: String = sqlx::query_scalar("SELECT tags FROM servers WHERE id = 't-id'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(tags, r#"["Frontend","data-etl"]"#);
+
+        // Idempotent skip branch: rewind the version stamp and re-run —
+        // migrate_v42 must detect the existing column and skip the ALTER
+        // (a bare re-run at TARGET_VERSION would be a no-op and prove
+        // nothing about the pragma guard).
+        set_version(&pool, TARGET_VERSION - 1).await.unwrap();
+        run_pending(&pool).await.expect("re-run migrations idempotent");
+        let version: i64 = sqlx::query_scalar("SELECT version FROM schema_version WHERE id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(version, TARGET_VERSION);
+        // Column still intact after the skip-path re-run.
+        let tags: String = sqlx::query_scalar("SELECT tags FROM servers WHERE id = 't-id'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(tags, r#"["Frontend","data-etl"]"#);
     }
 }

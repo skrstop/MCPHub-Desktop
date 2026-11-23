@@ -1,4 +1,5 @@
 import type { ServerConfig } from '../types';
+import { normalizeTags, SERVER_TAG_MAX_LENGTH } from './serverTags';
 
 export interface ImportJsonFormat {
   mcpServers: Record<string, ServerConfig>;
@@ -46,6 +47,7 @@ const KNOWN_KEYS = new Set<keyof ServerConfig | string>([
   'proxy',
   'oauth',
   'openapi',
+  'tags',
 ]);
 
 /**
@@ -180,6 +182,25 @@ export const normalizeImportedServers = (parsed: ImportJsonFormat): NormalizeRes
           message: `stdio servers require a "command" field.`,
         });
         continue;
+      }
+    }
+
+    if (config.tags != null) {
+      if (!Array.isArray(config.tags) || !config.tags.every((tag) => typeof tag === 'string')) {
+        issues.push({ name, message: `"tags" must be an array of strings.` });
+        continue;
+      }
+      const tags = normalizeTags(config.tags as string[]);
+      const tooLong = tags.find((tag) => tag.length > SERVER_TAG_MAX_LENGTH);
+      if (tooLong) {
+        issues.push({
+          name,
+          message: `tag "${tooLong}" is longer than ${SERVER_TAG_MAX_LENGTH} characters.`,
+        });
+        continue;
+      }
+      if (tags.length > 0) {
+        normalizedConfig.tags = tags;
       }
     }
 

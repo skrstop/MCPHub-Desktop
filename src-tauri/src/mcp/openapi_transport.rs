@@ -394,7 +394,12 @@ impl McpTransport for OpenapiTransport {
         );
 
         // 1. Fetch the spec
-        let spec_value = self.fetch_spec().await?;
+        let mut spec_value = self.fetch_spec().await?;
+        // Origin #1482 at spec-import time: convert OpenAPI `nullable` into
+        // JSON Schema `type: [T, "null"]` BEFORE tool generation, so
+        // rmcp-openapi's call-time jsonschema validation accepts null exactly
+        // where list_tools advertises it (F-1, review100full).
+        crate::services::openapi_schema::normalize_spec_nullable(&mut spec_value);
 
         // 2. Extract base URL
         let base_url = Self::extract_base_url(&spec_value)
@@ -484,6 +489,9 @@ impl McpTransport for OpenapiTransport {
                     .filter(|d| !d.is_empty());
                 let input_schema = serde_json::to_value(&*t.input_schema)
                     .unwrap_or(json!({"type": "object"}));
+                // Mirror of origin #1482: normalize OpenAPI `nullable` into
+                // JSON Schema `type: [T, "null"]` before exposing the tool.
+                let input_schema = crate::services::openapi_schema::from_openapi_schema(&input_schema);
                 Tool {
                     hidden_params: None,
                     name: t.name.into_owned(),

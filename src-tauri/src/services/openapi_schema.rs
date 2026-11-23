@@ -294,6 +294,124 @@ pub fn resolve_effective_schema(prop_def: &Value) -> Value {
     prop_def.clone()
 }
 
+/// Mirror of origin #1482 `fromOpenApiSchema`: convert an OpenAPI 3.0 input
+/// schema back to JSON Schema form. `nullable: true` combined with a string
+/// `type` becomes `type: [T, "null"]` (or `["null"]` for `type: "null"`), the
+/// `nullable` keyword is stripped, and child schemas are converted recursively.
+/// Schema-shaped data under `example`/`default`/`enum` is left untouched.
+pub fn from_openapi_schema(schema: &Value) -> Value {
+    from_openapi_schema_depth(schema, 0)
+}
+
+/// Recursion depth cap: a hostile/deeply-nested spec must not overflow the
+/// native stack (Rust stack overflow aborts the process, unlike origin's JS
+/// RangeError which is catchable). Beyond the cap the fragment is returned
+/// unchanged — degraded but safe.
+const FROM_OPENAPI_MAX_DEPTH: usize = 128;
+
+fn from_openapi_schema_depth(schema: &Value, depth: usize) -> Value {
+    if depth > FROM_OPENAPI_MAX_DEPTH {
+        return schema.clone();
+    }
+    let Some(obj) = schema.as_object() else {
+        return schema.clone();
+    };
+    let nullable = obj.get("nullable").and_then(|n| n.as_bool()) == Some(true);
+    let mut result = obj.clone();
+    result.remove("nullable");
+    if nullable {
+        if let Some(Value::String(t)) = result.get("type").cloned() {
+            let new_type = if t == "null" {
+                json!(["null"])
+            } else {
+                json!([t, "null"])
+            };
+            result.insert("type".to_string(), new_type);
+        }
+    }
+    for (key, value) in result.iter_mut() {
+        match key.as_str() {
+            "properties" => {
+                if let Some(props) = value.as_object() {
+                    let converted: Map<String, Value> = props
+                        .iter()
+                        .map(|(name, prop)| (name.clone(), from_openapi_schema_depth(prop, depth + 1)))
+                        .collect();
+                    *value = Value::Object(converted);
+                }
+            }
+            "items" | "additionalProperties" | "not" => {
+                *value = from_openapi_schema_depth(value, depth + 1);
+            }
+            "allOf" | "anyOf" | "oneOf" => {
+                if let Some(members) = value.as_array() {
+                    *value = Value::Array(
+                        members
+                            .iter()
+                            .map(|m| from_openapi_schema_depth(m, depth + 1))
+                            .collect(),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    Value::Object(result)
+}
+
+/// Recursively normalize every schema node in a full OpenAPI/Swagger document
+/// (mirror of origin #1482 applied at spec-import time). rmcp-openapi 0.32
+/// validates tool-call arguments against the RAW spec schema with the
+/// jsonschema crate, where OpenAPI's `nullable` is an unknown keyword — so a
+/// client passing null to a nullable parameter is rejected at call time even
+/// though list_tools advertises it. Converting `nullable` to `type: [T,
+/// "null"]` in the spec itself makes advertisement and call-time validation
+/// consistent (rmcp-openapi handles type arrays natively).
+pub fn normalize_spec_nullable(value: &mut Value) {
+    normalize_spec_nullable_depth(value, 0)
+}
+
+/// Depth cap mirrors `from_openapi_schema_depth`: serde_json's 128-level
+/// parse limit already bounds real specs, but the walk must never be the
+/// deepest recursion in the process (native stack overflow aborts).
+const NORMALIZE_SPEC_MAX_DEPTH: usize = 128;
+
+fn normalize_spec_nullable_depth(value: &mut Value, depth: usize) {
+    if depth > NORMALIZE_SPEC_MAX_DEPTH {
+        return;
+    }
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map.iter_mut() {
+                match key.as_str() {
+                    // Parameter/request-body schema nodes.
+                    "schema" => *child = from_openapi_schema_depth(child, depth + 1),
+                    // Named schema registries: each entry is a schema itself.
+                    "schemas" | "definitions" => {
+                        if let Some(registry) = child.as_object_mut() {
+                            for schema in registry.values_mut() {
+                                *schema = from_openapi_schema_depth(schema, depth + 1);
+                            }
+                        }
+                    }
+                    // Example/default payloads and object-form enum/const
+                    // values are data, not schema — a key literally named
+                    // "schema" inside them must not be rewritten (recurring
+                    // reviewer finding R10/R12/R19/R25/R27/R28).
+                    "example" | "examples" | "default" | "enum" | "const" => {}
+                    _ => normalize_spec_nullable_depth(child, depth + 1),
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items.iter_mut() {
+                normalize_spec_nullable_depth(item, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -622,5 +740,174 @@ mod tests {
         let def = json!({"type": "string"});
         assert_eq!(resolve_effective_schema(&def), def);
         assert_eq!(resolve_effective_schema(&json!("x")), json!("x"));
+    }
+
+    // ---- from_openapi_schema (origin #1482 parity) ----
+
+    #[test]
+    fn from_oapi_nullable_string_type_becomes_type_list() {
+        assert_eq!(
+            from_openapi_schema(&json!({"type": "integer", "format": "int64", "nullable": true})),
+            json!({"type": ["integer", "null"], "format": "int64"})
+        );
+    }
+
+    #[test]
+    fn from_oapi_nullable_null_type_becomes_null_only_list() {
+        assert_eq!(
+            from_openapi_schema(&json!({"type": "null", "nullable": true})),
+            json!({"type": ["null"]})
+        );
+    }
+
+    #[test]
+    fn from_oapi_nullable_false_or_missing_type_is_untouched() {
+        assert_eq!(
+            from_openapi_schema(&json!({"type": "integer", "nullable": false})),
+            json!({"type": "integer"})
+        );
+        // nullable without a string type: keyword stripped, no type inferred.
+        assert_eq!(
+            from_openapi_schema(&json!({"nullable": true, "enum": ["a"]})),
+            json!({"enum": ["a"]})
+        );
+    }
+
+    #[test]
+    fn from_oapi_recurses_into_child_schemas() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "value": {"type": "integer", "nullable": true},
+                "labels": {"type": "array", "nullable": true, "items": {"type": "string", "nullable": true}}
+            },
+            "additionalProperties": {"type": "string", "nullable": true},
+            "not": {"type": "string", "nullable": true},
+            "allOf": [{"type": "string", "nullable": true}],
+            "anyOf": [{"type": "string", "nullable": true}, {"type": "integer"}],
+            "oneOf": [{"type": "string", "nullable": true}]
+        });
+        let out = from_openapi_schema(&schema);
+        assert!(json!(out).to_string().find("nullable").is_none());
+        assert_eq!(out["properties"]["value"]["type"], json!(["integer", "null"]));
+        assert_eq!(out["properties"]["labels"]["type"], json!(["array", "null"]));
+        assert_eq!(out["properties"]["labels"]["items"]["type"], json!(["string", "null"]));
+        assert_eq!(out["additionalProperties"]["type"], json!(["string", "null"]));
+        assert_eq!(out["not"]["type"], json!(["string", "null"]));
+        assert_eq!(out["allOf"][0]["type"], json!(["string", "null"]));
+        assert_eq!(out["anyOf"][0]["type"], json!(["string", "null"]));
+        assert_eq!(out["anyOf"][1], json!({"type": "integer"}));
+        assert_eq!(out["oneOf"][0]["type"], json!(["string", "null"]));
+    }
+
+    #[test]
+    fn from_oapi_does_not_rewrite_schema_shaped_data() {
+        let data = json!({"type": "string", "nullable": true});
+        let out = from_openapi_schema(&json!({
+            "type": "object",
+            "properties": {"nullable": data.clone()},
+            "example": data.clone(),
+            "default": data.clone(),
+            "enum": [data.clone()]
+        }));
+        assert_eq!(out["properties"]["nullable"], json!({"type": ["string", "null"]}));
+        assert_eq!(out["example"], data);
+        assert_eq!(out["default"], data);
+        assert_eq!(out["enum"], json!([data]));
+    }
+
+    #[test]
+    fn from_oapi_non_objects_pass_through() {
+        assert_eq!(from_openapi_schema(&json!(null)), json!(null));
+        assert_eq!(from_openapi_schema(&json!("x")), json!("x"));
+        assert_eq!(from_openapi_schema(&json!([1, 2])), json!([1, 2]));
+        assert_eq!(from_openapi_schema(&json!(false)), json!(false));
+    }
+
+
+    #[test]
+    fn spec_normalization_covers_parameters_body_and_components() {
+        let mut spec = json!({
+            "openapi": "3.0.0",
+            "paths": {
+                "/stories": {
+                    "patch": {
+                        "parameters": [
+                            {"name": "q", "in": "query", "schema": {"type": "integer", "nullable": true}}
+                        ],
+                        "requestBody": {
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "type": "object",
+                                        "properties": {
+                                            "parent": {"type": "string", "nullable": true},
+                                            "labels": {"type": "array", "nullable": true, "items": {"type": "string", "nullable": true}}
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "components": {
+                "schemas": {
+                    "Story": {"type": "object", "properties": {"id": {"type": "integer", "nullable": true}}}
+                }
+            },
+            "info": {"title": "t", "version": "1", "description": null}
+        });
+        normalize_spec_nullable(&mut spec);
+        let params = &spec["paths"]["/stories"]["patch"]["parameters"][0]["schema"];
+        assert_eq!(params["type"], json!(["integer", "null"]));
+        let body = &spec["paths"]["/stories"]["patch"]["requestBody"]["content"]["application/json"]["schema"];
+        assert_eq!(body["properties"]["parent"]["type"], json!(["string", "null"]));
+        assert_eq!(body["properties"]["labels"]["items"]["type"], json!(["string", "null"]));
+        let comp = &spec["components"]["schemas"]["Story"]["properties"]["id"];
+        assert_eq!(comp["type"], json!(["integer", "null"]));
+        // Non-schema document fields are untouched.
+        assert_eq!(spec["info"]["description"], json!(null));
+        assert!(spec["paths"]["/stories"]["patch"]["requestBody"]["content"]["application/json"]["schema"]["properties"]["parent"]
+            .get("nullable").is_none());
+    }
+
+    #[test]
+    fn spec_normalization_handles_swagger_definitions_and_arrays() {
+        let mut spec = json!({
+            "swagger": "2.0",
+            "definitions": {"Pet": {"type": "string", "nullable": true}},
+            "paths": {
+                "/a": {"get": {"parameters": [
+                    {"name": "b", "in": "body", "schema": {"type": "integer", "nullable": false}}
+                ]}}
+            },
+            "tags": [{"name": "x"}]
+        });
+        normalize_spec_nullable(&mut spec);
+        assert_eq!(spec["definitions"]["Pet"]["type"], json!(["string", "null"]));
+        // nullable:false keeps the plain string type.
+        assert_eq!(spec["paths"]["/a"]["get"]["parameters"][0]["schema"]["type"], json!("integer"));
+        assert_eq!(spec["tags"][0]["name"], json!("x"));
+    }
+
+    #[test]
+    fn from_oapi_deep_nesting_is_bounded_not_abort() {        // A hostile spec nested far beyond the cap must not overflow the
+        // native stack (abort); beyond the cap fragments pass through intact.
+        let mut schema = json!({"type": "string", "nullable": true});
+        for _ in 0..(FROM_OPENAPI_MAX_DEPTH + 16) {
+            schema = json!({ "items": schema });
+        }
+        let out = from_openapi_schema(&schema);
+        // Walk back down: the whole chain survives, but the innermost region
+        // past the cap is the unconverted clone (nullable keyword preserved).
+        let mut node = &out;
+        let mut depth = 0;
+        while let Some(items) = node.get("items") {
+            node = items;
+            depth += 1;
+        }
+        assert_eq!(depth, FROM_OPENAPI_MAX_DEPTH + 16);
+        assert_eq!(node, &json!({"type": "string", "nullable": true}));
     }
 }

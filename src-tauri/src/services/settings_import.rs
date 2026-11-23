@@ -35,6 +35,7 @@ struct RawServerConfig {
     url: Option<String>,
     headers: Option<HashMap<String, String>>,
     description: Option<String>,
+    tags: Option<Vec<String>>,
     disabled: Option<bool>,
     options: Option<serde_json::Value>,
     openapi: Option<serde_json::Value>,
@@ -136,6 +137,23 @@ pub async fn import_from_json(json: &str) -> Result<ImportSummary> {
                 name: name.clone(),
                 server_type,
                 description: raw.description,
+                // Origin #1507: tags normalize on import. Non-array tags fail
+                // at serde level (aborting the whole settings import, same as
+                // any other type-mismatched field); an array with any invalid
+                // entry (e.g. over-length) drops the WHOLE tags list with a
+                // warning rather than failing the server — lenient by design,
+                // unlike the frontend JSON import which rejects the server.
+                // The DB invariant is re-enforced by create() below either way.
+                tags: raw
+                    .tags
+                    .as_ref()
+                    .and_then(|values| match crate::models::server::normalize_tags(values) {
+                        Ok(tags) => tags,
+                        Err(e) => {
+                            log::warn!("[import] server '{}': invalid tags ({}), dropped", name, e);
+                            None
+                        }
+                    }),
                 command: raw.command,
                 args: raw.args,
                 env: raw.env,
