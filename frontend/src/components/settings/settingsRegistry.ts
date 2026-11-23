@@ -120,6 +120,12 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
   },
 ];
 
+/** 桌面端（Tauri）永不渲染的 web 专属分区：搜索不应命中，避免静默空结果。 */
+export const WEB_ONLY_SECTIONS: ReadonlySet<SettingsSectionId> = new Set([
+  'mcpRouterConfig',
+  'toolResultCompressionConfig',
+]);
+
 /** Match sections against a query (case-insensitive; matches id/title/keywords). */
 export function searchSettingsSections(
   query: string,

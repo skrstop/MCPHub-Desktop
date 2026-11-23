@@ -23,8 +23,10 @@ export interface SettingsDraftController<T extends Record<string, unknown>> {
   patchFields: (patch: Partial<T>) => void;
   /** 放弃全部本地编辑，回到远端最新值。 */
   discard: () => void;
-  /** 保存成功后调用：以新的远端值为基准清空草稿。 */
+  /** 保存成功后调用：清空全部草稿。 */
   commit: (remote: T) => void;
+  /** 字段级保存成功后调用：仅清除指定字段的草稿（其余字段未保存编辑保留）。 */
+  commitFields: (keys: Array<keyof T>) => void;
 }
 
 export function useSettingsDraft<T extends Record<string, unknown>>(
@@ -62,6 +64,14 @@ export function useSettingsDraft<T extends Record<string, unknown>>(
     setDraft({});
   }, []);
 
+  const commitFields = useCallback((keys: Array<keyof T>) => {
+    setDraft((prev) => {
+      const next = { ...prev };
+      for (const k of keys) delete next[k];
+      return next;
+    });
+  }, []);
+
   return {
     values,
     dirty: Object.keys(dirtyFields).length > 0,
@@ -70,5 +80,6 @@ export function useSettingsDraft<T extends Record<string, unknown>>(
     patchFields,
     discard,
     commit,
+    commitFields,
   };
 }

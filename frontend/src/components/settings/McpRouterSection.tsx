@@ -41,8 +41,9 @@ const McpRouterSection: React.FC<McpRouterSectionProps> = ({
 
   const save = async (key: McpRouterField) => {
     const ok = await updateMCPRouterConfig(key, draft.values[key]);
-    // 保存失败不清草稿：输入保留，用户可重试（对齐 OAuth 分区字段级保存语义）
-    if (ok !== false) draft.commit(draft.values);
+    // 保存失败不清草稿：输入保留，用户可重试（对齐 OAuth 分区字段级保存语义）；
+    // 成功也只清本字段草稿——另一字段的未保存编辑不能被冲掉
+    if (ok !== false) draft.commitFields([key]);
   };
 
   if (isTauri()) return null;

@@ -35,7 +35,7 @@ import RouteConfigSection from '@/components/settings/RouteConfigSection';
 import BearerKeysSection from '@/components/settings/BearerKeysSection';
 import OAuthServerSection from '@/components/settings/OAuthServerSection';
 import SmartRoutingSection from '@/components/settings/SmartRoutingSection';
-import { searchSettingsSections, type SettingsSectionId } from '@/components/settings/settingsRegistry';
+import { searchSettingsSections, WEB_ONLY_SECTIONS, type SettingsSectionId } from '@/components/settings/settingsRegistry';
 
 
 // Mirrors TOOL_DEFINITION_FIELDS / DEFAULT_TOOL_DEFINITION_FIELDS in
@@ -182,7 +182,9 @@ const SettingsPage: React.FC = () => {
     [settingsSearch, t],
   );
   const searchActive = settingsSearch.trim().length > 0;
-  const sectionShown = (id: SettingsSectionId) => !searchActive || searchHits.has(id);
+  const sectionShown = (id: SettingsSectionId) =>
+    !searchActive ||
+    (searchHits.has(id) && !(WEB_ONLY_SECTIONS.has(id) && isTauri()));
   const sectionExpanded = (id: SettingsSectionId, manual: boolean) =>
     (searchActive && searchHits.has(id)) || manual;
 
