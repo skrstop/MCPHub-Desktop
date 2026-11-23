@@ -44,6 +44,7 @@ import McpRouterSection from '@/components/settings/McpRouterSection';
 import ToolResultCompressionSection from '@/components/settings/ToolResultCompressionSection';
 import InstallConfigSection from '@/components/settings/InstallConfigSection';
 import RouteConfigSection from '@/components/settings/RouteConfigSection';
+import BearerKeysSection from '@/components/settings/BearerKeysSection';
 import OAuthClientsPager, { OAUTH_CLIENTS_PAGE_SIZE, type OAuthClientRow } from '@/components/settings/OAuthClientsPager';
 import SrSlider from '@/components/settings/SrSlider';
 import {
@@ -233,10 +234,7 @@ const SettingsPage: React.FC = () => {
   };
 
   const [tempNameSeparator, setTempNameSeparator] = useState<string>('-');
-  const [showAddBearerKeyForm, setShowAddBearerKeyForm] = useState(false);
   const [users, setUsers] = useState<User[]>([]);
-  const [bearerKeyScopeFilter, setBearerKeyScopeFilter] = useState<BearerKeyScopeFilterValue>('all');
-  const [bearerKeySearch, setBearerKeySearch] = useState('');
 
   const {
     routingConfig,
@@ -488,24 +486,6 @@ const SettingsPage: React.FC = () => {
     () => getBearerKeyScopeFilterOptions(t, bearerKeys, users),
     [t, bearerKeys, users],
   );
-
-  const filteredBearerKeys = useMemo(() => {
-    let filtered = filterBearerKeysByScopeFilter(bearerKeys, bearerKeyScopeFilter);
-    if (bearerKeySearch.trim()) {
-      const query = bearerKeySearch.trim().toLowerCase();
-      filtered = filtered.filter((key) =>
-        key.name.toLowerCase().includes(query) ||
-        key.token.toLowerCase().includes(query)
-      );
-    }
-    return filtered;
-  }, [bearerKeys, bearerKeyScopeFilter, bearerKeySearch]);
-
-  useEffect(() => {
-    if (!bearerKeyScopeFilterOptions.some((option) => option.value === bearerKeyScopeFilter)) {
-      setBearerKeyScopeFilter('all');
-    }
-  }, [bearerKeyScopeFilter, bearerKeyScopeFilterOptions]);
 
   const [sectionsVisible, setSectionsVisible] = useState({
     routingConfig: false,
@@ -1300,29 +1280,6 @@ const SettingsPage: React.FC = () => {
   // New-key form state. Desktop has no user/key-type system (the legacy
   // `kind`/`owner` fields were UI-only - dropped by the backend), so every key
   // is effectively system-level and always gets the access-scope UI.
-  const [newBearerKey, setNewBearerKey] = useState<{
-    name: string;
-    enabled: boolean;
-    accessType: 'all' | 'groups' | 'servers' | 'custom' | 'exclude';
-    allowedGroups: string;
-    allowedServers: string;
-    excludedGroups: string;
-    excludedServers: string;
-  }>({
-    name: '',
-    enabled: true,
-    accessType: 'all',
-    allowedGroups: '',
-    allowedServers: '',
-    excludedGroups: '',
-    excludedServers: '',
-  });
-
-  const [newSelectedGroups, setNewSelectedGroups] = useState<string[]>([]);
-  const [newSelectedServers, setNewSelectedServers] = useState<string[]>([]);
-  const [newSelectedExcludedGroups, setNewSelectedExcludedGroups] = useState<string[]>([]);
-  const [newSelectedExcludedServers, setNewSelectedExcludedServers] = useState<string[]>([]);
-
   // Prepare options for MultiSelect
   const availableServers = servers.map((server) => ({
     value: server.name,
@@ -1347,23 +1304,6 @@ const SettingsPage: React.FC = () => {
     },
     [],
   );
-
-  // Reset selected arrays when accessType changes
-  useEffect(() => {
-    if (newBearerKey.accessType !== 'groups' && newBearerKey.accessType !== 'custom') {
-      setNewSelectedGroups([]);
-    }
-    if (newBearerKey.accessType !== 'servers' && newBearerKey.accessType !== 'custom') {
-      setNewSelectedServers([]);
-    }
-    // Symmetric exclude clearing: without this, selections made in exclude
-    // mode silently reappear when the user switches away and back (review
-    // round 10).
-    if (newBearerKey.accessType !== 'exclude') {
-      setNewSelectedExcludedGroups([]);
-      setNewSelectedExcludedServers([]);
-    }
-  }, [newBearerKey.accessType]);
 
   const fetchMcpSettings = async () => {
     try {
@@ -1461,134 +1401,6 @@ const SettingsPage: React.FC = () => {
     showToast(t('settings.exportSuccess') || 'Settings exported successfully', 'success');
   };
 
-  const parseCommaSeparated = (value: string): string[] | undefined => {
-    const parts = value
-      .split(',')
-      .map((item) => item.trim())
-      .filter((item) => item.length > 0);
-    return parts.length > 0 ? parts : undefined;
-  };
-
-  const handleCreateBearerKey = async () => {
-    if (!newBearerKey.name) {
-      showToast(t('settings.bearerKeyNameRequired') || 'Name is required', 'error');
-      return;
-    }
-
-    if (newBearerKey.accessType === 'groups' && newSelectedGroups.length === 0) {
-      showToast(t('settings.selectAtLeastOneGroup') || 'Please select at least one group', 'error');
-      return;
-    }
-    if (newBearerKey.accessType === 'servers' && newSelectedServers.length === 0) {
-      showToast(
-        t('settings.selectAtLeastOneServer') || 'Please select at least one server',
-        'error',
-      );
-      return;
-    }
-    if (
-      newBearerKey.accessType === 'custom' &&
-      newSelectedGroups.length === 0 &&
-      newSelectedServers.length === 0
-    ) {
-      showToast(
-        t('settings.selectAtLeastOneGroupOrServer') || 'Please select at least one group or server',
-        'error',
-      );
-      return;
-    }
-    if (
-      newBearerKey.accessType === 'exclude' &&
-      newSelectedExcludedGroups.length === 0 &&
-      newSelectedExcludedServers.length === 0
-    ) {
-      showToast(
-        t('settings.selectAtLeastOneExcludedGroupOrServer') ||
-          'Please select at least one group or server to exclude',
-        'error',
-      );
-      return;
-    }
-
-    const created = await createBearerKey({
-      name: newBearerKey.name,
-      enabled: newBearerKey.enabled,
-      accessType: newBearerKey.accessType,
-      allowedGroups:
-        (newBearerKey.accessType === 'groups' || newBearerKey.accessType === 'custom') &&
-        newSelectedGroups.length > 0
-          ? newSelectedGroups
-          : undefined,
-      allowedServers:
-        (newBearerKey.accessType === 'servers' || newBearerKey.accessType === 'custom') &&
-        newSelectedServers.length > 0
-          ? newSelectedServers
-          : undefined,
-      excludedGroups:
-        newBearerKey.accessType === 'exclude' && newSelectedExcludedGroups.length > 0
-          ? newSelectedExcludedGroups
-          : undefined,
-      excludedServers:
-        newBearerKey.accessType === 'exclude' && newSelectedExcludedServers.length > 0
-          ? newSelectedExcludedServers
-          : undefined,
-    } as any);
-    if (!created) return;
-    // The new key now appears in the list (with a per-row copy button), so we
-    // don't need a one-time token banner — close the add form so the "Add
-    // bearer key" button reappears for the next key.
-    setShowAddBearerKeyForm(false);
-
-    setNewBearerKey({
-      name: '',
-      enabled: true,
-      accessType: 'all',
-      allowedGroups: '',
-      allowedServers: '',
-      excludedGroups: '',
-      excludedServers: '',
-    });
-    setNewSelectedGroups([]);
-    setNewSelectedServers([]);
-    setNewSelectedExcludedGroups([]);
-    setNewSelectedExcludedServers([]);
-    await refreshBearerKeys();
-  };
-
-  const handleSaveExistingBearerKey = async (
-    id: string,
-    payload: {
-      name: string;
-      enabled: boolean;
-      accessType: 'all' | 'groups' | 'servers' | 'custom' | 'exclude';
-      allowedGroups: string;
-      allowedServers: string;
-      excludedGroups: string;
-      excludedServers: string;
-    },
-  ) => {
-    // Propagate failure: BearerKeyRow only closes the editor on success —
-    // swallowing here collapsed the row and silently discarded user input.
-    const ok = await updateBearerKey(id, {
-      name: payload.name,
-      enabled: payload.enabled,
-      accessType: payload.accessType,
-      allowedGroups: parseCommaSeparated(payload.allowedGroups),
-      allowedServers: parseCommaSeparated(payload.allowedServers),
-      excludedGroups: parseCommaSeparated(payload.excludedGroups),
-      excludedServers: parseCommaSeparated(payload.excludedServers),
-    } as any);
-    if (ok === null) {
-      throw new Error(t('errors.failedToUpdateBearerKey') || 'Failed to update bearer key');
-    }
-    await refreshBearerKeys();
-  };
-
-  const handleDeleteExistingBearerKey = async (id: string) => {
-    await deleteBearerKey(id);
-    await refreshBearerKeys();
-  };
-
   return (
     <div>
       <div className="mb-6">
@@ -1611,406 +1423,26 @@ const SettingsPage: React.FC = () => {
         />
       )}
 
-      {/* Bearer Keys Settings */}
-        <div className="hub-card mb-6 overflow-visible">
-          <div
-            className="flex justify-between items-center cursor-pointer transition-colors hover:bg-[var(--hub-surface-hover)] rounded-t-[9px] py-3 px-5"
-            onClick={() => toggleSection('bearerKeys')}
-          >
-            <div className="flex items-center gap-2.5">
-              <Key size={15} className="text-[var(--hub-ink-2)]" />
-              <h2 className="font-medium text-[var(--hub-ink)]">
-                {t('settings.bearerKeysSectionTitle') || 'Bearer authentication keys'}
-              </h2>
-            </div>
-            <span className="text-[var(--hub-ink-3)]">
-              {sectionsVisible.bearerKeys ? '−' : '+'}
-            </span>
-          </div>
+      <BearerKeysSection
+        isAdmin={isAdmin}
+        loading={loading}
+        expanded={sectionsVisible.bearerKeys}
+        onToggle={() => toggleSection('bearerKeys')}
+        bearerKeys={bearerKeys}
+        routingConfig={routingConfig}
+        tempRoutingConfig={tempRoutingConfig}
+        onRoutingConfigChange={handleRoutingConfigChange}
+        onTempRoutingConfigChange={handleTempRoutingConfigChange}
+        availableServers={availableServers}
+        availableGroups={availableGroups}
+        groupSearchFn={groupSearchFn}
+        createBearerKey={createBearerKey}
+        updateBearerKey={updateBearerKey}
+        deleteBearerKey={deleteBearerKey}
+        refreshBearerKeys={refreshBearerKeys}
+        users={users}
+      />
 
-          {sectionsVisible.bearerKeys && (
-            <div className="space-y-4 pb-4 px-6 pt-4 border-t border-[var(--hub-line-2)]">
-              {isAdmin && <>
-              <div className="flex items-center justify-between p-3 bg-gray-50 dark:bg-[var(--hub-item)] rounded-md">
-                <div>
-                  <h3 className="font-medium text-gray-700">
-                    {t('settings.enableBearerAuth') || 'Enable Bearer Authentication'}
-                  </h3>
-                  <p className="text-sm text-gray-500">
-                    {t('settings.enableBearerAuthDescription') ||
-                      'Require bearer token authentication for MCP requests'}
-                  </p>
-                </div>
-                <Switch
-                  disabled={loading}
-                  checked={routingConfig.enableBearerAuth}
-                  onCheckedChange={(checked) =>
-                    handleRoutingConfigChange('enableBearerAuth', checked)
-                  }
-                />
-              </div>
-              </>}
-
-              {isAdmin && <div className="p-3 bg-gray-50 dark:bg-[var(--hub-item)] rounded-md">
-                <div className="mb-2">
-                  <h3 className="font-medium text-gray-700">
-                    {t('settings.bearerAuthHeaderName')}
-                  </h3>
-                  <p className="text-sm text-gray-500">
-                    {t('settings.bearerAuthHeaderNameDescription')}
-                  </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <input
-                    type="text"
-                    value={tempRoutingConfig.bearerAuthHeaderName}
-                    onChange={(e) =>
-                      handleTempRoutingConfigChange('bearerAuthHeaderName', e.target.value)
-                    }
-                    placeholder={t('settings.bearerAuthHeaderNamePlaceholder')}
-                    className="flex-1 mt-1 block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
-                    disabled={loading}
-                  />
-                  <button
-                    onClick={() =>
-                      handleRoutingConfigChange(
-                        'bearerAuthHeaderName',
-                        tempRoutingConfig.bearerAuthHeaderName,
-                      )
-                    }
-                    disabled={loading}
-                    className="hub-btn primary"
-                  >
-                    {t('common.save')}
-                  </button>
-                </div>
-              </div>}
-
-              <div className="flex flex-wrap justify-between items-center gap-3">
-                <p className="text-sm text-gray-600">
-                  {t('settings.bearerKeysSectionDescription') ||
-                    'Manage multiple bearer authentication keys with different access scopes.'}
-                </p>
-                <div className="flex flex-wrap items-center gap-3">
-                  {bearerKeys.length > 0 && (
-                    <input
-                      type="text"
-                      placeholder={t('common.search') || 'Search...'}
-                      value={bearerKeySearch}
-                      onChange={(e) => setBearerKeySearch(e.target.value)}
-                      className="block w-40 py-2 px-3 border border-gray-300 bg-white dark:bg-[var(--hub-item)] rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
-                    />
-                  )}
-                  {bearerKeys.length > 0 && bearerKeyScopeFilterOptions.length > 1 && (
-                    <div className="flex items-center gap-2">
-                      <label className="text-sm text-gray-600 whitespace-nowrap">
-                        {t('settings.bearerKeyScopeFilter') || 'Filter by scope'}
-                      </label>
-                      <SimpleSelect
-                        className="w-full"
-                        ariaLabel={t('settings.bearerKeyScopeFilter') || 'Filter by scope'}
-                        value={bearerKeyScopeFilter}
-                        onChange={(v) => setBearerKeyScopeFilter(v as BearerKeyScopeFilterValue)}
-                        options={bearerKeyScopeFilterOptions}
-                      />
-                    </div>
-                  )}
-                  {!showAddBearerKeyForm && (
-                    <button
-                      type="button"
-                      onClick={() => setShowAddBearerKeyForm(true)}
-                      className="flex items-center text-blue-600 hover:text-blue-800 font-medium transition-colors duration-200"
-                    >
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        className="h-5 w-5 mr-1"
-                        viewBox="0 0 20 20"
-                        fill="currentColor"
-                      >
-                        <path
-                          fillRule="evenodd"
-                          d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z"
-                          clipRule="evenodd"
-                        />
-                      </svg>
-                      {t('settings.addBearerKey') || 'Add bearer key'}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Existing keys */}
-              {bearerKeys.length === 0 ? (
-                <p className="text-sm text-gray-500">
-                  {t('settings.noBearerKeys') || 'No bearer keys configured yet.'}
-                </p>
-              ) : (
-                <div className="mt-2 overflow-x-auto">
-                  <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg">
-                    <thead className="bg-gray-50 dark:bg-[var(--hub-item)]">
-                      <tr>
-                        <th
-                          scope="col"
-                          className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"
-                        >
-                          {t('settings.bearerKeyName') || 'Name'}
-                        </th>
-                        <th
-                          scope="col"
-                          className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"
-                        >
-                          {t('settings.bearerKeyToken') || 'Token'}
-                        </th>
-                        <th
-                          scope="col"
-                          className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"
-                        >
-                          {t('settings.bearerKeyEnabled') || 'Status'}
-                        </th>
-                        <th
-                          scope="col"
-                          className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"
-                        >
-                          {t('settings.bearerKeyAccessType') || 'Access Scope'}
-                        </th>
-                        <th
-                          scope="col"
-                          className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider"
-                        >
-                          {t('common.actions') || 'Actions'}
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="bg-white dark:bg-[var(--hub-item)] divide-y divide-gray-200 dark:divide-gray-700">
-                      {filteredBearerKeys.map((key) => (
-                        <BearerKeyRow
-                          key={key.id}
-                          keyData={key}
-                          loading={loading}
-                          availableServers={availableServers}
-                          availableGroups={availableGroups}
-                          groupSearchFn={groupSearchFn}
-                          isAdmin={isAdmin}
-                          onSave={handleSaveExistingBearerKey}
-                          onDelete={handleDeleteExistingBearerKey}
-                        />
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              {/* New key form */}
-              {showAddBearerKeyForm && (
-                <div className="mt-6 border-t border-gray-200 dark:border-gray-700 pt-6">
-                  <div className="bg-gray-50 dark:bg-[var(--hub-item)] rounded-lg p-5 border border-gray-200 dark:border-gray-700">
-                    <h3 className="font-medium text-gray-900 mb-4 flex items-center gap-2">
-                      <span className="bg-blue-100 text-blue-600 p-1 rounded">
-                        <svg
-                          xmlns="http://www.w3.org/2000/svg"
-                          className="h-4 w-4"
-                          viewBox="0 0 20 20"
-                          fill="currentColor"
-                        >
-                          <path
-                            fillRule="evenodd"
-                            d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z"
-                            clipRule="evenodd"
-                          />
-                        </svg>
-                      </span>
-                      {t('settings.addBearerKey') || 'Add bearer key'}
-                    </h3>
-
-                    <div className="grid grid-cols-1 md:grid-cols-12 gap-4 mb-4">
-                      <div className="md:col-span-4">
-                        <label className="block text-sm font-medium text-gray-700 mb-1">
-                          {t('settings.bearerKeyName') || 'Name'}
-                        </label>
-                        <input
-                          type="text"
-                          className="block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input transition-shadow duration-200"
-                          placeholder="e.g. My API Key"
-                          value={newBearerKey.name}
-                          onChange={(e) =>
-                            setNewBearerKey((prev) => ({ ...prev, name: e.target.value }))
-                          }
-                          disabled={loading}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-end gap-4 mb-2">
-                      <div className="w-40">
-                        <label className="block text-sm font-medium text-gray-700 mb-1">
-                          {t('settings.bearerKeyEnabled') || 'Status'}
-                        </label>
-                        <div className="flex items-center h-[38px] px-3 bg-white dark:bg-[var(--hub-item)] border border-gray-300 rounded-md">
-                          <span
-                            className={`text-sm mr-3 ${newBearerKey.enabled ? 'text-green-600 font-medium' : 'text-gray-500'}`}
-                          >
-                            {newBearerKey.enabled
-                              ? t('common.active') || 'Active'
-                              : t('common.inactive') || 'Inactive'}
-                          </span>
-                          <Switch
-                            disabled={loading}
-                            checked={newBearerKey.enabled}
-                            onCheckedChange={(checked) =>
-                              setNewBearerKey((prev) => ({ ...prev, enabled: checked }))
-                            }
-                          />
-                        </div>
-                      </div>
-
-                      {isAdmin && (
-                        <div className="w-48">
-                        <label className="block text-sm font-medium text-gray-700 mb-1">
-                          {t('settings.bearerKeyAccessType') || 'Access scope'}
-                        </label>
-                      <SimpleSelect
-                        className="w-full"
-                        ariaLabel={t('settings.bearerKeyAccessType') || 'Access scope'}
-                        value={newBearerKey.accessType}
-                        onChange={(v) =>
-                          setNewBearerKey((prev) => ({
-                            ...prev,
-                            accessType: v as 'all' | 'groups' | 'servers' | 'custom' | 'exclude',
-                          }))
-                        }
-                        disabled={loading}
-                        options={[
-                          { value: 'all', label: t('settings.bearerKeyAccessAll') || 'All Resources' },
-                          { value: 'groups', label: t('settings.bearerKeyAccessGroups') || 'Specific Groups' },
-                          { value: 'servers', label: t('settings.bearerKeyAccessServers') || 'Specific Servers' },
-                          { value: 'custom', label: t('settings.bearerKeyAccessCustom') || 'Custom (Groups & Servers)' },
-                          { value: 'exclude', label: t('settings.bearerKeyAccessExclude') || 'All except selected groups/servers' },
-                        ]}
-                      />
-                    </div>
-                  )}
-
-                      {isAdmin &&
-                        newBearerKey.accessType !== 'all' &&
-                        newBearerKey.accessType !== 'custom' &&
-                        newBearerKey.accessType !== 'exclude' && (
-                        <div className="flex-1 min-w-[200px]">
-                          <label
-                            className="block text-sm font-medium mb-1 text-gray-700"
-                          >
-                            {newBearerKey.accessType === 'groups'
-                              ? t('settings.bearerKeyAllowedGroups') || 'Allowed groups'
-                              : t('settings.bearerKeyAllowedServers') || 'Allowed servers'}
-                          </label>
-                          <MultiSelect
-                            options={
-                              newBearerKey.accessType === 'groups'
-                                ? availableGroups
-                                : availableServers
-                            }
-                            selected={
-                              newBearerKey.accessType === 'groups'
-                                ? newSelectedGroups
-                                : newSelectedServers
-                            }
-                            onChange={
-                              newBearerKey.accessType === 'groups'
-                                ? setNewSelectedGroups
-                                : setNewSelectedServers
-                            }
-                            placeholder={
-                              newBearerKey.accessType === 'groups'
-                                ? t('settings.selectGroups') || 'Select groups...'
-                                : t('settings.selectServers') || 'Select servers...'
-                            }
-                            disabled={loading}
-                          />
-                        </div>
-                      )}
-
-                      {isAdmin && newBearerKey.accessType === 'custom' && (
-                        <>
-                          <div className="flex-1 min-w-[200px]">
-                            <label className="block text-sm font-medium text-gray-700 mb-1">
-                              {t('settings.bearerKeyAllowedGroups') || 'Allowed groups'}
-                            </label>
-                            <MultiSelect
-                              options={availableGroups}
-                              selected={newSelectedGroups}
-                              onChange={setNewSelectedGroups}
-                              placeholder={t('settings.selectGroups') || 'Select groups...'}
-                              disabled={loading}
-                            />
-                          </div>
-                          <div className="flex-1 min-w-[200px]">
-                            <label className="block text-sm font-medium text-gray-700 mb-1">
-                              {t('settings.bearerKeyAllowedServers') || 'Allowed servers'}
-                            </label>
-                            <MultiSelect
-                              options={availableServers}
-                              selected={newSelectedServers}
-                              onChange={setNewSelectedServers}
-                              placeholder={t('settings.selectServers') || 'Select servers...'}
-                              disabled={loading}
-                            />
-                          </div>
-                        </>
-                      )}
-
-                      {isAdmin && newBearerKey.accessType === 'exclude' && (
-                        <>
-                          <div className="flex-1 min-w-[200px]">
-                            <label className="block text-sm font-medium text-gray-700 mb-1">
-                              {t('settings.bearerKeyExcludedGroups') || 'Excluded groups'}
-                            </label>
-                            <MultiSelect
-                              options={availableGroups}
-                              selected={newSelectedExcludedGroups}
-                              onChange={setNewSelectedExcludedGroups}
-                              placeholder={t('settings.selectGroups') || 'Select groups...'}
-                              disabled={loading}
-                              searchFn={groupSearchFn}
-                            />
-                          </div>
-                          <div className="flex-1 min-w-[200px]">
-                            <label className="block text-sm font-medium text-gray-700 mb-1">
-                              {t('settings.bearerKeyExcludedServers') || 'Excluded servers'}
-                            </label>
-                            <MultiSelect
-                              options={availableServers}
-                              selected={newSelectedExcludedServers}
-                              onChange={setNewSelectedExcludedServers}
-                              placeholder={t('settings.selectServers') || 'Select servers...'}
-                              disabled={loading}
-                            />
-                          </div>
-                        </>
-                      )}
-
-                      <div className="flex justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setShowAddBearerKeyForm(false)}
-                          className="px-4 py-2 bg-white dark:bg-[var(--hub-item)] border border-gray-300 text-gray-700 rounded-md text-sm font-medium hover:bg-gray-50 dark:hover:bg-[var(--hub-item-hover)] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 h-[38px]"
-                        >
-                          {t('common.cancel') || 'Cancel'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleCreateBearerKey}
-                          disabled={loading}
-                          className="hub-btn primary"
-                        >
-                          {t('settings.addBearerKeyButton') || 'Create Key'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
 
       {/* Smart Routing Configuration Settings (desktop: local mode via Model & Vector runtime) */}
       <PermissionChecker permissions={PERMISSIONS.SETTINGS_SMART_ROUTING}>
