@@ -1,6 +1,6 @@
 {
   "name": "mcphub-desktop-frontend",
-  "version": "26.11.16",
+  "version": "26.11.17",
   "private": true,
   "type": "module",
   "scripts": {

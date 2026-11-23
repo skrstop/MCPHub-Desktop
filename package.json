@@ -1,6 +1,6 @@
 {
   "name": "mcphub-desktop",
-  "version": "26.11.16",
+  "version": "26.11.17",
   "private": true,
   "scripts": {
     "tauri": "tauri",
