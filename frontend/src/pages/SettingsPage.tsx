@@ -37,6 +37,7 @@ import {
   type BearerKeyScopeFilterValue,
 } from '@/utils/bearerKeyScopeFilter';
 import BearerKeyRow from '@/components/settings/BearerKeyRow';
+import SystemSettingsSection from '@/components/settings/SystemSettingsSection';
 import OAuthClientsPager, { OAUTH_CLIENTS_PAGE_SIZE, type OAuthClientRow } from '@/components/settings/OAuthClientsPager';
 import SrSlider from '@/components/settings/SrSlider';
 import {
@@ -3827,109 +3828,16 @@ const SettingsPage: React.FC = () => {
         </div>
       </PermissionChecker>}
 
-      {/* System Settings */}
-      <PermissionChecker permissions={PERMISSIONS.SETTINGS_SYSTEM_CONFIG}>
-        <div className="hub-card mb-6 overflow-hidden">
-          <div
-            className="flex justify-between items-center cursor-pointer transition-colors hover:bg-[var(--hub-surface-hover)] py-3 px-5"
-            onClick={() => toggleSection('nameSeparator')}
-          >
-            <div className="flex items-center gap-2.5">
-              <SlidersHorizontal size={15} className="text-[var(--hub-ink-2)]" />
-              <h2 className="font-medium text-[var(--hub-ink)]">{t('settings.systemSettings')}</h2>
-            </div>
-            <span className="text-[var(--hub-ink-3)]">{sectionsVisible.nameSeparator ? '−' : '+'}</span>
-          </div>
-
-          {sectionsVisible.nameSeparator && (
-            <div className="space-y-4 pb-4 px-6 pt-4 border-t border-[var(--hub-line-2)]">
-              <div className="p-3 bg-gray-50 dark:bg-[var(--hub-item)] rounded-md">
-                <label htmlFor="dashboard-name" className="block font-medium text-gray-700">
-                  {t('settings.dashboardName')}
-                </label>
-                <p id="dashboard-name-description" className="text-sm text-gray-500 mb-2">
-                  {t('settings.dashboardNameDescription')}
-                </p>
-                <div className="flex items-center gap-3">
-                  <input
-                    id="dashboard-name"
-                    aria-describedby="dashboard-name-description"
-                    value={tempDashboardName}
-                    onChange={(e) => setTempDashboardName(e.target.value)}
-                    maxLength={100}
-                    placeholder={t('app.title')}
-                    disabled={savingDashboardName}
-                    className="flex-1 min-w-0 py-2 px-3 border border-gray-300 rounded-md form-input"
-                  />
-                  <button
-                    onClick={saveDashboardName}
-                    disabled={savingDashboardName}
-                    className="hub-btn primary"
-                  >
-                    {t('common.save')}
-                  </button>
-                </div>
-              </div>
-              <div className="p-3 bg-gray-50 dark:bg-[var(--hub-item)] rounded-md">
-                <div className="mb-2">
-                  <h3 className="font-medium text-gray-700">{t('settings.nameSeparatorLabel')}</h3>
-                  <p className="text-sm text-gray-500">{t('settings.nameSeparatorDescription')}</p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <input
-                    type="text"
-                    value={tempNameSeparator}
-                    onChange={(e) => setTempNameSeparator(e.target.value)}
-                    placeholder="-"
-                    className="flex-1 mt-1 block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
-                    disabled={loading}
-                    maxLength={5}
-                  />
-                  <button
-                    onClick={saveNameSeparator}
-                    disabled={loading}
-                    className="hub-btn primary"
-                  >
-                    {t('common.save')}
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between p-3 bg-gray-50 dark:bg-[var(--hub-item)] rounded-md">
-                <div>
-                  <h3 className="font-medium text-gray-700">
-                    {t('settings.enableSessionRebuild')}
-                  </h3>
-                  <p className="text-sm text-gray-500">
-                    {t('settings.enableSessionRebuildDescription')}
-                  </p>
-                </div>
-                <Switch
-                  disabled={loading}
-                  checked={enableSessionRebuild}
-                  onCheckedChange={(checked) => updateSessionRebuild(checked)}
-                />
-              </div>
-
-              <div className="flex items-center justify-between p-3 bg-gray-50 dark:bg-[var(--hub-item)] rounded-md">
-                <div>
-                  <h3 className="font-medium text-gray-700">
-                    {t('settings.storeToolPayload')}
-                  </h3>
-                  <p className="text-sm text-gray-500">
-                    {t('settings.storeToolPayloadDescription')}
-                  </p>
-                </div>
-                <Switch
-                  disabled={loading}
-                  checked={storeToolPayload}
-                  onCheckedChange={(checked) => updateStoreToolPayload(checked)}
-                />
-              </div>
-            </div>
-          )}
-        </div>
-      </PermissionChecker>
+<SystemSettingsSection
+        loading={loading}
+        expanded={sectionsVisible.nameSeparator}
+        onToggle={() => toggleSection('nameSeparator')}
+        enableSessionRebuild={enableSessionRebuild}
+        onUpdateSessionRebuild={updateSessionRebuild}
+        storeToolPayload={storeToolPayload}
+        onUpdateStoreToolPayload={updateStoreToolPayload}
+        onUpdateNameSeparator={updateNameSeparator}
+      />
 
       {/* 模型和向量（桌面端专属）：共享的本地 embedding 模型与向量库运行时
           管理入口（单实例，RAG / Smart Routing 共享）。Web 模式无本地运行时，
