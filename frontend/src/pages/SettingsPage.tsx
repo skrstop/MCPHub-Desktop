@@ -318,6 +318,7 @@ const SettingsPage: React.FC = () => {
           type="search"
           value={settingsSearch}
           onChange={(e) => setSettingsSearch(e.target.value)}
+          aria-label={t('settings.searchPlaceholder', '搜索设置…') as string}
           placeholder={t('settings.searchPlaceholder', '搜索设置…') as string}
           className="mt-3 block w-full max-w-md py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
         />
