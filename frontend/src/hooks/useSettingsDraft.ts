@@ -31,19 +31,20 @@ export function useSettingsDraft<T extends Record<string, unknown>>(
   remote: T,
 ): SettingsDraftController<T> {
   const [draft, setDraft] = useState<Partial<T>>({});
-  const [base, setBase] = useState<T>(remote);
 
-  const values = useMemo(() => ({ ...base, ...draft }), [base, draft]);
+  // 显示值 = 远端最新值 + 草稿覆盖。base 不单独持有：远端刷新始终透出，
+  // 只有用户显式编辑过的字段（draft）覆盖在其上——远端更新永不冲掉草稿。
+  const values = useMemo(() => ({ ...remote, ...draft }), [remote, draft]);
 
   const dirtyFields = useMemo(() => {
     const dirty: Partial<T> = {};
     for (const key of Object.keys(draft) as Array<keyof T>) {
-      if (!Object.is(draft[key], base[key])) {
+      if (!Object.is(draft[key], remote[key])) {
         dirty[key] = draft[key];
       }
     }
     return dirty;
-  }, [draft, base]);
+  }, [draft, remote]);
 
   const setField = useCallback(<K extends keyof T>(key: K, value: T[K]) => {
     setDraft((prev) => ({ ...prev, [key]: value }));
@@ -57,8 +58,7 @@ export function useSettingsDraft<T extends Record<string, unknown>>(
     setDraft({});
   }, []);
 
-  const commit = useCallback((remote: T) => {
-    setBase(remote);
+  const commit = useCallback((_remote: T) => {
     setDraft({});
   }, []);
 

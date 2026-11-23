@@ -5,6 +5,7 @@ import { Switch } from '@/components/ui/ToggleGroup';
 import { useBranding } from '@/contexts/BrandingContext';
 import { useToast } from '@/contexts/ToastContext';
 import { apiPut } from '@/utils/fetchInterceptor';
+import { useSettingsDraft } from '@/hooks/useSettingsDraft';
 import { PermissionChecker } from '@/components/PermissionChecker';
 import { PERMISSIONS } from '@/constants/permissions';
 
@@ -16,6 +17,7 @@ interface SystemSettingsSectionProps {
   onUpdateSessionRebuild: (enabled: boolean) => Promise<unknown> | unknown;
   storeToolPayload: boolean;
   onUpdateStoreToolPayload: (enabled: boolean) => Promise<unknown> | unknown;
+  nameSeparator: string;
   onUpdateNameSeparator: (value: string) => Promise<unknown> | unknown;
 }
 
@@ -28,6 +30,7 @@ const SystemSettingsSection: React.FC<SystemSettingsSectionProps> = ({
   onUpdateSessionRebuild,
   storeToolPayload,
   onUpdateStoreToolPayload,
+  nameSeparator,
   onUpdateNameSeparator,
 }) => {
   const { t } = useTranslation();
@@ -35,7 +38,8 @@ const SystemSettingsSection: React.FC<SystemSettingsSectionProps> = ({
   const { dashboardName, setDashboardName } = useBranding();
   const [tempDashboardName, setTempDashboardName] = useState(dashboardName);
   const [savingDashboardName, setSavingDashboardName] = useState(false);
-  const [tempNameSeparator, setTempNameSeparator] = useState<string>('-');
+  const separatorDraft = useSettingsDraft<{ value: string }>({ value: nameSeparator });
+  const tempNameSeparator = separatorDraft.values.value;
 
   useEffect(() => {
     setTempDashboardName(dashboardName);
@@ -58,6 +62,7 @@ const SystemSettingsSection: React.FC<SystemSettingsSectionProps> = ({
 
   const saveNameSeparator = async () => {
     await onUpdateNameSeparator(tempNameSeparator);
+    separatorDraft.commit({ value: tempNameSeparator });
   };
 
   return (
@@ -112,7 +117,7 @@ const SystemSettingsSection: React.FC<SystemSettingsSectionProps> = ({
                 <input
                   type="text"
                   value={tempNameSeparator}
-                  onChange={(e) => setTempNameSeparator(e.target.value)}
+                  onChange={(e) => separatorDraft.setField('value', e.target.value)}
                   placeholder="-"
                   className="flex-1 mt-1 block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
                   disabled={loading}

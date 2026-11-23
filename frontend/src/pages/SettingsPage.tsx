@@ -98,44 +98,11 @@ const SettingsPage: React.FC = () => {
 
 
 
-  const [tempMCPRouterConfig, setTempMCPRouterConfig] = useState<{
-    apiKey: string;
-    referer: string;
-    title: string;
-    baseUrl: string;
-  }>({
-    apiKey: '',
-    referer: 'https://www.mcphub.app',
-    title: 'MCPHub',
-    baseUrl: 'https://api.mcprouter.to/v1',
-  });
 
 
 
 
   const { dashboardName, setDashboardName } = useBranding();
-  const [tempDashboardName, setTempDashboardName] = useState(dashboardName);
-  const [savingDashboardName, setSavingDashboardName] = useState(false);
-  useEffect(() => {
-    setTempDashboardName(dashboardName);
-  }, [dashboardName]);
-  const saveDashboardName = async () => {
-    setSavingDashboardName(true);
-    try {
-      const name = tempDashboardName.trim();
-      const result = await apiPut('/system-config', { dashboardName: name });
-      if (!result.success) throw new Error(result.message || result.error);
-      setDashboardName(name);
-      setTempDashboardName(name);
-      showToast(t('settings.systemConfigUpdated'));
-    } catch {
-      showToast(t('settings.dashboardNameSaveFailed'), 'error');
-    } finally {
-      setSavingDashboardName(false);
-    }
-  };
-
-  const [tempNameSeparator, setTempNameSeparator] = useState<string>('-');
   const [users, setUsers] = useState<User[]>([]);
 
   const {
@@ -215,42 +182,6 @@ const SettingsPage: React.FC = () => {
   }, [savedInstallConfig]);
 
 
-  // Update local tempMCPRouterConfig when mcpRouterConfig changes
-  useEffect(() => {
-    if (mcpRouterConfig) {
-      setTempMCPRouterConfig({
-        apiKey: mcpRouterConfig.apiKey || '',
-        referer: mcpRouterConfig.referer || 'https://www.mcphub.app',
-        title: mcpRouterConfig.title || 'MCPHub',
-        baseUrl: mcpRouterConfig.baseUrl || 'https://api.mcprouter.to/v1',
-      });
-    }
-  }, [mcpRouterConfig]);
-
-
-  // Update local tempNameSeparator when nameSeparator changes
-  useEffect(() => {
-    setTempNameSeparator(nameSeparator);
-  }, [nameSeparator]);
-
-  // Refresh bearer keys when component mounts
-  useEffect(() => {
-    refreshBearerKeys();
-  }, []);
-
-  useEffect(() => {
-    if (!isAdmin) return;
-    apiGet<{ success: boolean; data?: User[] }>('/users').then((result) => {
-      if (result.success && Array.isArray(result.data)) {
-        setUsers(result.data);
-      }
-    });
-  }, [isAdmin]);
-
-  const bearerKeyScopeFilterOptions = useMemo(
-    () => getBearerKeyScopeFilterOptions(t, bearerKeys, users),
-    [t, bearerKeys, users],
-  );
 
   const [sectionsVisible, setSectionsVisible] = useState({
     routingConfig: false,
@@ -369,32 +300,12 @@ const SettingsPage: React.FC = () => {
     installDraftKeysRef.current.delete(key);
   };
 
-  const handleMCPRouterConfigChange = (
-    key: 'apiKey' | 'referer' | 'title' | 'baseUrl',
-    value: string,
-  ) => {
-    setTempMCPRouterConfig({
-      ...tempMCPRouterConfig,
-      [key]: value,
-    });
-  };
-
-  const saveMCPRouterConfig = async (key: 'apiKey' | 'referer' | 'title' | 'baseUrl') => {
-    await updateMCPRouterConfig(key, tempMCPRouterConfig[key]);
-  };
-
-  const saveNameSeparator = async () => {
-    await updateNameSeparator(tempNameSeparator);
-  };
 
   const handlePasswordChangeSuccess = () => {
     setTimeout(() => {
       navigate('/');
     }, 2000);
   };
-
-  const [copiedConfig, setCopiedConfig] = useState(false);
-  const [mcpSettingsJson, setMcpSettingsJson] = useState<string>('');
 
   // New-key form state. Desktop has no user/key-type system (the legacy
   // `kind`/`owner` fields were UI-only - dropped by the backend), so every key
@@ -423,102 +334,6 @@ const SettingsPage: React.FC = () => {
     },
     [],
   );
-
-  const fetchMcpSettings = async () => {
-    try {
-      const result = await exportMCPSettings();
-      console.log('Fetched MCP settings:', result);
-      // Rust returns export_settings as a pretty-printed JSON string, so use it
-      // as-is when it is already a string; otherwise stringify the object.
-      const configJson =
-        typeof result.data === 'string' ? result.data : JSON.stringify(result.data, null, 2);
-      setMcpSettingsJson(configJson);
-    } catch (error) {
-      console.error('Error fetching MCP settings:', error);
-      showToast(t('settings.exportError') || 'Failed to fetch settings', 'error');
-    }
-  };
-
-  useEffect(() => {
-    // Refetch on every open: mcpSettingsJson is a snapshot — after the first
-    // fetch it would serve stale config for Copy/Download even after the user
-    // changed settings.
-    if (sectionsVisible.exportConfig) {
-      fetchMcpSettings();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sectionsVisible.exportConfig]);
-
-  const handleCopyConfig = async () => {
-    if (!mcpSettingsJson) return;
-
-    try {
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(mcpSettingsJson);
-        setCopiedConfig(true);
-        showToast(t('common.copySuccess') || 'Copied to clipboard', 'success');
-        setTimeout(() => setCopiedConfig(false), 2000);
-      } else {
-        // Fallback for HTTP or unsupported clipboard API
-        const textArea = document.createElement('textarea');
-        textArea.value = mcpSettingsJson;
-        textArea.style.position = 'fixed';
-        textArea.style.left = '-9999px';
-        document.body.appendChild(textArea);
-        textArea.focus();
-        textArea.select();
-        try {
-          document.execCommand('copy');
-          setCopiedConfig(true);
-          showToast(t('common.copySuccess') || 'Copied to clipboard', 'success');
-          setTimeout(() => setCopiedConfig(false), 2000);
-        } catch (err) {
-          showToast(t('common.copyFailed') || 'Copy failed', 'error');
-          console.error('Copy to clipboard failed:', err);
-        }
-        document.body.removeChild(textArea);
-      }
-    } catch (error) {
-      console.error('Error copying configuration:', error);
-      showToast(t('common.copyFailed') || 'Copy failed', 'error');
-    }
-  };
-
-  const handleDownloadConfig = async () => {
-    if (!mcpSettingsJson) return;
-
-    // The Tauri webview cannot perform programmatic blob-URL downloads the way
-    // a browser can, so on desktop we hand the file to a native "Save As" dialog
-    // implemented in Rust (save_settings_json). On web we fall back to a Blob.
-    if (isTauri()) {
-      try {
-        await invoke<string>('save_settings_json', {
-          content: mcpSettingsJson,
-          fileName: 'mcp_settings.json',
-        });
-        showToast(t('settings.exportSuccess') || 'Settings exported successfully', 'success');
-      } catch (e) {
-        // The Rust command returns Err("cancelled") when the user dismisses the
-        // save dialog — treat that as a silent no-op rather than an error.
-        if (String(e) !== 'cancelled') {
-          showToast(t('settings.exportError') || 'Failed to export settings', 'error');
-          console.error('Error saving settings file:', e);
-        }
-      }
-      return;
-    }
-
-    const blob = new Blob([mcpSettingsJson], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'mcp_settings.json';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    showToast(t('settings.exportSuccess') || 'Settings exported successfully', 'success');
-  };
 
   return (
     <div>
@@ -621,6 +436,7 @@ const SettingsPage: React.FC = () => {
         expanded={sectionExpanded('mcpRouterConfig', sectionsVisible.mcpRouterConfig)}
         onToggle={() => toggleSection('mcpRouterConfig')}
         loading={loading}
+        mcpRouterConfig={mcpRouterConfig}
         updateMCPRouterConfig={updateMCPRouterConfig}
       />
       )}
@@ -635,6 +451,7 @@ const SettingsPage: React.FC = () => {
         onUpdateSessionRebuild={updateSessionRebuild}
         storeToolPayload={storeToolPayload}
         onUpdateStoreToolPayload={updateStoreToolPayload}
+        nameSeparator={nameSeparator}
         onUpdateNameSeparator={updateNameSeparator}
       />
       )}

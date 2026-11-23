@@ -10,6 +10,7 @@ interface McpRouterSectionProps {
   expanded: boolean;
   onToggle: () => void;
   loading: boolean;
+  mcpRouterConfig: { apiKey: string; referer: string; title: string; baseUrl: string };
   updateMCPRouterConfig: (
     key: 'apiKey' | 'referer' | 'title' | 'baseUrl',
     value: string,
@@ -23,14 +24,15 @@ const McpRouterSection: React.FC<McpRouterSectionProps> = ({
   expanded,
   onToggle,
   loading,
+  mcpRouterConfig,
   updateMCPRouterConfig,
 }) => {
   const { t } = useTranslation();
   const draft = useSettingsDraft<Record<McpRouterField, string>>({
-    apiKey: '',
-    referer: 'https://www.mcphub.app',
-    title: 'MCPHub',
-    baseUrl: 'https://api.mcprouter.to/v1',
+    apiKey: mcpRouterConfig.apiKey || '',
+    referer: mcpRouterConfig.referer || 'https://www.mcphub.app',
+    title: mcpRouterConfig.title || 'MCPHub',
+    baseUrl: mcpRouterConfig.baseUrl || 'https://api.mcprouter.to/v1',
   });
 
   const handleChange = (key: McpRouterField, value: string) => {
