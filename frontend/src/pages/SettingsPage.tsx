@@ -302,7 +302,8 @@ const SettingsPage: React.FC = () => {
   };
 
   const saveInstallConfig = async (key: 'pythonIndexUrl' | 'npmRegistry' | 'baseUrl') => {
-    await updateInstallConfig(key, installConfig[key]);
+    const ok = await updateInstallConfig(key, installConfig[key]);
+    if (ok === false) return; // 保存失败保留 touched 保护，防远端快照冲掉未保存编辑
     // Saved value now matches the draft — let future saved-snapshot rebuilds
     // own this key again.
     installDraftKeysRef.current.delete(key);
