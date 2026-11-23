@@ -38,6 +38,8 @@ import {
 } from '@/utils/bearerKeyScopeFilter';
 import BearerKeyRow from '@/components/settings/BearerKeyRow';
 import SystemSettingsSection from '@/components/settings/SystemSettingsSection';
+import PasswordSection from '@/components/settings/PasswordSection';
+import ExportConfigSection from '@/components/settings/ExportConfigSection';
 import OAuthClientsPager, { OAUTH_CLIENTS_PAGE_SIZE, type OAuthClientRow } from '@/components/settings/OAuthClientsPager';
 import SrSlider from '@/components/settings/SrSlider';
 import {
@@ -4127,84 +4129,17 @@ const SettingsPage: React.FC = () => {
         </div>
       </PermissionChecker>
 
-      {/* Change Password - Hidden in no-login (skipAuth) mode */}
-      {!auth.skipAuth && (
-      <div className="hub-card mb-6 overflow-hidden" data-section="password">
-        <div
-          className="flex justify-between items-center cursor-pointer transition-colors hover:bg-[var(--hub-surface-hover)] py-3 px-5"
-          onClick={() => toggleSection('password')}
-          role="button"
-        >
-          <div className="flex items-center gap-2.5">
-            <KeyRound size={15} className="text-[var(--hub-ink-2)]" />
-            <h2 className="font-medium text-[var(--hub-ink)]">{t('auth.changePassword')}</h2>
-          </div>
-          <span className="text-[var(--hub-ink-3)]">{sectionsVisible.password ? '−' : '+'}</span>
-        </div>
+      <PasswordSection
+        skipAuth={auth.skipAuth}
+        expanded={sectionsVisible.password}
+        onToggle={() => toggleSection('password')}
+      />
 
-        {sectionsVisible.password && (
-          <div className="max-w-lg pb-4 px-6 pt-4 border-t border-[var(--hub-line-2)]">
-            <ChangePasswordForm onSuccess={handlePasswordChangeSuccess} />
-          </div>
-        )}
-      </div>
-      )}
-
-      {/* Export MCP Settings */}
-      <PermissionChecker permissions={PERMISSIONS.SETTINGS_EXPORT_CONFIG}>
-        <div className="hub-card mb-6 overflow-hidden">
-          <div
-            className="flex justify-between items-center cursor-pointer transition-colors hover:bg-[var(--hub-surface-hover)] py-3 px-5"
-            onClick={() => toggleSection('exportConfig')}
-          >
-            <div className="flex items-center gap-2.5">
-              <FileDown size={15} className="text-[var(--hub-ink-2)]" />
-              <h2 className="font-medium text-[var(--hub-ink)]">{t('settings.exportMcpSettings')}</h2>
-            </div>
-            <span className="text-[var(--hub-ink-3)]">{sectionsVisible.exportConfig ? '−' : '+'}</span>
-          </div>
-
-          {sectionsVisible.exportConfig && (
-            <div className="space-y-4 pb-4 px-6 pt-4 border-t border-[var(--hub-line-2)]">
-              <div className="p-3 bg-gray-50 dark:bg-[var(--hub-item)] rounded-md">
-                <div className="mb-4">
-                  <h3 className="font-medium text-gray-700">{t('settings.mcpSettingsJson')}</h3>
-                  <p className="text-sm text-gray-500">
-                    {t('settings.mcpSettingsJsonDescription')}
-                  </p>
-                </div>
-                <div className="space-y-3">
-                  <div className="flex items-center gap-3">
-                    <button
-                      onClick={handleCopyConfig}
-                      disabled={!mcpSettingsJson}
-                      className="hub-btn primary"
-                    >
-                      {copiedConfig ? <Check size={16} /> : <Copy size={16} />}
-                      {copiedConfig ? t('common.copied') : t('settings.copyToClipboard')}
-                    </button>
-                    <button
-                      onClick={handleDownloadConfig}
-                      disabled={!mcpSettingsJson}
-                      className="hub-btn"
-                    >
-                      <Download size={16} />
-                      {t('settings.downloadJson')}
-                    </button>
-                  </div>
-                  {mcpSettingsJson && (
-                    <div className="mt-3">
-                      <pre className="p-4 rounded-md overflow-x-auto text-xs max-h-96" style={{ background: 'var(--hub-bg-2)', color: 'var(--hub-ink)' }}>
-                        {mcpSettingsJson}
-                      </pre>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      </PermissionChecker>
+      <ExportConfigSection
+        expanded={sectionsVisible.exportConfig}
+        onToggle={() => toggleSection('exportConfig')}
+        exportMCPSettings={exportMCPSettings}
+      />
 
       <ConfirmDialog
         isOpen={showClearCacheDialog}
