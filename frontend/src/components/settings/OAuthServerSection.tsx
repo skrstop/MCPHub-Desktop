@@ -200,7 +200,12 @@ const OAuthServerSection: React.FC<OAuthServerSectionProps> = ({
     // Rust contract: `.filter(|v| *v > 0)` + as_i64 — 0, negatives, and
     // fractions silently fall back to the default lifetime while the UI would
     // keep showing the stored value. Reject at the source.
-    if (Number.isNaN(parsedValue) || parsedValue <= 0 || !Number.isInteger(parsedValue)) {
+    if (
+      Number.isNaN(parsedValue) ||
+      parsedValue <= 0 ||
+      !Number.isInteger(parsedValue) ||
+      parsedValue > Number.MAX_SAFE_INTEGER // 超过 i64 安全上限会被后端静默回退默认值（R48）
+    ) {
       showToast(t('settings.invalidNumberInput') || 'Please enter a valid number', 'error');
       return;
     }
@@ -226,7 +231,11 @@ const OAuthServerSection: React.FC<OAuthServerSectionProps> = ({
     }
 
     const parsedValue = Number(rawValue);
-    if (Number.isNaN(parsedValue) || parsedValue < 0) {
+    if (
+      Number.isNaN(parsedValue) ||
+      parsedValue < 0 ||
+      !Number.isFinite(parsedValue) // Infinity 会绕过 <0/NaN 检查并序列化为 null（R48）
+    ) {
       showToast(t('settings.invalidNumberInput') || 'Please enter a valid number', 'error');
       return;
     }
