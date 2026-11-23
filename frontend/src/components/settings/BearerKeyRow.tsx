@@ -3,17 +3,13 @@ import { useTranslation } from 'react-i18next';
 import { Switch } from '@/components/ui/ToggleGroup';
 import { MultiSelect } from '@/components/ui/MultiSelect';
 import { SimpleSelect } from '@/components/ui/SimpleSelect';
-import { Copy, Check, Edit, Trash2, X } from 'lucide-react';
+import { Copy, Edit, Trash2, X } from 'lucide-react';
 import { useToast } from '@/contexts/ToastContext';
 import { copyText } from '@/components/ui/EndpointCopy';
 import type { BearerKey } from '@/types';
 
-import { apiDelete, apiGet, apiPost, apiPut } from '@/utils/fetchInterceptor';
-import {
-  filterBearerKeysByScopeFilter,
-  getBearerKeyScopeFilterOptions,
-  type BearerKeyScopeFilterValue,
-} from '@/utils/bearerKeyScopeFilter';
+
+
 
 interface BearerKeyRowProps {
   keyData: BearerKey;

@@ -1,42 +1,32 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { emit } from '@tauri-apps/api/event';
-import ChangePasswordForm from '@/components/ChangePasswordForm';
-import { Switch } from '@/components/ui/ToggleGroup';
+
+
 import { MultiSelect } from '@/components/ui/MultiSelect';
-import { SimpleSelect } from '@/components/ui/SimpleSelect';
-import RuntimeVersionManager from '@/components/RuntimeVersionManager';
+
 import { useSettingsData } from '@/hooks/useSettingsData';
 import { useRagData } from '@/hooks/useRagData';
 import { searchGroups } from '@/services/groupService';
 import { useToast } from '@/contexts/ToastContext';
-import { PermissionChecker } from '@/components/PermissionChecker';
-import { PERMISSIONS } from '@/constants/permissions';
+
+
 import { isTauri } from '@/utils/tauriClient';
-import { getSmartRoutingPath } from '@/utils/runtime';
-import { buildMcpClientConfig, mcpConfigUsesTokenPlaceholder } from '@/utils/mcpConfig';
-import { invoke } from '@tauri-apps/api/core';
-import { Copy, Check, Download, Edit, Trash2, Code as CodeIcon, Zap, Database, Wrench, Sparkles, RefreshCw, Route as RouteIcon, Key, Lock, Cloud, SlidersHorizontal, ShieldCheck, Package, KeyRound, FileDown, X, FileText, Loader2 } from 'lucide-react';
-import { EndpointCopy, copyText } from '@/components/ui/EndpointCopy';
+
+
+
+
+
 import type { BearerKey, User } from '@/types';
 import { useServerContext } from '@/contexts/ServerContext';
 import { useGroupData } from '@/hooks/useGroupData';
 import { useAuth } from '@/contexts/AuthContext';
 import { useBranding } from '@/contexts/BrandingContext';
-import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import ToolPolicyPanel from '@/components/ToolPolicyPanel';
-import SmartRoutingIndexPanel from '@/components/SmartRoutingIndexPanel';
 import ModelVectorSettings from '@/components/ModelVectorSettings';
-import { reindexSmartRouting } from '@/services/smartRoutingService';
-import ReindexDialog from '@/components/ReindexDialog';
-import { apiDelete, apiGet, apiPost, apiPut } from '@/utils/fetchInterceptor';
-import {
-  filterBearerKeysByScopeFilter,
-  getBearerKeyScopeFilterOptions,
-  type BearerKeyScopeFilterValue,
-} from '@/utils/bearerKeyScopeFilter';
-import BearerKeyRow from '@/components/settings/BearerKeyRow';
+
+import { apiGet } from '@/utils/fetchInterceptor';
+
 import SystemSettingsSection from '@/components/settings/SystemSettingsSection';
 import PasswordSection from '@/components/settings/PasswordSection';
 import ExportConfigSection from '@/components/settings/ExportConfigSection';
@@ -47,33 +37,13 @@ import RouteConfigSection from '@/components/settings/RouteConfigSection';
 import BearerKeysSection from '@/components/settings/BearerKeysSection';
 import OAuthServerSection from '@/components/settings/OAuthServerSection';
 import SmartRoutingSection from '@/components/settings/SmartRoutingSection';
-import {
-  searchSettingsSections,
-  type SettingsSectionId,
-} from '@/components/settings/settingsRegistry';
-import OAuthClientsPager, { OAUTH_CLIENTS_PAGE_SIZE, type OAuthClientRow } from '@/components/settings/OAuthClientsPager';
-import SrSlider from '@/components/settings/SrSlider';
-import {
-  getDefaultTokenLimitForUI,
-  EMBEDDING_PROVIDER_PRESETS,
-  getEmbeddingProviderPresetId,
-  parseEmbeddingMaxTokensForUpdate,
-  parseEmbeddingDimensionsForUpdate,
-  parseOptionalSearchSettingForUpdate,
-  parseBasePacingDelayForUpdate,
-  isSimilarityThreshold,
-  isFullSchemaTopN,
-  type EmbeddingProviderPresetId,
-} from '@/components/settings/embeddingPresets';
+import { searchSettingsSections, type SettingsSectionId } from '@/components/settings/settingsRegistry';
+
 
 // Mirrors TOOL_DEFINITION_FIELDS / DEFAULT_TOOL_DEFINITION_FIELDS in
 // origin src/constants/smartRoutingDefaults.ts (origin #1286; the desktop
 // smart_routing backend consumes the same key).
-import {
-  TOOL_DEFINITION_FIELDS,
-  DEFAULT_TOOL_DEFINITION_FIELDS,
-  fieldTipKey,
-} from '@/utils/toolDefinitionFields';
+import { TOOL_DEFINITION_FIELDS, DEFAULT_TOOL_DEFINITION_FIELDS } from '@/utils/toolDefinitionFields';
 
 
 
@@ -106,11 +76,15 @@ const SettingsPage: React.FC = () => {
   const [users, setUsers] = useState<User[]>([]);
   useEffect(() => {
     if (!isAdmin) return;
-    apiGet<{ success: boolean; data?: User[] }>('/users').then((result) => {
-      if (result.success && Array.isArray(result.data)) {
-        setUsers(result.data);
-      }
-    });
+    apiGet<{ success: boolean; data?: User[] }>('/users')
+      .then((result) => {
+        if (result.success && Array.isArray(result.data)) {
+          setUsers(result.data);
+        }
+      })
+      .catch(() => {
+        // 用户列表拉取失败不阻塞设置页（仅影响策略用户名补全/筛选排序）
+      });
   }, [isAdmin]);
 
   const {

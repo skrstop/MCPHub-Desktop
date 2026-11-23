@@ -45,7 +45,7 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
   },
   {
     id: 'smartRoutingConfig',
-    titleKey: 'settings.smartRoutingSectionTitle',
+    titleKey: 'pages.settings.smartRouting',
     fallbackTitle: 'Smart Routing',
     icon: 'Sparkles',
     keywords: [
