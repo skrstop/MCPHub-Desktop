@@ -104,6 +104,14 @@ const SettingsPage: React.FC = () => {
 
   const { dashboardName, setDashboardName } = useBranding();
   const [users, setUsers] = useState<User[]>([]);
+  useEffect(() => {
+    if (!isAdmin) return;
+    apiGet<{ success: boolean; data?: User[] }>('/users').then((result) => {
+      if (result.success && Array.isArray(result.data)) {
+        setUsers(result.data);
+      }
+    });
+  }, [isAdmin]);
 
   const {
     routingConfig,
@@ -349,7 +357,7 @@ const SettingsPage: React.FC = () => {
         />
       </div>
 
-      {isAdmin && (
+      {isAdmin && sectionShown('toolPolicies') && (
         <ToolPolicyPanel
           nameSeparator={nameSeparator}
           rules={toolPolicies}

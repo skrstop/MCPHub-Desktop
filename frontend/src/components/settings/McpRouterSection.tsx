@@ -40,8 +40,9 @@ const McpRouterSection: React.FC<McpRouterSectionProps> = ({
   };
 
   const save = async (key: McpRouterField) => {
-    await updateMCPRouterConfig(key, draft.values[key]);
-    draft.commit(draft.values);
+    const ok = await updateMCPRouterConfig(key, draft.values[key]);
+    // 保存失败不清草稿：输入保留，用户可重试（对齐 OAuth 分区字段级保存语义）
+    if (ok !== false) draft.commit(draft.values);
   };
 
   if (isTauri()) return null;

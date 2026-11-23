@@ -93,7 +93,8 @@ const ToolResultCompressionSection: React.FC<ToolResultCompressionSectionProps> 
     }
 
     if (Object.keys(updates).length > 0) {
-      await updateConfigBatch(updates);
+      const ok = await updateConfigBatch(updates);
+      if (ok === false) return; // 保存失败不清草稿
       draft.commit({
         minTokens: String(minTokens),
         maxOutputTokens: String(maxOutputTokens),

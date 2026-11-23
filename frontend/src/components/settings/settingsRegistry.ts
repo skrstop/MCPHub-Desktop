@@ -26,11 +26,16 @@ export interface SettingsSectionMeta {
   icon: string;
   /** Search keywords (zh + en). */
   keywords: string[];
-  /** Hidden entirely on the desktop (Tauri) client. */
-  webOnly?: boolean;
 }
 
 export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
+  {
+    id: 'toolPolicies',
+    titleKey: 'settings.toolPolicies.title',
+    fallbackTitle: 'Tool Policies',
+    icon: 'Wrench',
+    keywords: ['tool policy', 'rules', '工具策略', '规则', '策略'],
+  },
   {
     id: 'bearerKeys',
     titleKey: 'settings.bearerKeysSectionTitle',
@@ -105,7 +110,6 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
     fallbackTitle: 'MCPRouter',
     icon: 'Cloud',
     keywords: ['mcprouter', 'api key', 'base url', '路由', '密钥'],
-    webOnly: true,
   },
   {
     id: 'toolResultCompressionConfig',
@@ -113,7 +117,6 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
     fallbackTitle: 'Tool Result Compression',
     icon: 'FileText',
     keywords: ['compression', 'tokens', 'compress', '压缩', '工具结果', 'token'],
-    webOnly: true,
   },
 ];
 
