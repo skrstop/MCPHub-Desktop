@@ -1,0 +1,119 @@
+import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Cloud } from 'lucide-react';
+import { isTauri } from '@/utils/tauriClient';
+import { PermissionChecker } from '@/components/PermissionChecker';
+import { PERMISSIONS } from '@/constants/permissions';
+
+interface McpRouterSectionProps {
+  expanded: boolean;
+  onToggle: () => void;
+  loading: boolean;
+  updateMCPRouterConfig: (
+    key: 'apiKey' | 'referer' | 'title' | 'baseUrl',
+    value: string,
+  ) => Promise<unknown> | unknown;
+}
+
+type McpRouterField = 'apiKey' | 'referer' | 'title' | 'baseUrl';
+
+/** MCPRouter 配置分区（web 模式专属，桌面端隐藏）。 */
+const McpRouterSection: React.FC<McpRouterSectionProps> = ({
+  expanded,
+  onToggle,
+  loading,
+  updateMCPRouterConfig,
+}) => {
+  const { t } = useTranslation();
+  const [tempConfig, setTempConfig] = useState<Record<McpRouterField, string>>({
+    apiKey: '',
+    referer: 'https://www.mcphub.app',
+    title: 'MCPHub',
+    baseUrl: 'https://api.mcprouter.to/v1',
+  });
+
+  const handleChange = (key: McpRouterField, value: string) => {
+    setTempConfig((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const save = async (key: McpRouterField) => {
+    await updateMCPRouterConfig(key, tempConfig[key]);
+  };
+
+  if (isTauri()) return null;
+
+  return (
+    <PermissionChecker permissions={PERMISSIONS.SETTINGS_INSTALL_CONFIG}>
+      <div className="hub-card mb-6 overflow-hidden">
+        <div
+          className="flex justify-between items-center cursor-pointer transition-colors hover:bg-[var(--hub-surface-hover)] py-3 px-5"
+          onClick={onToggle}
+        >
+          <div className="flex items-center gap-2.5">
+            <Cloud size={15} className="text-[var(--hub-ink-2)]" />
+            <h2 className="font-medium text-[var(--hub-ink)]">{t('settings.mcpRouterConfig')}</h2>
+          </div>
+          <span className="text-[var(--hub-ink-3)]">{expanded ? '−' : '+'}</span>
+        </div>
+
+        {expanded && (
+          <div className="space-y-4 pb-4 px-6 pt-4 border-t border-[var(--hub-line-2)]">
+            <div className="p-3 bg-gray-50 dark:bg-[var(--hub-item)] rounded-md">
+              <div className="mb-2">
+                <h3 className="font-medium text-gray-700">{t('settings.mcpRouterApiKey')}</h3>
+                <p className="text-sm text-gray-500">
+                  {t('settings.mcpRouterApiKeyDescription')}
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <input
+                  type="password"
+                  value={tempConfig.apiKey}
+                  onChange={(e) => handleChange('apiKey', e.target.value)}
+                  placeholder={t('settings.mcpRouterApiKeyPlaceholder')}
+                  className="flex-1 mt-1 block w-full py-2 px-3 border rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm border-gray-300 form-input"
+                  disabled={loading}
+                />
+                <button
+                  onClick={() => save('apiKey')}
+                  disabled={loading}
+                  className="hub-btn primary"
+                >
+                  {t('common.save')}
+                </button>
+              </div>
+            </div>
+
+            <div className="p-3 bg-gray-50 dark:bg-[var(--hub-item)] rounded-md">
+              <div className="mb-2">
+                <h3 className="font-medium text-gray-700">{t('settings.mcpRouterBaseUrl')}</h3>
+                <p className="text-sm text-gray-500">
+                  {t('settings.mcpRouterBaseUrlDescription')}
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <input
+                  type="text"
+                  value={tempConfig.baseUrl}
+                  onChange={(e) => handleChange('baseUrl', e.target.value)}
+                  placeholder={t('settings.mcpRouterBaseUrlPlaceholder')}
+                  className="flex-1 mt-1 block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
+                  disabled={loading}
+                />
+                <button
+                  onClick={() => save('baseUrl')}
+                  disabled={loading}
+                  className="hub-btn primary"
+                >
+                  {t('common.save')}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </PermissionChecker>
+  );
+};
+
+export default McpRouterSection;

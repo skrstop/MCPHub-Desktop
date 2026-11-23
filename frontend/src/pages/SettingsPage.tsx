@@ -40,6 +40,7 @@ import BearerKeyRow from '@/components/settings/BearerKeyRow';
 import SystemSettingsSection from '@/components/settings/SystemSettingsSection';
 import PasswordSection from '@/components/settings/PasswordSection';
 import ExportConfigSection from '@/components/settings/ExportConfigSection';
+import McpRouterSection from '@/components/settings/McpRouterSection';
 import OAuthClientsPager, { OAUTH_CLIENTS_PAGE_SIZE, type OAuthClientRow } from '@/components/settings/OAuthClientsPager';
 import SrSlider from '@/components/settings/SrSlider';
 import {
@@ -3756,79 +3757,12 @@ const SettingsPage: React.FC = () => {
         </div>
       </PermissionChecker>}
 
-      {/* MCPRouter Configuration Settings - Hidden in desktop client */}
-      {!isTauri() && <PermissionChecker permissions={PERMISSIONS.SETTINGS_INSTALL_CONFIG}>
-        <div className="hub-card mb-6 overflow-hidden">
-          <div
-            className="flex justify-between items-center cursor-pointer transition-colors hover:bg-[var(--hub-surface-hover)] py-3 px-5"
-            onClick={() => toggleSection('mcpRouterConfig')}
-          >
-            <div className="flex items-center gap-2.5">
-              <Cloud size={15} className="text-[var(--hub-ink-2)]" />
-              <h2 className="font-medium text-[var(--hub-ink)]">{t('settings.mcpRouterConfig')}</h2>
-            </div>
-            <span className="text-[var(--hub-ink-3)]">
-              {sectionsVisible.mcpRouterConfig ? '−' : '+'}
-            </span>
-          </div>
-
-          {sectionsVisible.mcpRouterConfig && (
-            <div className="space-y-4 pb-4 px-6 pt-4 border-t border-[var(--hub-line-2)]">
-              <div className="p-3 bg-gray-50 dark:bg-[var(--hub-item)] rounded-md">
-                <div className="mb-2">
-                  <h3 className="font-medium text-gray-700">{t('settings.mcpRouterApiKey')}</h3>
-                  <p className="text-sm text-gray-500">
-                    {t('settings.mcpRouterApiKeyDescription')}
-                  </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <input
-                    type="password"
-                    value={tempMCPRouterConfig.apiKey}
-                    onChange={(e) => handleMCPRouterConfigChange('apiKey', e.target.value)}
-                    placeholder={t('settings.mcpRouterApiKeyPlaceholder')}
-                    className="flex-1 mt-1 block w-full py-2 px-3 border rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm border-gray-300 form-input"
-                    disabled={loading}
-                  />
-                  <button
-                    onClick={() => saveMCPRouterConfig('apiKey')}
-                    disabled={loading}
-                    className="hub-btn primary"
-                  >
-                    {t('common.save')}
-                  </button>
-                </div>
-              </div>
-
-              <div className="p-3 bg-gray-50 dark:bg-[var(--hub-item)] rounded-md">
-                <div className="mb-2">
-                  <h3 className="font-medium text-gray-700">{t('settings.mcpRouterBaseUrl')}</h3>
-                  <p className="text-sm text-gray-500">
-                    {t('settings.mcpRouterBaseUrlDescription')}
-                  </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <input
-                    type="text"
-                    value={tempMCPRouterConfig.baseUrl}
-                    onChange={(e) => handleMCPRouterConfigChange('baseUrl', e.target.value)}
-                    placeholder={t('settings.mcpRouterBaseUrlPlaceholder')}
-                    className="flex-1 mt-1 block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
-                    disabled={loading}
-                  />
-                  <button
-                    onClick={() => saveMCPRouterConfig('baseUrl')}
-                    disabled={loading}
-                    className="hub-btn primary"
-                  >
-                    {t('common.save')}
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      </PermissionChecker>}
+      <McpRouterSection
+        expanded={sectionsVisible.mcpRouterConfig}
+        onToggle={() => toggleSection('mcpRouterConfig')}
+        loading={loading}
+        updateMCPRouterConfig={updateMCPRouterConfig}
+      />
 
 <SystemSettingsSection
         loading={loading}
