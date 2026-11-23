@@ -1,0 +1,68 @@
+import { describe, it, expect } from 'vitest';
+import {
+  SETTINGS_SECTIONS,
+  WEB_ONLY_SECTIONS,
+  searchSettingsSections,
+  type SettingsSectionId,
+} from './settingsRegistry';
+
+const translate = (_key: string, fallback?: string) => fallback ?? '';
+
+describe('settingsRegistry', () => {
+  it('注册表包含 11 个分区且 id 唯一', () => {
+    expect(SETTINGS_SECTIONS).toHaveLength(11);
+    const ids = SETTINGS_SECTIONS.map((s) => s.id);
+    expect(new Set(ids).size).toBe(11);
+  });
+
+  it('每个分区都有 titleKey/fallbackTitle/icon/keywords', () => {
+    for (const s of SETTINGS_SECTIONS) {
+      expect(s.titleKey).toBeTruthy();
+      expect(s.fallbackTitle).toBeTruthy();
+      expect(s.icon).toBeTruthy();
+      expect(s.keywords.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('空查询返回全部分区', () => {
+    expect(searchSettingsSections('', translate)).toEqual(
+      new Set(SETTINGS_SECTIONS.map((s) => s.id)),
+    );
+    expect(searchSettingsSections('   ', translate)).toEqual(
+      new Set(SETTINGS_SECTIONS.map((s) => s.id)),
+    );
+  });
+
+  it('按 id 匹配（大小写不敏感）', () => {
+    expect(searchSettingsSections('BEARERKEYS', translate)).toEqual(new Set<SettingsSectionId>(['bearerKeys']));
+  });
+
+  it('按 fallbackTitle 匹配', () => {
+    expect(searchSettingsSections('smart routing', translate)).toContain('smartRoutingConfig');
+  });
+
+  it('中文关键词命中', () => {
+    expect(searchSettingsSections('免登录', translate)).toContain('routingConfig');
+    expect(searchSettingsSections('密钥', translate)).toEqual(
+      expect.any(Set),
+    );
+    const hits = searchSettingsSections('密钥', translate);
+    expect(hits.has('bearerKeys')).toBe(true);
+    expect(hits.has('mcpRouterConfig')).toBe(true);
+  });
+
+  it('英文关键词命中', () => {
+    expect(searchSettingsSections('token', translate)).toContain('bearerKeys');
+    expect(searchSettingsSections('oauth', translate)).toContain('oauthServerConfig');
+  });
+
+  it('无命中返回空集', () => {
+    expect(searchSettingsSections('zzz-no-such-keyword', translate).size).toBe(0);
+  });
+
+  it('WEB_ONLY_SECTIONS 仅含桌面不渲染的 web 分区', () => {
+    expect([...WEB_ONLY_SECTIONS].sort()).toEqual(
+      ['mcpRouterConfig', 'toolResultCompressionConfig'].sort(),
+    );
+  });
+});
