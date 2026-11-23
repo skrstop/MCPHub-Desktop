@@ -1807,7 +1807,8 @@
     "mcpToolLanguageAuto": "Arayüz dilini takip et",
     "mcpToolLanguageHint": "Yerleşik araçların (rag_*, decision_decide, …) açıklamalarının VE parametre belgelerinin dili. Varsayılan İngilizcedir. Arayüz diliyle otomatik değişmesi için \"Arayüz dilini takip et\" seçeneğini seçin.",
     "decisionDevice": "Karar Çalışma Aygıtı",
-    "decisionDeviceSaved": "Karar aygıtı kaydedildi"
+    "decisionDeviceSaved": "Karar aygıtı kaydedildi",
+    "searchNoResults": "Eşleşen ayar bölümü bulunamadı"
   },
   "mcpb": {
     "upload": "Yükle",

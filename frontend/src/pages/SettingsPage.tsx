@@ -324,6 +324,12 @@ const SettingsPage: React.FC = () => {
         />
       </div>
 
+      {searchActive && searchHits.size === 0 && (
+        <p className="hub-sub mt-4" role="status">
+          {t('settings.searchNoResults', '未找到匹配的设置分区') as string}
+        </p>
+      )}
+
       {isAdmin && sectionShown('toolPolicies') && (
         <ToolPolicyPanel
           nameSeparator={nameSeparator}

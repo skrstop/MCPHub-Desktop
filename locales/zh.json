@@ -1807,7 +1807,8 @@
     "mcpToolLanguageAuto": "跟随界面语言",
     "mcpToolLanguageHint": "内置工具（rag_*、decision_decide 等）的描述与参数说明语言；默认英文。选择「跟随界面语言」可随界面语言自动切换。",
     "decisionDevice": "决策运行设备",
-    "decisionDeviceSaved": "决策设备已保存"
+    "decisionDeviceSaved": "决策设备已保存",
+    "searchNoResults": "未找到匹配的设置分区"
   },
   "mcpb": {
     "upload": "上传",

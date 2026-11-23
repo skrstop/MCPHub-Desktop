@@ -1807,7 +1807,8 @@
     "mcpToolLanguageAuto": "Follow UI language",
     "mcpToolLanguageHint": "Language for the builtin tools' descriptions AND parameter docs (rag_*, decision_decide, …). Defaults to English. Choose \"Follow UI language\" to switch automatically with the interface language.",
     "decisionDevice": "Decision Runtime Device",
-    "decisionDeviceSaved": "Decision device saved"
+    "decisionDeviceSaved": "Decision device saved",
+    "searchNoResults": "No matching settings sections"
   },
   "mcpb": {
     "upload": "Upload",

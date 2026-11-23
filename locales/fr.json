@@ -1807,7 +1807,8 @@
     "mcpToolLanguageAuto": "Suivre la langue de l'interface",
     "mcpToolLanguageHint": "Langue des descriptions ET de la documentation des paramètres des outils intégrés (rag_*, decision_decide, …). Anglais par défaut. Choisissez « Suivre la langue de l'interface » pour basculer automatiquement.",
     "decisionDevice": "Périphérique d'exécution de décision",
-    "decisionDeviceSaved": "Périphérique de décision enregistré"
+    "decisionDeviceSaved": "Périphérique de décision enregistré",
+    "searchNoResults": "Aucune section de paramètres correspondante"
   },
   "mcpb": {
     "upload": "Télécharger",

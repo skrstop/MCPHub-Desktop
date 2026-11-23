@@ -1866,7 +1866,8 @@
     "mcpToolLanguageAuto": "Seguir el idioma de la interfaz",
     "mcpToolLanguageHint": "Idioma de las descripciones Y de la documentación de parámetros de las herramientas integradas (rag_*, decision_decide, …). Por defecto, inglés. Elija \"Seguir el idioma de la interfaz\" para cambiar automáticamente.",
     "decisionDevice": "Dispositivo de ejecución de decisiones",
-    "decisionDeviceSaved": "Dispositivo de decisión guardado"
+    "decisionDeviceSaved": "Dispositivo de decisión guardado",
+    "searchNoResults": "No hay secciones de configuración coincidentes"
   },
   "mcpb": {
     "upload": "Subir",

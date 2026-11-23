@@ -1807,7 +1807,8 @@
     "mcpToolLanguageAuto": "Theo ngôn ngữ giao diện",
     "mcpToolLanguageHint": "Ngôn ngữ của mô tả VÀ tài liệu tham số của các công cụ có sẵn (rag_*, decision_decide, …). Mặc định tiếng Anh. Chọn \"Theo ngôn ngữ giao diện\" để tự động đổi theo giao diện.",
     "decisionDevice": "Thiết bị chạy quyết định",
-    "decisionDeviceSaved": "Đã lưu thiết bị quyết định"
+    "decisionDeviceSaved": "Đã lưu thiết bị quyết định",
+    "searchNoResults": "Không tìm thấy phần cài đặt phù hợp"
   },
   "mcpb": {
     "upload": "Tải lên",
