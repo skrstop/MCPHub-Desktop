@@ -186,6 +186,14 @@ const SettingsPage: React.FC = () => {
   const sectionShown = (id: SettingsSectionId) =>
     !searchActive ||
     (searchHits.has(id) && !(WEB_ONLY_SECTIONS.has(id) && isTauri()));
+  // 搜索命中但当前用户不可见的分区（权限/skipAuth 门在渲染处）不算有效命中，
+  // 否则唯一命中不可见时既无内容也无空态提示（R30）。
+  const sectionSearchable = (id: SettingsSectionId) =>
+    !(WEB_ONLY_SECTIONS.has(id) && isTauri()) &&
+    (id !== 'toolPolicies' || isAdmin) &&
+    (id !== 'password' || !auth.skipAuth);
+  const searchEmpty =
+    searchActive && ![...searchHits].some((id) => sectionSearchable(id));
   const sectionExpanded = (id: SettingsSectionId, manual: boolean) =>
     (searchActive && searchHits.has(id)) || manual;
 
@@ -324,7 +332,7 @@ const SettingsPage: React.FC = () => {
         />
       </div>
 
-      {searchActive && searchHits.size === 0 && (
+      {searchEmpty && (
         <p className="hub-sub mt-4" role="status">
           {t('settings.searchNoResults', '未找到匹配的设置分区') as string}
         </p>
