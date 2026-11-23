@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
+import { useSettingsDraft } from '@/hooks/useSettingsDraft';
 import { useTranslation } from 'react-i18next';
 import { FileText } from 'lucide-react';
 import { Switch } from '@/components/ui/ToggleGroup';
@@ -37,25 +38,15 @@ const ToolResultCompressionSection: React.FC<ToolResultCompressionSectionProps> 
 }) => {
   const { t } = useTranslation();
   const { showToast } = useToast();
-  const [tempConfig, setTempConfig] = useState<{
+  const draft = useSettingsDraft<{
     minTokens: string;
     maxOutputTokens: string;
     strategy: 'auto' | 'json' | 'log' | 'search' | 'diff' | 'text';
   }>({
-    minTokens: '2000',
-    maxOutputTokens: '1200',
-    strategy: 'auto',
+    minTokens: String(config.minTokens || 2000),
+    maxOutputTokens: String(config.maxOutputTokens || 1200),
+    strategy: config.strategy || 'auto',
   });
-
-  useEffect(() => {
-    if (config) {
-      setTempConfig({
-        minTokens: String(config.minTokens || 2000),
-        maxOutputTokens: String(config.maxOutputTokens || 1200),
-        strategy: config.strategy || 'auto',
-      });
-    }
-  }, [config]);
 
   const parsePositiveIntegerSetting = (value: string, label: string): number | null => {
     const parsed = Number(value);
@@ -70,10 +61,7 @@ const ToolResultCompressionSection: React.FC<ToolResultCompressionSectionProps> 
     key: 'minTokens' | 'maxOutputTokens' | 'strategy',
     value: string,
   ) => {
-    setTempConfig((prev) => ({
-      ...prev,
-      [key]: value,
-    }));
+    draft.setField(key, value as any);
   };
 
   const handleEnabledChange = async (value: boolean) => {
@@ -82,13 +70,13 @@ const ToolResultCompressionSection: React.FC<ToolResultCompressionSectionProps> 
 
   const handleSaveConfig = async () => {
     const minTokens = parsePositiveIntegerSetting(
-      tempConfig.minTokens,
+      draft.values.minTokens,
       t('settings.toolResultCompressionMinTokens') || 'Minimum tokens',
     );
     if (minTokens === null) return;
 
     const maxOutputTokens = parsePositiveIntegerSetting(
-      tempConfig.maxOutputTokens,
+      draft.values.maxOutputTokens,
       t('settings.toolResultCompressionMaxOutputTokens') || 'Output token budget',
     );
     if (maxOutputTokens === null) return;
@@ -100,12 +88,17 @@ const ToolResultCompressionSection: React.FC<ToolResultCompressionSectionProps> 
     if (maxOutputTokens !== config.maxOutputTokens) {
       updates.maxOutputTokens = maxOutputTokens;
     }
-    if (tempConfig.strategy !== config.strategy) {
-      updates.strategy = tempConfig.strategy;
+    if (draft.values.strategy !== config.strategy) {
+      updates.strategy = draft.values.strategy;
     }
 
     if (Object.keys(updates).length > 0) {
       await updateConfigBatch(updates);
+      draft.commit({
+        minTokens: String(minTokens),
+        maxOutputTokens: String(maxOutputTokens),
+        strategy: draft.values.strategy,
+      });
     } else {
       showToast(t('settings.noChanges') || 'No changes to save', 'info');
     }
@@ -190,7 +183,7 @@ const ToolResultCompressionSection: React.FC<ToolResultCompressionSectionProps> 
                   </p>
                 </div>
                 <select
-                  value={tempConfig.strategy}
+                  value={draft.values.strategy}
                   onChange={(e) => handleConfigChange('strategy', e.target.value as any)}
                   className="flex-1 mt-1 block w-full py-2 px-3 border border-gray-300 bg-white dark:bg-[var(--hub-item)] rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-select"
                   disabled={loading}
@@ -218,7 +211,7 @@ const ToolResultCompressionSection: React.FC<ToolResultCompressionSectionProps> 
                   <input
                     type="number"
                     min="1"
-                    value={tempConfig.minTokens}
+                    value={draft.values.minTokens}
                     onChange={(e) => handleConfigChange('minTokens', e.target.value)}
                     className="flex-1 mt-1 block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
                     disabled={loading}
@@ -239,7 +232,7 @@ const ToolResultCompressionSection: React.FC<ToolResultCompressionSectionProps> 
                   <input
                     type="number"
                     min="1"
-                    value={tempConfig.maxOutputTokens}
+                    value={draft.values.maxOutputTokens}
                     onChange={(e) => handleConfigChange('maxOutputTokens', e.target.value)}
                     className="flex-1 mt-1 block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
                     disabled={loading}

@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React from 'react';
+import { useSettingsDraft } from '@/hooks/useSettingsDraft';
 import { useTranslation } from 'react-i18next';
 import { Cloud } from 'lucide-react';
 import { isTauri } from '@/utils/tauriClient';
@@ -25,7 +26,7 @@ const McpRouterSection: React.FC<McpRouterSectionProps> = ({
   updateMCPRouterConfig,
 }) => {
   const { t } = useTranslation();
-  const [tempConfig, setTempConfig] = useState<Record<McpRouterField, string>>({
+  const draft = useSettingsDraft<Record<McpRouterField, string>>({
     apiKey: '',
     referer: 'https://www.mcphub.app',
     title: 'MCPHub',
@@ -33,11 +34,12 @@ const McpRouterSection: React.FC<McpRouterSectionProps> = ({
   });
 
   const handleChange = (key: McpRouterField, value: string) => {
-    setTempConfig((prev) => ({ ...prev, [key]: value }));
+    draft.setField(key, value);
   };
 
   const save = async (key: McpRouterField) => {
-    await updateMCPRouterConfig(key, tempConfig[key]);
+    await updateMCPRouterConfig(key, draft.values[key]);
+    draft.commit(draft.values);
   };
 
   if (isTauri()) return null;
@@ -68,7 +70,7 @@ const McpRouterSection: React.FC<McpRouterSectionProps> = ({
               <div className="flex items-center gap-3">
                 <input
                   type="password"
-                  value={tempConfig.apiKey}
+                  value={draft.values.apiKey}
                   onChange={(e) => handleChange('apiKey', e.target.value)}
                   placeholder={t('settings.mcpRouterApiKeyPlaceholder')}
                   className="flex-1 mt-1 block w-full py-2 px-3 border rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm border-gray-300 form-input"
@@ -94,7 +96,7 @@ const McpRouterSection: React.FC<McpRouterSectionProps> = ({
               <div className="flex items-center gap-3">
                 <input
                   type="text"
-                  value={tempConfig.baseUrl}
+                  value={draft.values.baseUrl}
                   onChange={(e) => handleChange('baseUrl', e.target.value)}
                   placeholder={t('settings.mcpRouterBaseUrlPlaceholder')}
                   className="flex-1 mt-1 block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
