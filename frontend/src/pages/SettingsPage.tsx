@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 
-import { MultiSelect } from '@/components/ui/MultiSelect';
 
 import { useSettingsData } from '@/hooks/useSettingsData';
 import { useRagData } from '@/hooks/useRagData';
@@ -21,7 +20,6 @@ import type { BearerKey, User } from '@/types';
 import { useServerContext } from '@/contexts/ServerContext';
 import { useGroupData } from '@/hooks/useGroupData';
 import { useAuth } from '@/contexts/AuthContext';
-import { useBranding } from '@/contexts/BrandingContext';
 import ToolPolicyPanel from '@/components/ToolPolicyPanel';
 import ModelVectorSettings from '@/components/ModelVectorSettings';
 
@@ -72,7 +70,6 @@ const SettingsPage: React.FC = () => {
 
 
 
-  const { dashboardName, setDashboardName } = useBranding();
   const [users, setUsers] = useState<User[]>([]);
   useEffect(() => {
     if (!isAdmin) return;
@@ -127,7 +124,6 @@ const SettingsPage: React.FC = () => {
   } = useSettingsData();
   // Startup model-reload dialog state (Provider-level): suppress the local
   // Smart Routing reload dialog while it is open (no stacked modals).
-  const { reindexConfirm: startupReindexConfirm } = useRagData();
 
   // Smart routing resolves env vars first, so a value typed here can be shadowed
   // without any visible change: the form shows the key you just pasted while the
@@ -176,7 +172,6 @@ const SettingsPage: React.FC = () => {
     password: false,
     exportConfig: false,
     bearerKeys: false,
-    allowedCidrs: false,
   });
 
   // 设置内搜索（自有实现，采纳 origin #1521 想法）：按标题/关键词过滤分区，
@@ -203,7 +198,6 @@ const SettingsPage: React.FC = () => {
       | 'password'
       | 'exportConfig'
       | 'bearerKeys'
-      | 'allowedCidrs',
   ) => {
     setSectionsVisible((prev) => {
       const next = { ...prev, [section]: !prev[section] };
@@ -282,12 +276,6 @@ const SettingsPage: React.FC = () => {
     installDraftKeysRef.current.delete(key);
   };
 
-
-  const handlePasswordChangeSuccess = () => {
-    setTimeout(() => {
-      navigate('/');
-    }, 2000);
-  };
 
   // New-key form state. Desktop has no user/key-type system (the legacy
   // `kind`/`owner` fields were UI-only - dropped by the backend), so every key
