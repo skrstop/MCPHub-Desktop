@@ -133,6 +133,9 @@ export function searchSettingsSections(
 ): Set<SettingsSectionId> {
   const q = query.trim().toLowerCase();
   if (!q) return new Set(SETTINGS_SECTIONS.map((s) => s.id));
+  // 多词查询按 AND 匹配（采纳 origin #1521 想法）：每个 token 都需命中，
+  // 使 "port http"、"bearer token" 等乱序/跨字段查询也能命中。
+  const tokens = q.split(/\s+/);
   const hits = new Set<SettingsSectionId>();
   for (const section of SETTINGS_SECTIONS) {
     const haystack = [
@@ -142,7 +145,7 @@ export function searchSettingsSections(
     ]
       .join(' ')
       .toLowerCase();
-    if (haystack.includes(q)) hits.add(section.id);
+    if (tokens.every((t) => haystack.includes(t))) hits.add(section.id);
   }
   return hits;
 }

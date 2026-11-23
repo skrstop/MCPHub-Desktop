@@ -60,6 +60,13 @@ describe('settingsRegistry', () => {
     expect(searchSettingsSections('zzz-no-such-keyword', translate).size).toBe(0);
   });
 
+  it('多词乱序查询按 AND 匹配（采纳 origin 想法）', () => {
+    expect(searchSettingsSections('port http', translate)).toContain('routingConfig');
+    expect(searchSettingsSections('bearer token', translate)).toContain('bearerKeys');
+    // 任一 token 不命中则整查询不命中
+    expect(searchSettingsSections('bearer zzz', translate).size).toBe(0);
+  });
+
   it('WEB_ONLY_SECTIONS 仅含桌面不渲染的 web 分区', () => {
     expect([...WEB_ONLY_SECTIONS].sort()).toEqual(
       ['mcpRouterConfig', 'toolResultCompressionConfig'].sort(),
