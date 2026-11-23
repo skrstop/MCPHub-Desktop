@@ -234,7 +234,8 @@ const OAuthServerSection: React.FC<OAuthServerSectionProps> = ({
     if (
       Number.isNaN(parsedValue) ||
       parsedValue < 0 ||
-      !Number.isFinite(parsedValue) // Infinity 会绕过 <0/NaN 检查并序列化为 null（R48）
+      !Number.isFinite(parsedValue) || // Infinity 会绕过 <0/NaN 检查并序列化为 null（R48）
+      parsedValue > Number.MAX_SAFE_INTEGER // 超过 i64 安全上限会被后端静默回退为 0（禁用清理）（R49）
     ) {
       showToast(t('settings.invalidNumberInput') || 'Please enter a valid number', 'error');
       return;
