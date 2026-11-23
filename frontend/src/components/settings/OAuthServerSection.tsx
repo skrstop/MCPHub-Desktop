@@ -69,8 +69,6 @@ const OAuthServerSection: React.FC<OAuthServerSectionProps> = ({
 
   // OAuth Provider registered clients (desktop): loaded when the section
   // expands; revoke drops the client + all its tokens.
-  // OAuth Provider registered clients (desktop): loaded when the section
-  // expands; revoke drops the client + all its tokens.
   const [oauthClients, setOauthClients] = useState<
     { clientId: string; name: string; redirectUris: string[]; scopes: string[]; createdAt: number; revoked: boolean }[]
   >([]);

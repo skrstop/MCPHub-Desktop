@@ -20,6 +20,8 @@ import type { BearerKey, User } from '@/types';
 import { useServerContext } from '@/contexts/ServerContext';
 import { useGroupData } from '@/hooks/useGroupData';
 import { useAuth } from '@/contexts/AuthContext';
+import { usePermissionCheck } from '@/components/PermissionChecker';
+import PERMISSIONS from '@/constants/permissions';
 import ToolPolicyPanel from '@/components/ToolPolicyPanel';
 import ModelVectorSettings from '@/components/ModelVectorSettings';
 
@@ -53,6 +55,23 @@ const SettingsPage: React.FC = () => {
   const { groups } = useGroupData();
   const { auth, reloadAuth, exitGuestMode } = useAuth();
   const isAdmin = auth.user?.isAdmin === true;
+  // 分区级权限预检（与各分区组件内 PermissionChecker 同源），供搜索可见性判定
+  const canSmartRouting = usePermissionCheck(PERMISSIONS.SETTINGS_SMART_ROUTING);
+  const canRouteConfig = usePermissionCheck(PERMISSIONS.SETTINGS_ROUTE_CONFIG);
+  const canInstallConfig = usePermissionCheck(PERMISSIONS.SETTINGS_INSTALL_CONFIG);
+  const canSystemConfig = usePermissionCheck(PERMISSIONS.SETTINGS_SYSTEM_CONFIG);
+  const canOAuthServer = usePermissionCheck(PERMISSIONS.SETTINGS_OAUTH_SERVER);
+  const canExportConfig = usePermissionCheck(PERMISSIONS.SETTINGS_EXPORT_CONFIG);
+  const sectionPermission: Partial<Record<SettingsSectionId, boolean>> = {
+    smartRoutingConfig: canSmartRouting,
+    toolResultCompressionConfig: canSmartRouting,
+    routingConfig: canRouteConfig,
+    installConfig: canInstallConfig,
+    mcpRouterConfig: canInstallConfig,
+    nameSeparator: canSystemConfig,
+    oauthServerConfig: canOAuthServer,
+    exportConfig: canExportConfig,
+  };
 
   const [installConfig, setInstallConfig] = useState<{
     pythonIndexUrl: string;
@@ -191,7 +210,8 @@ const SettingsPage: React.FC = () => {
   const sectionSearchable = (id: SettingsSectionId) =>
     !(WEB_ONLY_SECTIONS.has(id) && isTauri()) &&
     (id !== 'toolPolicies' || isAdmin) &&
-    (id !== 'password' || !auth.skipAuth);
+    (id !== 'password' || !auth.skipAuth) &&
+    sectionPermission[id] !== false;
   const searchEmpty =
     searchActive && ![...searchHits].some((id) => sectionSearchable(id));
   const sectionExpanded = (id: SettingsSectionId, manual: boolean) =>
