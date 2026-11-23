@@ -1409,6 +1409,7 @@
     "allowedCidrsDescription": "One IPv4 or IPv6 CIDR per line. Leave empty to allow ALL upstream targets by default (including internal addresses). Setting entries enables enforcement: internal addresses outside the list are rejected, listed CIDRs are allowed. Changes apply to new requests; existing connections stay open.",
     "allowedCidrsUpdateFailed": "Failed to update allowed CIDR ranges",
     "subtitle": "Configure system settings, authentication, routing, and MCP server integrations.",
+    "searchPlaceholder": "Search settings…",
     "enableGlobalRoute": "Enable Global Route",
     "enableGlobalRouteDescription": "Allow connections to /sse endpoint without specifying a group ID",
     "enableGroupNameRoute": "Enable Group Name Route",

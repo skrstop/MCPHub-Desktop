@@ -1409,6 +1409,7 @@
     "allowedCidrsDescription": "每行一个 IPv4 或 IPv6 CIDR。留空为默认放行全部（含内网地址）。配置后启用拦截：范围外的内网地址将被拒绝，列表内的 CIDR 放行。修改对新请求生效，不会关闭已有连接。",
     "allowedCidrsUpdateFailed": "更新 CIDR 白名单失败",
     "subtitle": "配置系统设置、认证、路由及 MCP 服务器集成。",
+    "searchPlaceholder": "搜索设置…",
     "enableGlobalRoute": "启用全局路由",
     "enableGlobalRouteDescription": "允许不指定组 ID 就连接到 /sse 端点",
     "enableGroupNameRoute": "启用组名路由",

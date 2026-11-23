@@ -1409,6 +1409,7 @@
     "allowedCidrsDescription": "Un CIDR IPv4 ou IPv6 par ligne. Laisser vide pour autoriser TOUTES les cibles amont par défaut (adresses internes incluses). Renseigner la liste active le filtrage : les adresses internes hors liste sont rejetées, les CIDR listés sont autorisés. Les modifications s'appliquent aux nouvelles requêtes ; les connexions existantes restent ouvertes.",
     "allowedCidrsUpdateFailed": "Échec de la mise à jour des plages CIDR",
     "subtitle": "Configurez les paramètres système, l'authentification, le routage et les intégrations de serveurs MCP.",
+    "searchPlaceholder": "Rechercher dans les paramètres…",
     "enableGlobalRoute": "Activer la route globale",
     "enableGlobalRouteDescription": "Autoriser les connexions au point de terminaison /sse sans spécifier d'ID de groupe",
     "enableGroupNameRoute": "Activer la route par nom de groupe",

@@ -1409,6 +1409,7 @@
     "allowedCidrsDescription": "Her satıra bir IPv4 veya IPv6 CIDR girin. Varsayılan olarak TÜM hedeflere (dahili adresler dahil) izin vermek için boş bırakın. Liste doldurulduğunda filtreleme etkinleşir: listede olmayan dahili adresler reddedilir, listelenen CIDR'lere izin verilir. Değişiklikler yeni isteklere uygulanır; mevcut bağlantılar açık kalır.",
     "allowedCidrsUpdateFailed": "İzin verilen CIDR aralıkları güncellenemedi",
     "subtitle": "Sistem ayarlarını, kimlik doğrulamayı, yönlendirmeyi ve MCP sunucu entegrasyonlarını yapılandırın.",
+    "searchPlaceholder": "Ayarları ara…",
     "enableGlobalRoute": "Global Yönlendirmeyi Etkinleştir",
     "enableGlobalRouteDescription": "Grup ID'si belirtmeden /sse uç noktasına bağlantıya izin ver",
     "enableGroupNameRoute": "Grup Adı Yönlendirmeyi Etkinleştir",

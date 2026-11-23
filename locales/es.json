@@ -1457,6 +1457,7 @@
     "allowedCidrsDescription": "Un CIDR IPv4 o IPv6 por línea. Todos los usuarios pueden conectar con endpoints MCP, OpenAPI y OAuth ascendentes en estos rangos. Vacío significa sin acceso adicional. Los servidores propiedad de administradores conservan acceso interno sin restricciones. Evita rangos amplios y direcciones de metadatos o loopback salvo que sean necesarias. Los cambios se aplican a las nuevas solicitudes; las conexiones existentes no se cierran.",
     "allowedCidrsUpdateFailed": "Error al actualizar los rangos CIDR permitidos",
     "subtitle": "Configura los ajustes del sistema, la autenticación, el enrutamiento y las integraciones de servidores MCP.",
+    "searchPlaceholder": "Buscar ajustes…",
     "enableGlobalRoute": "Habilitar ruta global",
     "enableGlobalRouteDescription": "Permitir conexiones al endpoint /sse sin especificar un ID de grupo",
     "enableGroupNameRoute": "Habilitar ruta por nombre de grupo",

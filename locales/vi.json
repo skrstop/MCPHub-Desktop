@@ -1409,6 +1409,7 @@
     "allowedCidrsDescription": "Một dải IPv4 hoặc IPv6 CIDR trên mỗi dòng. Tất cả người dùng có thể kết nối với các endpoint MCP, OpenAPI và OAuth upstream trong các dải này. Bỏ trống nghĩa là không cấp thêm quyền truy cập. Các máy chủ thuộc sở hữu admin giữ nguyên quyền truy cập nội bộ không hạn chế. Tránh dùng các dải quá rộng, địa chỉ metadata hoặc loopback trừ khi thật sự cần thiết. Thay đổi áp dụng cho các yêu cầu mới; các kết nối hiện tại không bị đóng.",
     "allowedCidrsUpdateFailed": "Cập nhật các dải CIDR được phép thất bại",
     "subtitle": "Cấu hình các cài đặt hệ thống, xác thực, định tuyến và tích hợp máy chủ MCP.",
+    "searchPlaceholder": "Tìm kiếm cài đặt…",
     "enableGlobalRoute": "Bật Tuyến đường toàn hệ thống (Global Route)",
     "enableGlobalRouteDescription": "Cho phép kết nối đến endpoint /sse mà không cần chỉ định ID nhóm",
     "enableGroupNameRoute": "Bật Tuyến đường theo Tên nhóm",

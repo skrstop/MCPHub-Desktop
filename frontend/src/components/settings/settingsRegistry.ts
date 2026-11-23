@@ -1,0 +1,139 @@
+/**
+ * 设置分区注册表（桌面自有设计，采纳 origin #1521 的想法、未镜像实现）。
+ * 驱动设置页的分区渲染顺序与站内搜索；keywords 供搜索匹配（中英文）。
+ */
+
+export type SettingsSectionId =
+  | 'toolPolicies'
+  | 'bearerKeys'
+  | 'smartRoutingConfig'
+  | 'oauthServerConfig'
+  | 'routingConfig'
+  | 'installConfig'
+  | 'nameSeparator'
+  | 'password'
+  | 'exportConfig'
+  | 'mcpRouterConfig'
+  | 'toolResultCompressionConfig';
+
+export interface SettingsSectionMeta {
+  id: SettingsSectionId;
+  /** i18n key for the section title. */
+  titleKey: string;
+  /** Fallback title when the key is missing. */
+  fallbackTitle: string;
+  /** lucide icon name (resolved in SettingsPage to keep this file JSX-free). */
+  icon: string;
+  /** Search keywords (zh + en). */
+  keywords: string[];
+  /** Hidden entirely on the desktop (Tauri) client. */
+  webOnly?: boolean;
+}
+
+export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
+  {
+    id: 'bearerKeys',
+    titleKey: 'settings.bearerKeysSectionTitle',
+    fallbackTitle: 'Bearer Keys',
+    icon: 'Key',
+    keywords: ['bearer', 'key', 'token', '密钥', '令牌', '鉴权', '访问控制'],
+  },
+  {
+    id: 'smartRoutingConfig',
+    titleKey: 'settings.smartRoutingSectionTitle',
+    fallbackTitle: 'Smart Routing',
+    icon: 'Sparkles',
+    keywords: [
+      'smart routing', 'embedding', 'vector', 'llm', 'openai', 'azure',
+      '智能路由', '嵌入', '向量', '检索', '模型',
+    ],
+  },
+  {
+    id: 'oauthServerConfig',
+    titleKey: 'pages.settings.oauthServer',
+    fallbackTitle: 'OAuth Server',
+    icon: 'Lock',
+    keywords: ['oauth', 'provider', 'client', 'consent', 'dynamic registration', '授权', '动态注册'],
+  },
+  {
+    id: 'routingConfig',
+    titleKey: 'pages.settings.routeConfig',
+    fallbackTitle: 'Route Config',
+    icon: 'ShieldCheck',
+    keywords: [
+      'route', 'global', 'group', 'skip auth', 'http port', 'cidr', 'strict validation',
+      '路由', '端口', '免登录', '白名单', '严格校验',
+    ],
+  },
+  {
+    id: 'installConfig',
+    titleKey: 'settings.installConfig',
+    fallbackTitle: 'Install Config',
+    icon: 'Package',
+    keywords: [
+      'npm', 'python', 'registry', 'mirror', 'node', 'runtime', 'cache',
+      '镜像源', '运行时', '缓存', '安装',
+    ],
+  },
+  {
+    id: 'nameSeparator',
+    titleKey: 'settings.systemSettings',
+    fallbackTitle: 'System Settings',
+    icon: 'SlidersHorizontal',
+    keywords: [
+      'dashboard name', 'name separator', 'session rebuild', 'tool payload',
+      '控制台名称', '分隔符', '会话重建', '日志载荷', '系统',
+    ],
+  },
+  {
+    id: 'password',
+    titleKey: 'auth.changePassword',
+    fallbackTitle: 'Change Password',
+    icon: 'KeyRound',
+    keywords: ['password', '密码', '修改密码', '安全'],
+  },
+  {
+    id: 'exportConfig',
+    titleKey: 'settings.exportMcpSettings',
+    fallbackTitle: 'Export Settings',
+    icon: 'FileDown',
+    keywords: ['export', 'json', 'backup', '导出', '备份', '配置'],
+  },
+  {
+    id: 'mcpRouterConfig',
+    titleKey: 'settings.mcpRouterConfig',
+    fallbackTitle: 'MCPRouter',
+    icon: 'Cloud',
+    keywords: ['mcprouter', 'api key', 'base url', '路由', '密钥'],
+    webOnly: true,
+  },
+  {
+    id: 'toolResultCompressionConfig',
+    titleKey: 'settings.toolResultCompressionTitle',
+    fallbackTitle: 'Tool Result Compression',
+    icon: 'FileText',
+    keywords: ['compression', 'tokens', 'compress', '压缩', '工具结果', 'token'],
+    webOnly: true,
+  },
+];
+
+/** Match sections against a query (case-insensitive; matches id/title/keywords). */
+export function searchSettingsSections(
+  query: string,
+  translate: (key: string, fallback?: string) => string,
+): Set<SettingsSectionId> {
+  const q = query.trim().toLowerCase();
+  if (!q) return new Set(SETTINGS_SECTIONS.map((s) => s.id));
+  const hits = new Set<SettingsSectionId>();
+  for (const section of SETTINGS_SECTIONS) {
+    const haystack = [
+      section.id,
+      translate(section.titleKey, section.fallbackTitle),
+      ...section.keywords,
+    ]
+      .join(' ')
+      .toLowerCase();
+    if (haystack.includes(q)) hits.add(section.id);
+  }
+  return hits;
+}

@@ -47,6 +47,10 @@ import RouteConfigSection from '@/components/settings/RouteConfigSection';
 import BearerKeysSection from '@/components/settings/BearerKeysSection';
 import OAuthServerSection from '@/components/settings/OAuthServerSection';
 import SmartRoutingSection from '@/components/settings/SmartRoutingSection';
+import {
+  searchSettingsSections,
+  type SettingsSectionId,
+} from '@/components/settings/settingsRegistry';
 import OAuthClientsPager, { OAUTH_CLIENTS_PAGE_SIZE, type OAuthClientRow } from '@/components/settings/OAuthClientsPager';
 import SrSlider from '@/components/settings/SrSlider';
 import {
@@ -261,6 +265,18 @@ const SettingsPage: React.FC = () => {
     bearerKeys: false,
     allowedCidrs: false,
   });
+
+  // 设置内搜索（自有实现，采纳 origin #1521 想法）：按标题/关键词过滤分区，
+  // 搜索时命中的分区强制展开，清空搜索恢复用户手动展开状态。
+  const [settingsSearch, setSettingsSearch] = useState('');
+  const searchHits = useMemo(
+    () => searchSettingsSections(settingsSearch, (key, fallback) => t(key, { defaultValue: fallback ?? '' }) as string),
+    [settingsSearch, t],
+  );
+  const searchActive = settingsSearch.trim().length > 0;
+  const sectionShown = (id: SettingsSectionId) => !searchActive || searchHits.has(id);
+  const sectionExpanded = (id: SettingsSectionId, manual: boolean) =>
+    (searchActive && searchHits.has(id)) || manual;
 
   const toggleSection = (
     section:
@@ -509,6 +525,13 @@ const SettingsPage: React.FC = () => {
       <div className="mb-6">
         <h1 className="hub-h1">{t('pages.settings.title')}</h1>
         <p className="hub-sub">{t('settings.subtitle') || ''}</p>
+        <input
+          type="search"
+          value={settingsSearch}
+          onChange={(e) => setSettingsSearch(e.target.value)}
+          placeholder={t('settings.searchPlaceholder', '搜索设置…') as string}
+          className="mt-3 block w-full max-w-md py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
+        />
       </div>
 
       {isAdmin && (
@@ -526,10 +549,11 @@ const SettingsPage: React.FC = () => {
         />
       )}
 
+      {sectionShown('bearerKeys') && (
       <BearerKeysSection
         isAdmin={isAdmin}
         loading={loading}
-        expanded={sectionsVisible.bearerKeys}
+        expanded={sectionExpanded('bearerKeys', sectionsVisible.bearerKeys)}
         onToggle={() => toggleSection('bearerKeys')}
         bearerKeys={bearerKeys}
         routingConfig={routingConfig}
@@ -545,11 +569,14 @@ const SettingsPage: React.FC = () => {
         refreshBearerKeys={refreshBearerKeys}
         users={users}
       />
+      )}
 
 
+
+      {sectionShown('smartRoutingConfig') && (
       <SmartRoutingSection
         loading={loading}
-        expanded={sectionsVisible.smartRoutingConfig}
+        expanded={sectionExpanded('smartRoutingConfig', sectionsVisible.smartRoutingConfig)}
         onToggle={() => toggleSection('smartRoutingConfig')}
         smartRoutingConfig={smartRoutingConfig}
         updateSmartRoutingConfig={updateSmartRoutingConfig}
@@ -559,38 +586,50 @@ const SettingsPage: React.FC = () => {
         routingConfig={routingConfig}
         bearerKeys={bearerKeys}
       />
+      )}
 
 
+
+      {sectionShown('toolResultCompressionConfig') && (
       <ToolResultCompressionSection
-        expanded={sectionsVisible.toolResultCompressionConfig}
+        expanded={sectionExpanded('toolResultCompressionConfig', sectionsVisible.toolResultCompressionConfig)}
         onToggle={() => toggleSection('toolResultCompressionConfig')}
         loading={loading}
         config={toolResultCompressionConfig}
         updateConfig={updateToolResultCompressionConfig}
         updateConfigBatch={updateToolResultCompressionConfigBatch}
       />
+      )}
 
+
+      {sectionShown('oauthServerConfig') && (
       <OAuthServerSection
         loading={loading}
-        expanded={sectionsVisible.oauthServerConfig}
+        expanded={sectionExpanded('oauthServerConfig', sectionsVisible.oauthServerConfig)}
         onToggle={() => toggleSection('oauthServerConfig')}
         oauthServerConfig={oauthServerConfig}
         exposeHttp={routingConfig.exposeHttp}
         updateOAuthServerConfig={updateOAuthServerConfig}
         updateSystemConfig={updateSystemConfig}
       />
+      )}
 
 
+
+      {sectionShown('mcpRouterConfig') && (
       <McpRouterSection
-        expanded={sectionsVisible.mcpRouterConfig}
+        expanded={sectionExpanded('mcpRouterConfig', sectionsVisible.mcpRouterConfig)}
         onToggle={() => toggleSection('mcpRouterConfig')}
         loading={loading}
         updateMCPRouterConfig={updateMCPRouterConfig}
       />
+      )}
 
-<SystemSettingsSection
+
+      {sectionShown('nameSeparator') && (
+      <SystemSettingsSection
         loading={loading}
-        expanded={sectionsVisible.nameSeparator}
+        expanded={sectionExpanded('nameSeparator', sectionsVisible.nameSeparator)}
         onToggle={() => toggleSection('nameSeparator')}
         enableSessionRebuild={enableSessionRebuild}
         onUpdateSessionRebuild={updateSessionRebuild}
@@ -598,14 +637,17 @@ const SettingsPage: React.FC = () => {
         onUpdateStoreToolPayload={updateStoreToolPayload}
         onUpdateNameSeparator={updateNameSeparator}
       />
+      )}
+
 
       {/* 模型和向量（桌面端专属）：共享的本地 embedding 模型与向量库运行时
           管理入口（单实例，RAG / Smart Routing 共享）。Web 模式无本地运行时，
           不渲染。见 doc/smart_routing_port_plan_20260925.md §3.4。 */}
       {isTauri() && <ModelVectorSettings />}
 
+      {sectionShown('routingConfig') && (
       <RouteConfigSection
-        expanded={sectionsVisible.routingConfig}
+        expanded={sectionExpanded('routingConfig', sectionsVisible.routingConfig)}
         onToggle={() => toggleSection('routingConfig')}
         loading={loading}
         routingConfig={routingConfig}
@@ -615,27 +657,38 @@ const SettingsPage: React.FC = () => {
         allowedCidrs={allowedCidrs}
         updateAllowedCidrs={updateAllowedCidrs}
       />
+      )}
 
+
+      {sectionShown('installConfig') && (
       <InstallConfigSection
-        expanded={sectionsVisible.installConfig}
+        expanded={sectionExpanded('installConfig', sectionsVisible.installConfig)}
         onToggle={() => toggleSection('installConfig')}
         loading={loading}
         installConfig={installConfig}
         onChange={handleInstallConfigChange}
         onSave={saveInstallConfig}
       />
+      )}
 
+
+      {sectionShown('password') && (
       <PasswordSection
         skipAuth={auth.skipAuth}
-        expanded={sectionsVisible.password}
+        expanded={sectionExpanded('password', sectionsVisible.password)}
         onToggle={() => toggleSection('password')}
       />
+      )}
 
+
+      {sectionShown('exportConfig') && (
       <ExportConfigSection
-        expanded={sectionsVisible.exportConfig}
+        expanded={sectionExpanded('exportConfig', sectionsVisible.exportConfig)}
         onToggle={() => toggleSection('exportConfig')}
         exportMCPSettings={exportMCPSettings}
       />
+      )}
+
 
     </div>
   );
