@@ -61,9 +61,10 @@ const SystemSettingsSection: React.FC<SystemSettingsSectionProps> = ({
   };
 
   const saveNameSeparator = async () => {
+    const epoch = separatorDraft.beginSave();
     const ok = await onUpdateNameSeparator(tempNameSeparator);
     // 保存失败不清草稿：输入保留，用户可重试
-    if (ok !== false) separatorDraft.commit({ value: tempNameSeparator });
+    if (ok !== false) separatorDraft.commit({ value: tempNameSeparator }, epoch);
   };
 
   return (

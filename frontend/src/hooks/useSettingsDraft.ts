@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 /**
  * 设置草稿机制（桌面自有实现，采纳 origin #1521 的想法、未镜像其代码）。
@@ -23,10 +23,13 @@ export interface SettingsDraftController<T extends Record<string, unknown>> {
   patchFields: (patch: Partial<T>) => void;
   /** 放弃全部本地编辑，回到远端最新值。 */
   discard: () => void;
-  /** 保存成功后调用：清空全部草稿。 */
-  commit: (remote: T) => void;
-  /** 字段级保存成功后调用：仅清除指定字段的草稿（其余字段未保存编辑保留）。 */
-  commitFields: (keys: Array<keyof T>) => void;
+  /** 保存成功后调用：清空全部草稿。传入 beginSave() 纪元可守卫 in-flight 编辑。 */
+  commit: (remote: T, epoch?: number) => void;
+  /** 字段级保存成功后调用：仅清除指定字段的草稿（其余字段未保存编辑保留）。
+   *  传入 beginSave() 返回的纪元可守卫：保存 in-flight 期间有新编辑则不清。 */
+  commitFields: (keys: Array<keyof T>, epoch?: number) => void;
+  /** 保存发起前调用：记录当前编辑纪元，供 commit/commitFields 守卫。 */
+  beginSave: () => number;
 }
 
 export function useSettingsDraft<T extends Record<string, unknown>>(
@@ -48,23 +51,33 @@ export function useSettingsDraft<T extends Record<string, unknown>>(
     return dirty;
   }, [draft, remote]);
 
+  // 编辑纪元：每次草稿编辑递增。保存发起时记录，成功后仅当纪元未变
+  // （保存 in-flight 期间无新键入）才清草稿——否则 in-flight 击键会被冲掉。
+  const editEpochRef = useRef(0);
+
   const setField = useCallback(<K extends keyof T>(key: K, value: T[K]) => {
+    editEpochRef.current += 1;
     setDraft((prev) => ({ ...prev, [key]: value }));
   }, []);
 
   const patchFields = useCallback((patch: Partial<T>) => {
+    editEpochRef.current += 1;
     setDraft((prev) => ({ ...prev, ...patch }));
   }, []);
+
+  const beginSave = useCallback(() => editEpochRef.current, []);
 
   const discard = useCallback(() => {
     setDraft({});
   }, []);
 
-  const commit = useCallback((_remote: T) => {
+  const commit = useCallback((_remote: T, epoch?: number) => {
+    if (epoch !== undefined && editEpochRef.current !== epoch) return;
     setDraft({});
   }, []);
 
-  const commitFields = useCallback((keys: Array<keyof T>) => {
+  const commitFields = useCallback((keys: Array<keyof T>, epoch?: number) => {
+    if (epoch !== undefined && editEpochRef.current !== epoch) return;
     setDraft((prev) => {
       const next = { ...prev };
       for (const k of keys) delete next[k];
@@ -81,5 +94,6 @@ export function useSettingsDraft<T extends Record<string, unknown>>(
     discard,
     commit,
     commitFields,
+    beginSave,
   };
 }

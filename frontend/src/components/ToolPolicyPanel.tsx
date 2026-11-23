@@ -10,6 +10,9 @@ import type { BearerKey, Group, Server, User } from '../types';
 import ConfirmDialog from './ui/ConfirmDialog';
 
 interface ToolPolicyPanelProps {
+  /** 搜索命中强制展开（受控）；未传时组件内部自管展开态 */
+  expanded?: boolean;
+  onToggle?: () => void;
   nameSeparator: string;
   rules: ToolPolicyRule[] | undefined;
   loading: boolean;
@@ -37,9 +40,17 @@ const ToolPolicyPanel: React.FC<ToolPolicyPanelProps> = ({
   bearerKeys,
   servers,
   groups,
+  expanded: expandedProp,
+  onToggle: onToggleProp,
 }) => {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const [openState, setOpenState] = useState(false);
+  // 搜索命中时由页面强制展开（受控优先，未传则走内部状态）
+  const open = expandedProp ?? openState;
+  const setOpen = (v: boolean | ((prev: boolean) => boolean)) => {
+    if (expandedProp === undefined) setOpenState(v);
+    else onToggleProp?.();
+  };
   const [draft, setDraft] = useState<ToolPolicyRule[] | null>(null);
   const [error, setError] = useState('');
   const [confirm, setConfirm] = useState(false);

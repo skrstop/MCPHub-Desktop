@@ -172,6 +172,7 @@ const SettingsPage: React.FC = () => {
     password: false,
     exportConfig: false,
     bearerKeys: false,
+    toolPolicies: false,
   });
 
   // 设置内搜索（自有实现，采纳 origin #1521 想法）：按标题/关键词过滤分区，
@@ -193,6 +194,7 @@ const SettingsPage: React.FC = () => {
       | 'routingConfig'
       | 'installConfig'
       | 'smartRoutingConfig'
+      | 'toolPolicies'
       | 'toolResultCompressionConfig'
       | 'oauthServerConfig'
       | 'mcpRouterConfig'
@@ -333,6 +335,8 @@ const SettingsPage: React.FC = () => {
           bearerKeys={bearerKeys}
           servers={servers}
           groups={groups}
+          expanded={sectionExpanded('toolPolicies', sectionsVisible.toolPolicies)}
+          onToggle={() => toggleSection('toolPolicies')}
         />
       )}
 

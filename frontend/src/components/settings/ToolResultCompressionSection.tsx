@@ -93,13 +93,14 @@ const ToolResultCompressionSection: React.FC<ToolResultCompressionSectionProps> 
     }
 
     if (Object.keys(updates).length > 0) {
+      const epoch = draft.beginSave();
       const ok = await updateConfigBatch(updates);
       if (ok === false) return; // 保存失败不清草稿
       draft.commit({
         minTokens: String(minTokens),
         maxOutputTokens: String(maxOutputTokens),
         strategy: draft.values.strategy,
-      });
+      }, epoch);
     } else {
       showToast(t('settings.noChanges') || 'No changes to save', 'info');
     }
