@@ -732,7 +732,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
           >
             <div className="flex items-center gap-2.5">
               <RouteIcon size={15} className="text-[var(--hub-ink-2)]" />
-              <h2 className="font-medium text-[var(--hub-ink)]"><SectionTitle titleKey='pages.settings.smartRouting' text={t('pages.settings.smartRouting')} /></h2>
+              <h2 className="font-medium text-[var(--hub-ink)]"><SectionTitle text={t('pages.settings.smartRouting')} /></h2>
               <span className="hub-status ml-2" data-state={smartRoutingConfig.enabled ? 'on' : 'off'}>
                 <span
                   className="hub-dot"

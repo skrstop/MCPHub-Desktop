@@ -31,7 +31,7 @@ import {
 import { decisionStatusKey } from '@/utils/decisionFormat';
 import { apiGet, apiPut } from '@/utils/fetchInterceptor';
 import type { RagModelInfo, RagStatus } from '@/types';
-import { SectionTitle } from '@/components/settings/SearchHighlight';
+import { SectionTitle, SearchText } from '@/components/settings/SearchHighlight';
 
 type MvDevice = 'auto' | 'gpu' | 'cpu';
 const DEVICES: MvDevice[] = ['auto', 'gpu', 'cpu'];
@@ -421,7 +421,7 @@ const ModelVectorSettings: React.FC = () => {
       >
         <div className="flex items-center gap-2.5">
           <Boxes size={15} className="text-[var(--hub-ink-2)]" />
-          <h2 className="font-medium text-[var(--hub-ink)]"><SectionTitle titleKey='settings.mvTitle' text={t('settings.mvTitle')} /></h2>
+          <h2 className="font-medium text-[var(--hub-ink)]"><SectionTitle text={t('settings.mvTitle')} /></h2>
           {/* 消费方徽章移到标题行（原在展开内容首行，收起时不可见） */}
           <span
             className="hub-tag"
@@ -448,7 +448,7 @@ const ModelVectorSettings: React.FC = () => {
               ? { background: 'oklch(0.66 0.15 145 / 0.15)', color: 'var(--hub-ok)', borderColor: 'transparent' }
               : { opacity: 0.45 }}
           >
-            {t('settings.decisionTitle')}
+            <SearchText text={t('settings.decisionTitle')} />
           </span>
         </div>
         <span className="text-[var(--hub-ink-3)]">{sectionOpen ? '−' : '+'}</span>
@@ -464,7 +464,7 @@ const ModelVectorSettings: React.FC = () => {
           <div className="flex items-center gap-2 mb-2">
             <Languages size={13} className="text-[var(--hub-ink-3)]" />
             <h3 className="text-[13px] font-medium flex-1" style={{ color: 'var(--hub-ink)' }}>
-              {t('settings.mcpToolLanguage')}
+              <SearchText text={t('settings.mcpToolLanguage')} />
             </h3>
           </div>
           <SimpleSelect
@@ -518,7 +518,7 @@ const ModelVectorSettings: React.FC = () => {
           <div className="flex items-center gap-2 mb-2">
             <Database size={13} className="text-[var(--hub-ink-3)]" />
             <h3 className="text-[13px] font-medium flex-1" style={{ color: 'var(--hub-ink)' }}>
-              {t('settings.mvModelSwitch')}
+              <SearchText text={t('settings.mvModelSwitch')} />
             </h3>
           </div>
           <ModelSelector
@@ -559,7 +559,7 @@ const ModelVectorSettings: React.FC = () => {
         <div className={`rounded-lg p-4 bg-gray-50 dark:bg-[var(--hub-item)] ${mvRunning ? '' : 'mv-disabled'}`}>
           <div className="flex items-center gap-2 mb-2">
             <h3 className="text-[13px] font-medium" style={{ color: 'var(--hub-ink)' }}>
-              {t('settings.mvDevice')}
+              <SearchText text={t('settings.mvDevice')} />
             </h3>
           </div>
           <div className="relative w-full" ref={deviceWrapRef}>
@@ -677,7 +677,7 @@ const ModelVectorSettings: React.FC = () => {
             <div className="flex items-center gap-2 mb-2">
               <BrainCircuit size={13} className="text-[var(--hub-ink-3)]" />
               <h3 className="text-[13px] font-medium flex-1" style={{ color: 'var(--hub-ink)' }}>
-                {t('settings.decisionTitle')}
+                <SearchText text={t('settings.decisionTitle')} />
               </h3>
             </div>
             <ModelSelector
@@ -720,7 +720,7 @@ const ModelVectorSettings: React.FC = () => {
             <div className="mt-4 pt-3 border-t" style={{ borderColor: 'var(--hub-line-2)' }}>
               <div className="flex items-center gap-2 mb-2">
                 <h3 className="text-[13px] font-medium" style={{ color: 'var(--hub-ink)' }}>
-                  {t('settings.decisionDevice')}
+                  <SearchText text={t('settings.decisionDevice')} />
                 </h3>
               </div>
               <div className="relative w-full">

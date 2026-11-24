@@ -120,7 +120,7 @@ const ToolPolicyPanel: React.FC<ToolPolicyPanelProps> = ({
       >
         <span className="flex items-center gap-2.5 font-medium">
           <ShieldCheck size={15} aria-hidden="true" />
-          <SectionTitle titleKey='settings.toolPolicies.title' text={t('settings.toolPolicies.title')} />
+          <SectionTitle text={t('settings.toolPolicies.title')} />
           {!!rules?.length && (
             <span className="text-sm text-[var(--hub-ink-3)]">{rules.length}</span>
           )}

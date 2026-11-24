@@ -7,6 +7,7 @@ import {
   SearchHighlightContext,
   HighlightText,
   SectionTitle,
+  SearchText,
   escapeRegExp,
 } from './SearchHighlight';
 
@@ -99,7 +100,7 @@ describe('SectionTitle', () => {
     expect(mark?.textContent).toBe('Keys');
   });
 
-  it('provider 激活但标题未命中时渲染纯文本', () => {
+  it('provider 激活但标题未命中时渲染纯文本（无徽章兜底）', () => {
     const { container } = render(
       <SearchHighlightContext.Provider value={{ active: true, tokens: ['oauth'] }}>
         <SectionTitle text="Bearer Keys" />
@@ -108,37 +109,31 @@ describe('SectionTitle', () => {
     expect(container.querySelector('mark')).toBeNull();
     expect(screen.getByText('Bearer Keys')).toBeTruthy();
   });
+});
 
-  it('标题未命中但传 titleKey 时展示命中关键词徽章', () => {
-    const { container } = render(
-      <SearchHighlightContext.Provider value={{ active: true, tokens: ['token'] }}>
-        <SectionTitle titleKey="settings.bearerKeysSectionTitle" text="密钥" />
-      </SearchHighlightContext.Provider>,
-    );
-    const marks = container.querySelectorAll('mark');
-    expect(marks.length).toBeGreaterThan(0);
-    // 徽章内容为包含 token 的关键词
-    const texts = Array.from(marks).map((m) => m.textContent ?? '');
-    expect(texts.some((t) => t.toLowerCase().includes('token'))).toBe(true);
+describe('SearchText', () => {
+  it('无 provider（默认 context）时渲染纯文本', () => {
+    render(<SearchText text="决策模型" />);
+    expect(screen.getByText('决策模型')).toBeTruthy();
   });
 
-  it('关键词徽章最多 3 个', () => {
+  it('provider 激活时高亮正文命中 token', () => {
     const { container } = render(
-      <SearchHighlightContext.Provider value={{ active: true, tokens: ['密'] }}>
-        <SectionTitle titleKey="settings.bearerKeysSectionTitle" text="密钥" />
+      <SearchHighlightContext.Provider value={{ active: true, tokens: ['决策'] }}>
+        <SearchText text="决策模型" />
       </SearchHighlightContext.Provider>,
     );
-    // 标题"密钥"本身含 token → 走标题高亮分支，不应出现徽章
-    expect(container.querySelectorAll('mark').length).toBeLessThanOrEqual(3);
+    const mark = container.querySelector('mark');
+    expect(mark?.textContent).toBe('决策');
   });
 
-  it('标题未命中且无 titleKey/无匹配关键词时渲染纯文本', () => {
+  it('provider 激活但未命中时渲染纯文本', () => {
     const { container } = render(
-      <SearchHighlightContext.Provider value={{ active: true, tokens: ['zzz'] }}>
-        <SectionTitle text="Some Title" />
+      <SearchHighlightContext.Provider value={{ active: true, tokens: ['向量'] }}>
+        <SearchText text="决策模型" />
       </SearchHighlightContext.Provider>,
     );
     expect(container.querySelector('mark')).toBeNull();
-    expect(screen.getByText('Some Title')).toBeTruthy();
+    expect(screen.getByText('决策模型')).toBeTruthy();
   });
 });
