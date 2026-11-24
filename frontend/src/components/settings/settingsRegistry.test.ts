@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   SETTINGS_SECTIONS,
   WEB_ONLY_SECTIONS,
+  DESKTOP_ONLY_SECTIONS,
   searchSettingsSections,
   type SettingsSectionId,
 } from './settingsRegistry';
@@ -10,9 +11,9 @@ const translate = (_key: string, fallback?: string) => fallback ?? '';
 
 describe('settingsRegistry', () => {
   it('注册表包含 11 个分区且 id 唯一', () => {
-    expect(SETTINGS_SECTIONS).toHaveLength(11);
+    expect(SETTINGS_SECTIONS).toHaveLength(12);
     const ids = SETTINGS_SECTIONS.map((s) => s.id);
-    expect(new Set(ids).size).toBe(11);
+    expect(new Set(ids).size).toBe(12);
   });
 
   it('每个分区都有 titleKey/fallbackTitle/icon/keywords', () => {
@@ -71,5 +72,13 @@ describe('settingsRegistry', () => {
     expect([...WEB_ONLY_SECTIONS].sort()).toEqual(
       ['mcpRouterConfig', 'toolResultCompressionConfig'].sort(),
     );
+  });
+
+  it('DESKTOP_ONLY_SECTIONS 仅含 web 不渲染的桌面分区', () => {
+    expect([...DESKTOP_ONLY_SECTIONS]).toEqual(['modelVector']);
+  });
+
+  it('中文关键词「决策」命中本地模型分区', () => {
+    expect(searchSettingsSections('决策', translate)).toContain('modelVector');
   });
 });

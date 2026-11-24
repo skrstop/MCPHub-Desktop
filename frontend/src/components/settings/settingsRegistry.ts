@@ -4,6 +4,7 @@
  */
 
 export type SettingsSectionId =
+  | 'modelVector'
   | 'toolPolicies'
   | 'bearerKeys'
   | 'smartRoutingConfig'
@@ -29,6 +30,16 @@ export interface SettingsSectionMeta {
 }
 
 export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
+  {
+    id: 'modelVector',
+    titleKey: 'settings.mvTitle',
+    fallbackTitle: 'Local Models',
+    icon: 'Boxes',
+    keywords: [
+      'local models', 'model', 'vector', 'embedding', 'decision', 'device',
+      '本地模型', '模型', '向量', '决策', '决策支持', '嵌入', '设备', '工具语言',
+    ],
+  },
   {
     id: 'toolPolicies',
     titleKey: 'settings.toolPolicies.title',
@@ -124,6 +135,11 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
 export const WEB_ONLY_SECTIONS: ReadonlySet<SettingsSectionId> = new Set([
   'mcpRouterConfig',
   'toolResultCompressionConfig',
+]);
+
+/** web 端永不渲染的桌面专属分区：搜索不应命中（与 WEB_ONLY 对偶）。 */
+export const DESKTOP_ONLY_SECTIONS: ReadonlySet<SettingsSectionId> = new Set([
+  'modelVector',
 ]);
 
 /** Match sections against a query (case-insensitive; matches id/title/keywords). */

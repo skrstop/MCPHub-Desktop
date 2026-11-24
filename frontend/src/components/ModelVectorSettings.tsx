@@ -31,6 +31,7 @@ import {
 import { decisionStatusKey } from '@/utils/decisionFormat';
 import { apiGet, apiPut } from '@/utils/fetchInterceptor';
 import type { RagModelInfo, RagStatus } from '@/types';
+import { SectionTitle } from '@/components/settings/SearchHighlight';
 
 type MvDevice = 'auto' | 'gpu' | 'cpu';
 const DEVICES: MvDevice[] = ['auto', 'gpu', 'cpu'];
@@ -420,7 +421,7 @@ const ModelVectorSettings: React.FC = () => {
       >
         <div className="flex items-center gap-2.5">
           <Boxes size={15} className="text-[var(--hub-ink-2)]" />
-          <h2 className="font-medium text-[var(--hub-ink)]">{t('settings.mvTitle')}</h2>
+          <h2 className="font-medium text-[var(--hub-ink)]"><SectionTitle titleKey='settings.mvTitle' text={t('settings.mvTitle')} /></h2>
           {/* 消费方徽章移到标题行（原在展开内容首行，收起时不可见） */}
           <span
             className="hub-tag"

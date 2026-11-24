@@ -37,7 +37,7 @@ import RouteConfigSection from '@/components/settings/RouteConfigSection';
 import BearerKeysSection from '@/components/settings/BearerKeysSection';
 import OAuthServerSection from '@/components/settings/OAuthServerSection';
 import SmartRoutingSection from '@/components/settings/SmartRoutingSection';
-import { searchSettingsSections, WEB_ONLY_SECTIONS, type SettingsSectionId } from '@/components/settings/settingsRegistry';
+import { searchSettingsSections, WEB_ONLY_SECTIONS, DESKTOP_ONLY_SECTIONS, type SettingsSectionId } from '@/components/settings/settingsRegistry';
 import { SearchHighlightContext } from '@/components/settings/SearchHighlight';
 
 
@@ -210,11 +210,14 @@ const SettingsPage: React.FC = () => {
   );
   const sectionShown = (id: SettingsSectionId) =>
     !searchActive ||
-    (searchHits.has(id) && !(WEB_ONLY_SECTIONS.has(id) && isTauri()));
+    (searchHits.has(id) &&
+      !(WEB_ONLY_SECTIONS.has(id) && isTauri()) &&
+      !(DESKTOP_ONLY_SECTIONS.has(id) && !isTauri()));
   // 搜索命中但当前用户不可见的分区（权限/skipAuth 门在渲染处）不算有效命中，
   // 否则唯一命中不可见时既无内容也无空态提示（R30）。
   const sectionSearchable = (id: SettingsSectionId) =>
     !(WEB_ONLY_SECTIONS.has(id) && isTauri()) &&
+    !(DESKTOP_ONLY_SECTIONS.has(id) && !isTauri()) &&
     (id !== 'toolPolicies' || isAdmin) &&
     (id !== 'password' || !auth.skipAuth) &&
     sectionPermission[id] !== false;
@@ -479,7 +482,7 @@ const SettingsPage: React.FC = () => {
       {/* 模型和向量（桌面端专属）：共享的本地 embedding 模型与向量库运行时
           管理入口（单实例，RAG / Smart Routing 共享）。Web 模式无本地运行时，
           不渲染。见 doc/smart_routing_port_plan_20260925.md §3.4。 */}
-      {isTauri() && <ModelVectorSettings />}
+      {isTauri() && sectionShown('modelVector') && <ModelVectorSettings />}
 
       {sectionShown('routingConfig') && (
       <RouteConfigSection
