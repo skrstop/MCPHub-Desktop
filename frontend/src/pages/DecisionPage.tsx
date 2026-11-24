@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { BrainCircuit, Eye, Loader2, RefreshCw, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
+import { BrainCircuit, Eye, Loader2, Play, RefreshCw, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
 import { Switch } from '@/components/ui/ToggleGroup';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import DecisionSimulateDialog from '@/components/DecisionSimulateDialog';
@@ -8,7 +8,6 @@ import Pagination from '@/components/ui/Pagination';
 import {
   clearDecisionHistory,
   countDecisionHistory,
-  decideDecision,
   decisionSetEnabled,
   decisionStatus,
   getDecisionTools,
@@ -51,14 +50,14 @@ const DecisionPage: React.FC = () => {
   const [loadError, setLoadError] = useState(false);
   const [pageLoading, setPageLoading] = useState(false);
   const [viewing, setViewing] = useState<DecisionHistoryEntry | null>(null);
-  // Replay: the entry id currently being re-run (button spinner), or null.
-  const [replayingId, setReplayingId] = useState<string | null>(null);
+
   const [clearConfirm, setClearConfirm] = useState(false);
   const [clearing, setClearing] = useState(false);
   // "View tools" dialog — shows the MCP tools decision support exposes
   // (decision_decide), same pattern as the RAG page's tools dialog.
   const [showTools, setShowTools] = useState(false);
   const [showSimulate, setShowSimulate] = useState(false);
+  const [simulateInitial, setSimulateInitial] = useState<DecisionHistoryEntry | null>(null);
   const mounted = useRef(true);
   // True while a toggle is in flight — fetchAll consults it so a stale
   // pre-toggle status can't revert an accepted toggle.
@@ -187,43 +186,12 @@ const DecisionPage: React.FC = () => {
     }
   };
 
-  // Replay: re-run the original request with the CURRENTLY selected model
-  // (do NOT switch back to the entry's recorded model — the user may have
-  // deliberately chosen another model), then refresh the list so the new
-  // entry shows at the top.
-  const handleReplay = async (e: DecisionHistoryEntry) => {
-    if (replayingId) return;
-    setReplayingId(e.id);
-    try {
-      // DecisionOutput serializes camelCase: { decisionType, scores,
-      // probabilities, index, option } — the selected-option probability is
-      // probabilities[index] (NOT selectedIndex, which doesn't exist on the
-      // output and made the toast always show "概率 —").
-      const out = await decideDecision({
-        decisionType: e.decisionType,
-        state: e.state ?? '',
-        question: e.question,
-        options: e.options,
-      }) as { index?: number; probabilities?: number[]; option?: string } | null;
-      if (mounted.current) {
-        await loadPage(1);
-        const prob = out?.probabilities?.[out.index ?? -1];
-        showToast(
-          t('pages.decision.replayDone', {
-            option: out?.option ?? e.selectedOption,
-            prob: prob != null ? formatProbability(prob) : '—',
-          }),
-          'success',
-        );
-      }
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : t('pages.decision.replayFailed'),
-        'error',
-      );
-    } finally {
-      if (mounted.current) setReplayingId(null);
-    }
+  // Replay: open the simulate dialog pre-filled with the entry's original
+  // request (type/state/question/options) so the user can review or tweak it
+  // before re-running with the currently selected model.
+  const handleReplay = (e: DecisionHistoryEntry) => {
+    setSimulateInitial(e);
+    setShowSimulate(true);
   };
 
   const typeLabel = (ty: string) => t(decisionTypeLabelKey(ty));
@@ -294,14 +262,6 @@ const DecisionPage: React.FC = () => {
             >
               {t('pages.decision.viewTools')}
             </button>
-            <button
-              type="button"
-              onClick={() => setShowSimulate(true)}
-              className="hub-btn sm"
-              title={t('pages.decision.simulateHint')}
-            >
-              {t('pages.decision.simulate')}
-            </button>
           </div>
         </div>
         {/* Top-right action buttons（RAG 页同款布局：justify-between 推到右上角，
@@ -309,7 +269,15 @@ const DecisionPage: React.FC = () => {
         <div className="flex items-center gap-2 flex-wrap flex-shrink-0">
           <button
             type="button"
-            className="hub-btn sm"
+            onClick={() => setShowSimulate(true)}
+            className="hub-btn primary"
+            title={t('pages.decision.simulateHint')}
+          >
+            <Play size={13} /> {t('pages.decision.simulate')}
+          </button>
+          <button
+            type="button"
+            className="hub-btn"
             disabled={loading || pageLoading}
             title={t('pages.decision.refresh')}
             onClick={() => void fetchAll()}
@@ -319,7 +287,7 @@ const DecisionPage: React.FC = () => {
           </button>
           <button
             type="button"
-            className="hub-btn sm"
+            className="hub-btn"
             disabled={clearing || entries.length === 0}
             onClick={() => setClearConfirm(true)}
           >
@@ -383,18 +351,11 @@ const DecisionPage: React.FC = () => {
                   type="button"
                   className="hub-btn sm"
                   style={{ flexShrink: 0 }}
-                  disabled={replayingId !== null}
                   title={t('pages.decision.replay')}
-                  onClick={() => void handleReplay(e)}
+                  onClick={() => handleReplay(e)}
                 >
-                  {replayingId === e.id ? (
-                    <Loader2 size={12} className="animate-spin" />
-                  ) : (
-                    <RotateCcw size={12} />
-                  )}
-                  {replayingId === e.id
-                    ? t('pages.decision.replaying')
-                    : t('pages.decision.replay')}
+                  <RotateCcw size={12} />
+                  {t('pages.decision.replay')}
                 </button>
                 <button
                   type="button"
@@ -590,7 +551,24 @@ const DecisionPage: React.FC = () => {
           exposes (decision_decide): name, description, input schema. */}
       {showTools && <ToolsDialog onClose={() => setShowTools(false)} enabled={enabled} />}
       {showSimulate && (
-        <DecisionSimulateDialog onClose={() => setShowSimulate(false)} enabled={enabled} />
+        <DecisionSimulateDialog
+          onClose={() => {
+            setShowSimulate(false);
+            setSimulateInitial(null);
+          }}
+          enabled={enabled}
+          initial={
+            simulateInitial
+              ? {
+                  decisionType: simulateInitial.decisionType,
+                  state: simulateInitial.state ?? '',
+                  question: simulateInitial.question,
+                  options: simulateInitial.options,
+                }
+              : undefined
+          }
+          onRan={() => void loadPage(1)}
+        />
       )}
     </div>
   );

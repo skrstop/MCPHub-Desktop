@@ -1071,12 +1071,14 @@
       "simulate": "Mô phỏng",
       "simulateHint": "Tự tạo yêu cầu và gọi mô hình quyết định",
       "simulateTitle": "Mô phỏng quyết định",
-      "optionsPerLine": "Mỗi dòng một lựa chọn (ít nhất hai)",
       "simulateRun": "Chạy quyết định",
       "simRunning": "Đang chạy…",
       "simulateFailed": "Gọi thất bại",
       "resultTitle": "Kết quả quyết định",
-      "simulateDisabledHint": "Hỗ trợ quyết định đang tắt — hãy bật trước khi mô phỏng."
+      "simulateDisabledHint": "Hỗ trợ quyết định đang tắt — hãy bật trước khi mô phỏng.",
+      "optionPlaceholder": "Nội dung lựa chọn",
+      "addOption": "Thêm lựa chọn",
+      "removeOption": "Xóa lựa chọn"
     }
   },
   "logs": {

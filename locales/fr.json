@@ -1071,12 +1071,14 @@
       "simulate": "Simuler",
       "simulateHint": "Construire manuellement une requête et invoquer le modèle de décision",
       "simulateTitle": "Simuler une décision",
-      "optionsPerLine": "Une option par ligne (au moins deux)",
       "simulateRun": "Exécuter la décision",
       "simRunning": "Exécution…",
       "simulateFailed": "Échec de l’appel",
       "resultTitle": "Résultat de la décision",
-      "simulateDisabledHint": "Le support de décision est désactivé — activez-le avant de simuler."
+      "simulateDisabledHint": "Le support de décision est désactivé — activez-le avant de simuler.",
+      "optionPlaceholder": "Contenu de l'option",
+      "addOption": "Ajouter une option",
+      "removeOption": "Supprimer l'option"
     }
   },
   "logs": {

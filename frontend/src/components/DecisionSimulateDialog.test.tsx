@@ -30,10 +30,12 @@ beforeEach(() => {
 
 const fill = () => {
   const textareas = screen.getAllByRole('textbox');
-  // 顺序：state、question、options（select 不是 textbox）
+  // 顺序：state、question 两个 textarea，其后为候选项 input 列表
   fireEvent.change(textareas[0], { target: { value: '上下文' } });
   fireEvent.change(textareas[1], { target: { value: '问题' } });
-  fireEvent.change(textareas[2], { target: { value: '选项A\n选项B' } });
+  const optionInputs = textareas.slice(2);
+  fireEvent.change(optionInputs[0], { target: { value: '选项A' } });
+  fireEvent.change(optionInputs[1], { target: { value: '选项B' } });
 };
 
 describe('DecisionSimulateDialog', () => {
@@ -65,12 +67,29 @@ describe('DecisionSimulateDialog', () => {
     expect(run.disabled).toBe(true);
   });
 
+  it('候选项支持增加与删除', () => {
+    render(<DecisionSimulateDialog onClose={() => {}} enabled={true} />);
+    // 初始两个选项，删除按钮在最少两个时禁用
+    const removeBtns = screen.getAllByLabelText('pages.decision.removeOption');
+    expect(removeBtns.length).toBe(2);
+    expect(removeBtns[0].hasAttribute('disabled')).toBe(true);
+    // 添加一个选项输入框
+    fireEvent.click(screen.getByText('pages.decision.addOption'));
+    expect(screen.getAllByLabelText('pages.decision.removeOption').length).toBe(3);
+    // 删除后回到两个
+    fireEvent.click(screen.getAllByLabelText('pages.decision.removeOption')[2]);
+    expect(screen.getAllByLabelText('pages.decision.removeOption').length).toBe(2);
+  });
+
   it('点击运行调用 decideDecision 并展示结果（选中项与概率）', async () => {
     const onClose = vi.fn();
-    render(<DecisionSimulateDialog onClose={onClose} enabled={true} />);
+    const onRan = vi.fn();
+    render(<DecisionSimulateDialog onClose={onClose} enabled={true} onRan={onRan} />);
     fill();
     fireEvent.click(screen.getByText('pages.decision.simulateRun'));
     await waitFor(() => expect(screen.getByText('pages.decision.resultTitle')).toBeTruthy());
+    // 调用成功后通知父页面刷新历史列表
+    expect(onRan).toHaveBeenCalledTimes(1);
     expect(decideMock).toHaveBeenCalledWith({
       decisionType: 'choice',
       state: '上下文',

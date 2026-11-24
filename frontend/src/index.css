@@ -218,6 +218,8 @@
 .hub-input:focus { border-color: var(--hub-ink-2); }
 .hub-input::placeholder { color: var(--hub-ink-3); }
 .hub-input.mono { font-family: var(--hub-mono); font-size: 12.5px; }
+/* textarea 不吃固定高度，按 rows 撑开 */
+textarea.hub-input { height: auto; min-height: 32px; padding: 6px 10px; resize: vertical; }
 
 /* Switch */
 .hub-switch {

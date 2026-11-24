@@ -1071,12 +1071,14 @@
       "simulate": "Simulate",
       "simulateHint": "Manually build a request and invoke the decision model",
       "simulateTitle": "Simulate Decision",
-      "optionsPerLine": "One option per line (at least two)",
       "simulateRun": "Run decision",
       "simRunning": "Running…",
       "simulateFailed": "Call failed",
       "resultTitle": "Decision result",
-      "simulateDisabledHint": "Decision support is off — enable it before simulating."
+      "simulateDisabledHint": "Decision support is off — enable it before simulating.",
+      "optionPlaceholder": "Option content",
+      "addOption": "Add option",
+      "removeOption": "Remove option"
     }
   },
   "logs": {

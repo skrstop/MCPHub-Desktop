@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { X, Loader2, Play } from 'lucide-react';
+import { X, Loader2, Play, Plus, Trash2 } from 'lucide-react';
 import { decideDecision } from '@/services/decisionService';
 import { decisionTypeLabelKey, formatProbability, formatScore } from '@/utils/decisionFormat';
 
@@ -21,12 +21,23 @@ interface DecisionOutput {
 export const DecisionSimulateDialog: React.FC<{
   onClose: () => void;
   enabled?: boolean | null;
-}> = ({ onClose, enabled }) => {
+  /** 预填数据（来自历史记录「重试」）：类型/上下文/问题/候选项 */
+  initial?: {
+    decisionType?: string;
+    state?: string;
+    question?: string;
+    options?: string[];
+  };
+  /** 调用成功后的回调（父页面刷新历史列表） */
+  onRan?: () => void;
+}> = ({ onClose, enabled, initial, onRan }) => {
   const { t } = useTranslation();
-  const [decisionType, setDecisionType] = useState('choice');
-  const [state, setState] = useState('');
-  const [question, setQuestion] = useState('');
-  const [optionsRaw, setOptionsRaw] = useState('');
+  const [decisionType, setDecisionType] = useState(initial?.decisionType ?? 'choice');
+  const [state, setState] = useState(initial?.state ?? '');
+  const [question, setQuestion] = useState(initial?.question ?? '');
+  const [options, setOptions] = useState<string[]>(
+    initial?.options && initial.options.length >= 2 ? [...initial.options] : ['', ''],
+  );
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<DecisionOutput | null>(null);
@@ -41,13 +52,10 @@ export const DecisionSimulateDialog: React.FC<{
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const options = optionsRaw
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
+  const filledOptions = options.map((o) => o.trim()).filter((o) => o.length > 0);
 
   const canRun =
-    !running && state.trim().length > 0 && question.trim().length > 0 && options.length >= 2;
+    !running && state.trim().length > 0 && question.trim().length > 0 && filledOptions.length >= 2;
 
   const run = async () => {
     if (!canRun) return;
@@ -61,8 +69,9 @@ export const DecisionSimulateDialog: React.FC<{
         question: question.trim(),
         options,
       })) as DecisionOutput | null;
-      setRanOptions(options);
+      setRanOptions(filledOptions);
       setResult(out ?? {});
+      onRan?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : t('pages.decision.simulateFailed'));
     } finally {
@@ -109,7 +118,7 @@ export const DecisionSimulateDialog: React.FC<{
             </label>
             <textarea
               className="hub-input w-full"
-              rows={2}
+              rows={4}
               value={state}
               onChange={(e) => setState(e.target.value)}
             />
@@ -120,7 +129,7 @@ export const DecisionSimulateDialog: React.FC<{
             </label>
             <textarea
               className="hub-input w-full"
-              rows={2}
+              rows={3}
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
             />
@@ -128,24 +137,39 @@ export const DecisionSimulateDialog: React.FC<{
           <div>
             <label className="block text-[12px] font-medium mb-1" style={{ color: 'var(--hub-ink-2)' }}>
               {t('pages.decision.fieldOptions')}
-            </label>
-            <textarea
-              className="hub-input w-full"
-              rows={4}
-              placeholder={t('pages.decision.optionsPerLine')}
-              value={optionsRaw}
-              onChange={(e) => setOptionsRaw(e.target.value)}
-            />
+            </label>            <div className="space-y-2">
+              {options.map((opt, i) => (
+                <div key={i} className="flex items-center gap-2">
+                  <input
+                    className="hub-input flex-1"
+                    value={opt}
+                    placeholder={t('pages.decision.optionPlaceholder')}
+                    onChange={(e) =>
+                      setOptions((prev) => prev.map((o, j) => (j === i ? e.target.value : o)))
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="hub-icon-btn sm"
+                    aria-label={t('pages.decision.removeOption')}
+                    title={t('pages.decision.removeOption')}
+                    disabled={options.length <= 2}
+                    onClick={() => setOptions((prev) => prev.filter((_, j) => j !== i))}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                className="hub-btn sm"
+                onClick={() => setOptions((prev) => [...prev, ''])}
+              >
+                <Plus size={12} />
+                {t('pages.decision.addOption')}
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            className="hub-btn sm"
-            disabled={!canRun}
-            onClick={() => void run()}
-          >
-            {running ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
-            {running ? t('pages.decision.simRunning') : t('pages.decision.simulateRun')}
-          </button>
           {error && (
             <div className="text-[13px]" style={{ color: 'var(--hub-err)' }}>
               {error}
@@ -195,6 +219,18 @@ export const DecisionSimulateDialog: React.FC<{
               )}
             </div>
           )}
+        </div>
+        <div className="flex justify-end p-5 border-t border-[var(--hub-line-2)]">
+          <button
+            type="button"
+            className="hub-btn primary"
+            style={{ height: 38, padding: '0 20px', fontSize: 14 }}
+            disabled={!canRun}
+            onClick={() => void run()}
+          >
+            {running ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+            {running ? t('pages.decision.simRunning') : t('pages.decision.simulateRun')}
+          </button>
         </div>
       </div>
     </div>
