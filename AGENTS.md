@@ -539,7 +539,7 @@ patch -p1 --dry-run --batch --forward --no-backup-if-mismatch -F 5 < /tmp/origin
 
 > **changelog 合并（2026-11-03）**：`doc/upgrade/26.1103.1~3.md` 已合并为 `doc/upgrade/26.1103.4.md`（新功能/修复/基线同步三分节），旧三个文件已删除；下文历史条目中的 26.1103.1/2/3.md 引用系当时动作记录。
 > **changelog 合并（2026-11-04）**：`doc/upgrade/26.1103.4.md` 已并入 `doc/upgrade/26.11.1.md`（基线同步节追加 #1455 评估条目；2026-11-05 随版本号方案改为年.月.迭代号由 26.1104.1.md 重命名），26.1103.4.md 已删除。
-> **changelog 合并（2026-11-23）**：`doc/upgrade/26.11.14.md`、`doc/upgrade/26.11.15.md` 已并入 `doc/upgrade/26.11.16.md`（新功能/修复/基线同步/升级说明四分节，基线同步按第三十/三十一轮分列），旧两个文件已删除；下文历史条目中的 26.11.14/15.md 引用系当时动作记录。
+> **changelog 合并（2026-11-23）**：`doc/upgrade/26.11.14.md`、`doc/upgrade/26.11.15.md` 已并入 `doc/upgrade/26.11.17.md`（新功能/修复/基线同步/升级说明四分节，基线同步按第三十/三十一轮分列），旧两个文件已删除；下文历史条目中的 26.11.14/15.md 引用系当时动作记录。
 > **记录精简（2026-11-23）**：同步记录只保留最近 3 次（第二十九/三十/三十一轮）+ 桌面功能条目（2026-10-30 Git 下载源，非同步）；更早轮次（≤第二十八轮）已删除，逐 commit 评估见 git 历史。
 > **历史「已评估不镜像」台账**（防重复评估，按轮次序）：#1521 SettingsPage 大重构（2026-11-23 评估，纯前端重构无行为修复，桌面 SettingsPage 重度定制不镜像；**三个想法已当日自行落地**：设置页原子拆分/设置内搜索/draft 草稿机制，见第三十二轮）、#1519 Market 默认目录切 Registry（2026-11-23 评估，HostedMarket 属托管面板预览域，#1056/#1513 同族；桌面市场为内嵌 servers.json）、#1508 Agent Skills 托管发布（2026-11-22 评估，桌面 skills 为本地库无托管发布语义）、#1513 staging 上传链接（2026-11-22 评估，宿主 #1056 staging 域不镜像）、#1510 OpenAPI 路由 bearer scope（2026-11-22 评估，桌面无对外 OpenAPI HTTP 面）、#1512 staging 共享凭证解析（2026-11-21 评估，宿主 #1491 未镜像）、#1500 passkey/WebAuthn（2026-11-21 评估，无 Better Auth）、#1498 OpenAI 兼容工具名（2026-11-21 评估，无 /v1 端点）、#1505 PG 串行化（2026-11-21，SQLite）、#1485 PG 重连（2026-11-21，sqlx 无重连循环）、#1503 per-user OAuth OpenAPI（2026-11-21，历史裁定同族）、#1501 mcpService 拆分（2026-11-21，纯重构）、#1465 OAuth pending 并发（2026-11-21，单实例单用户）、#1480 endpoint URL（2026-11-21，loopback 恒可达）、#1478 MCPHUB_HOST（2026-11-21，双监听更完备）、#1483 列表变更循环（2026-11-21，无反馈环）、#1488 hono（2026-11-21，Axum）、#1479 POSIX 测试（2026-11-21，无同型断言）、#1487 分页发现（2026-11-21，已全页拉取）、#1472 资源模板路由（2026-11-21，不暴露模板）、#1491/#1471 file staging（2026-11-21，本机 stdio 问题域不存在，MIRROR-LATER）、#1470 个人密钥限制分组（2026-11-10 评估，桌面无 user-kind 密钥体系）、#1460 陈旧向量写入防护（2026-11-10 评估，桌面 lancedb 版 skip-check+EMBED_WRITE_LOCK 已等价）、#1461 OAuth 记住授权/应用撤销（2026-11-10 评估，桌面单用户无 consent 记忆需求，revoke 已覆盖）、#1463 动态注册凭证持久化（2026-11-10 评估，rmcp Rust SDK 无同型缺陷）、#1467 个人运行时会话恢复（2026-11-10 评估，无 per-user 体系）、#1469 工具发现报告个人 OAuth（2026-11-10 评估，无 per-user 体系）、#1455 个人凭证跨服务器复制（2026-11-04 评估，无 per-user 凭证体系）、#1453 Authorization 透传 opt-in（2026-11-03 评估，桌面无调用方头转发路径）、#1446 Fake-IP 异常（2026-11-03 评估，无 Fake-IP 机制）、#1454 Docker 文档（docs 不同步）、#1447 OpenAPI 可空/联合参数（2026-11-03 已镜像）、#1451 重装后版本刷新（2026-11-03 已镜像）、#1449 配置变更保持连接（桌面架构已等价，2026-11-03 评估）、#1437 Better Auth OIDC、#1435 上游 OAuth 过期持久化/个人 token 续期、#1434/#1428 个人凭证预览/掩码、#1433 HA 文档、#1431 PG 副本、#1430 Node 22 要求、#1429 用户组共享、#1427 分组服务通知、#1416 事件总线、#1422/#1407 凭证 broker、#1412 CI 脚本、#1406 分组改名密钥 scope（桌面已有等价）、#1405 resolvedLanguage、#1404 i18n 检测顺序（已镜像）、#1401 密钥编辑器可访问性（已镜像）、#1400 导入 BOM（已镜像）、#1398 嵌入编码协商（无链路）、#1396 重置密钥、#1394/#1393 per-user 凭证绑定、#1387 bearer 哈希（用户裁定维持明文）。
 
@@ -554,6 +554,12 @@ patch -p1 --dry-run --batch --forward --no-backup-if-mismatch -F 5 < /tmp/origin
   - **draft 草稿机制**：`hooks/useSettingsDraft.ts`（草稿只记显式编辑字段，远端刷新不冲掉未保存输入；dirty/dirtyFields/discard/commit），已应用于 McpRouter/ToolResultCompression 分区；SmartRouting/OAuth/Install 保留既有 dirty-ref 机制（语义等价），后续渐进迁移。
 - **验证**：tsc 0 错；vitest 229 passed；vite build 通过；cargo 侧无改动。
 - **影响功能点与结果**：设置页新增站内搜索；设置页架构原子化（可维护性）；未保存编辑保护。**用户需重启生效**。
+
+#### 2026-11-24（第三十二轮收口）：设置页拆分 50 轮全量复核战役 + 全量组件测试
+
+- **50 轮独立全量复核**（每轮全新上下文代理，逐轮记录见 `doc/review50_full_rounds_20261124.md`，报告见 `doc/review50_full_summary_20261124.md`）：确认修复 11 项（M×3：draft epoch 守卫/搜索权限门/clientTtl i64 上限；L×8：toolPolicies 受控展开/搜索 aria-label/零命中空态/不可见命中判定/注释重复/installConfig touched 失败保留/多词 AND 搜索/OAuth 数字上限），假阳性否定 1 项，基线遗留裁定不修 10 项（清单在报告中）。
+- **全量组件测试**：新增 17 个测试文件（14 分区组件 + SettingsPage 壳 + ToolPolicyPanel/SrSlider/OAuthClientsPager/BearerKeyRow 的 RTL 测试 + useSettingsDraft/settingsRegistry/embeddingPresets 单测 + `src/test/settingsTestSetup.tsx` 共享 mock 基建），改动面**行覆盖 100%（1056/1056）**、通过率 100%（529/529）。
+- **验证**：tsc 0 错；vitest 529 passed（40 files）；vite build 通过。
 
 #### 2026-11-22（第三十一轮）：`874b72a` -> `addaed3`（5 commit，版本 26.11.15 → 26.11.16，评估轮 + 2 项镜像）
 
