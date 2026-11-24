@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { KeyRound } from 'lucide-react';
 import ChangePasswordForm from '@/components/ChangePasswordForm';
+import { SectionTitle } from '@/components/settings/SearchHighlight';
 
 interface PasswordSectionProps {
   skipAuth: boolean | undefined;
@@ -32,7 +33,7 @@ const PasswordSection: React.FC<PasswordSectionProps> = ({ skipAuth, expanded, o
       >
         <div className="flex items-center gap-2.5">
           <KeyRound size={15} className="text-[var(--hub-ink-2)]" />
-          <h2 className="font-medium text-[var(--hub-ink)]">{t('auth.changePassword')}</h2>
+          <h2 className="font-medium text-[var(--hub-ink)]"><SectionTitle text={t('auth.changePassword')} /></h2>
         </div>
         <span className="text-[var(--hub-ink-3)]">{expanded ? '−' : '+'}</span>
       </div>

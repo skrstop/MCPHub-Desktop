@@ -12,6 +12,7 @@ import {
   type BearerKeyScopeFilterValue,
 } from '@/utils/bearerKeyScopeFilter';
 import type { BearerKey, User } from '@/types';
+import { SectionTitle } from '@/components/settings/SearchHighlight';
 
 interface BearerKeysSectionProps {
   isAdmin: boolean;
@@ -263,7 +264,7 @@ const BearerKeysSection: React.FC<BearerKeysSectionProps> = ({
             <div className="flex items-center gap-2.5">
               <Key size={15} className="text-[var(--hub-ink-2)]" />
               <h2 className="font-medium text-[var(--hub-ink)]">
-                {t('settings.bearerKeysSectionTitle') || 'Bearer authentication keys'}
+                <SectionTitle text={t('settings.bearerKeysSectionTitle') || 'Bearer authentication keys'} />
               </h2>
             </div>
             <span className="text-[var(--hub-ink-3)]">

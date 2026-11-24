@@ -7,6 +7,7 @@ import { useToast } from '@/contexts/ToastContext';
 import { isTauri } from '@/utils/tauriClient';
 import { PermissionChecker } from '@/components/PermissionChecker';
 import { PERMISSIONS } from '@/constants/permissions';
+import { SectionTitle } from '@/components/settings/SearchHighlight';
 
 interface ToolResultCompressionConfig {
   enabled: boolean;
@@ -118,7 +119,7 @@ const ToolResultCompressionSection: React.FC<ToolResultCompressionSectionProps> 
           <div className="flex items-center gap-2.5">
             <FileText size={15} className="text-[var(--hub-ink-2)]" />
             <h2 className="font-medium text-[var(--hub-ink)]">
-              {t('settings.toolResultCompressionTitle') || 'Tool Result Compression'}
+              <SectionTitle text={t('settings.toolResultCompressionTitle') || 'Tool Result Compression'} />
             </h2>
             <span
               className="hub-status ml-2"

@@ -38,6 +38,7 @@ import BearerKeysSection from '@/components/settings/BearerKeysSection';
 import OAuthServerSection from '@/components/settings/OAuthServerSection';
 import SmartRoutingSection from '@/components/settings/SmartRoutingSection';
 import { searchSettingsSections, WEB_ONLY_SECTIONS, type SettingsSectionId } from '@/components/settings/settingsRegistry';
+import { SearchHighlightContext } from '@/components/settings/SearchHighlight';
 
 
 // Mirrors TOOL_DEFINITION_FIELDS / DEFAULT_TOOL_DEFINITION_FIELDS in
@@ -202,6 +203,11 @@ const SettingsPage: React.FC = () => {
     [settingsSearch, t],
   );
   const searchActive = settingsSearch.trim().length > 0;
+  // 搜索词高亮：与 searchSettingsSections 相同的 token 归一化
+  const searchTokens = useMemo(
+    () => settingsSearch.trim().toLowerCase().split(/\s+/).filter(Boolean),
+    [settingsSearch],
+  );
   const sectionShown = (id: SettingsSectionId) =>
     !searchActive ||
     (searchHits.has(id) && !(WEB_ONLY_SECTIONS.has(id) && isTauri()));
@@ -340,6 +346,7 @@ const SettingsPage: React.FC = () => {
 
   return (
     <div>
+      <SearchHighlightContext.Provider value={{ active: searchActive, tokens: searchTokens }}>
       <div className="mb-6">
         <h1 className="hub-h1">{t('pages.settings.title')}</h1>
         <p className="hub-sub">{t('settings.subtitle') || ''}</p>
@@ -519,6 +526,7 @@ const SettingsPage: React.FC = () => {
       )}
 
 
+      </SearchHighlightContext.Provider>
     </div>
   );
 };

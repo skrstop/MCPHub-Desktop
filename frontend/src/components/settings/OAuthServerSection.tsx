@@ -9,6 +9,7 @@ import { isTauri } from '@/utils/tauriClient';
 import { apiDelete, apiGet } from '@/utils/fetchInterceptor';
 import { PermissionChecker } from '@/components/PermissionChecker';
 import { PERMISSIONS } from '@/constants/permissions';
+import { SectionTitle } from '@/components/settings/SearchHighlight';
 
 interface OAuthServerConfig {
   enabled: boolean;
@@ -321,7 +322,7 @@ const OAuthServerSection: React.FC<OAuthServerSectionProps> = ({
           >
             <div className="flex items-center gap-2.5">
               <Lock size={15} className="text-[var(--hub-ink-2)]" />
-              <h2 className="font-medium text-[var(--hub-ink)]">{t('pages.settings.oauthServer')}</h2>
+              <h2 className="font-medium text-[var(--hub-ink)]"><SectionTitle text={t('pages.settings.oauthServer')} /></h2>
             </div>
             <span className="text-[var(--hub-ink-3)]">{expanded ? '−' : '+'}</span>
           </div>

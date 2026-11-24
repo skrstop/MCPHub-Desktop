@@ -8,6 +8,7 @@ import {
 } from '../utils/toolPolicy';
 import type { BearerKey, Group, Server, User } from '../types';
 import ConfirmDialog from './ui/ConfirmDialog';
+import { SectionTitle } from '@/components/settings/SearchHighlight';
 
 interface ToolPolicyPanelProps {
   /** 搜索命中强制展开（受控）；未传时组件内部自管展开态 */
@@ -119,7 +120,7 @@ const ToolPolicyPanel: React.FC<ToolPolicyPanelProps> = ({
       >
         <span className="flex items-center gap-2.5 font-medium">
           <ShieldCheck size={15} aria-hidden="true" />
-          {t('settings.toolPolicies.title')}
+          <SectionTitle text={t('settings.toolPolicies.title')} />
           {!!rules?.length && (
             <span className="text-sm text-[var(--hub-ink-3)]">{rules.length}</span>
           )}

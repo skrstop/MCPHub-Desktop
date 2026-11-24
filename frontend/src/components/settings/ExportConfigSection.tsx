@@ -6,6 +6,7 @@ import { useToast } from '@/contexts/ToastContext';
 import { isTauri } from '@/utils/tauriClient';
 import { PermissionChecker } from '@/components/PermissionChecker';
 import { PERMISSIONS } from '@/constants/permissions';
+import { SectionTitle } from '@/components/settings/SearchHighlight';
 
 interface ExportConfigSectionProps {
   expanded: boolean;
@@ -128,7 +129,7 @@ const ExportConfigSection: React.FC<ExportConfigSectionProps> = ({
         >
           <div className="flex items-center gap-2.5">
             <FileDown size={15} className="text-[var(--hub-ink-2)]" />
-            <h2 className="font-medium text-[var(--hub-ink)]">{t('settings.exportMcpSettings')}</h2>
+            <h2 className="font-medium text-[var(--hub-ink)]"><SectionTitle text={t('settings.exportMcpSettings')} /></h2>
           </div>
           <span className="text-[var(--hub-ink-3)]">{expanded ? '−' : '+'}</span>
         </div>

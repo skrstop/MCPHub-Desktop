@@ -9,6 +9,7 @@ import { isTauri } from '@/utils/tauriClient';
 import { apiPost } from '@/utils/fetchInterceptor';
 import { PermissionChecker } from '@/components/PermissionChecker';
 import { PERMISSIONS } from '@/constants/permissions';
+import { SectionTitle } from '@/components/settings/SearchHighlight';
 
 export interface InstallConfigDraft {
   pythonIndexUrl: string;
@@ -92,7 +93,7 @@ const InstallConfigSection: React.FC<InstallConfigSectionProps> = ({
         >
           <div className="flex items-center gap-2.5">
             <Package size={15} className="text-[var(--hub-ink-2)]" />
-            <h2 className="font-medium text-[var(--hub-ink)]">{t('settings.installConfig')}</h2>
+            <h2 className="font-medium text-[var(--hub-ink)]"><SectionTitle text={t('settings.installConfig')} /></h2>
           </div>
           <span className="text-[var(--hub-ink-3)]">{expanded ? '−' : '+'}</span>
         </div>

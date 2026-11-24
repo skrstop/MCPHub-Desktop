@@ -732,7 +732,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
           >
             <div className="flex items-center gap-2.5">
               <RouteIcon size={15} className="text-[var(--hub-ink-2)]" />
-              <h2 className="font-medium text-[var(--hub-ink)]">{t('pages.settings.smartRouting')}</h2>
+              <h2 className="font-medium text-[var(--hub-ink)]"><SectionTitle text={t('pages.settings.smartRouting')} /></h2>
               <span className="hub-status ml-2" data-state={smartRoutingConfig.enabled ? 'on' : 'off'}>
                 <span
                   className="hub-dot"
@@ -1813,6 +1813,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
 
 import { PermissionChecker } from '@/components/PermissionChecker';
 import { PERMISSIONS } from '@/constants/permissions';
+import { SectionTitle } from '@/components/settings/SearchHighlight';
 const PermissionGate: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <PermissionChecker permissions={PERMISSIONS.SETTINGS_SMART_ROUTING}>{children}</PermissionChecker>
 );
