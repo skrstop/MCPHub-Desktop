@@ -27,7 +27,7 @@ export function escapeRegExp(s: string): string {
 export function HighlightText({
   text,
   tokens,
-  markClassName = 'bg-amber-200 dark:bg-amber-400/30 text-inherit rounded-sm px-0.5',
+  markClassName = 'bg-amber-300 text-gray-900 dark:bg-amber-400/80 dark:text-gray-900 rounded-sm px-0.5 font-medium',
 }: {
   text: string;
   tokens: string[];
