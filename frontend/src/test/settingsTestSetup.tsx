@@ -1,0 +1,161 @@
+// @vitest-environment jsdom
+import { vi, beforeEach } from 'vitest';
+import React from 'react';
+
+/**
+ * 共享测试基建：为 settings 分区组件测试提供统一的 context/mock 装配。
+ * 各组件测试文件 import 这里的工厂函数，避免重复样板。
+ */
+
+export const mockT = (key: string, opts?: Record<string, unknown>) => {
+  const fallback =
+    opts && typeof opts === 'object' && 'defaultValue' in opts
+      ? (opts.defaultValue as string)
+      : undefined;
+  return fallback ?? key;
+};
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => mockT(k, o) }),
+  withTranslation: () => (Comp: React.FC<unknown>) => Comp,
+}));
+
+// web 环境（非 Tauri）：window 无 __TAURI_INTERNALS__
+export function setupWebEnv() {
+  // jsdom 默认无 __TAURI_INTERNALS__，isTauri() 返回 false
+}
+
+// 桌面环境：注入 __TAURI_INTERNALS__ 并 mock invoke/emit/listen
+export function setupTauriEnv() {
+  (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+}
+
+export function clearTauriEnv() {
+  delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+}
+
+const tauriMocks = {
+  invokeMock: vi.fn((..._a: unknown[]) => Promise.resolve()),
+  emitMock: vi.fn((..._a: unknown[]) => {}),
+  listenMock: vi.fn((..._a: unknown[]) => Promise.resolve(() => {})),
+};
+export const invokeMock = tauriMocks.invokeMock;
+export const emitMock = tauriMocks.emitMock;
+export const listenMock = tauriMocks.listenMock;
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: (cmd: string, args?: Record<string, unknown>) => invokeMock(cmd, args),
+}));
+vi.mock('@tauri-apps/api/event', () => ({
+  emit: (event: string, payload?: unknown) => emitMock(event, payload),
+  listen: (event: string, cb: (...a: unknown[]) => void) => listenMock(event, cb),
+}));
+
+// AuthContext mock
+export const authState = {
+  auth: {
+    isAuthenticated: true,
+    user: { id: 1, username: 'admin', isAdmin: true, permissions: ['*'] },
+    skipAuth: false,
+  },
+  reloadAuth: vi.fn(),
+  exitGuestMode: vi.fn(),
+};
+
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => authState,
+}));
+
+// SettingsContext mock：各测试文件按需覆写返回值
+export const settingsMocks = {
+  updateSystemConfig: vi.fn(() => Promise.resolve(true)),
+  updateRoutingConfig: vi.fn(() => Promise.resolve(true)),
+  updateInstallConfig: vi.fn(() => Promise.resolve(true)),
+  updateMCPRouterConfig: vi.fn(() => Promise.resolve(true)),
+  updateToolResultCompressionConfig: vi.fn(() => Promise.resolve(true)),
+  updateToolResultCompressionConfigBatch: vi.fn(() => Promise.resolve(true)),
+  updateOAuthServerConfig: vi.fn(() => Promise.resolve(true)),
+  updateSmartRoutingConfig: vi.fn(() => Promise.resolve(true)),
+  updateSmartRoutingConfigBatch: vi.fn(() => Promise.resolve(true)),
+  updateNameSeparator: vi.fn(() => Promise.resolve(true)),
+  updateToolPolicies: vi.fn(() => Promise.resolve(true)),
+  updateDashboardName: vi.fn(() => Promise.resolve(true)),
+  createBearerKey: vi.fn(() => Promise.resolve(null)),
+  updateBearerKey: vi.fn(() => Promise.resolve(null)),
+  deleteBearerKey: vi.fn(() => Promise.resolve(true)),
+  refreshBearerKeys: vi.fn(() => Promise.resolve()),
+  fetchSettings: vi.fn(() => Promise.resolve()),
+  loadOauthClients: vi.fn(() => Promise.resolve()),
+};
+
+export const settingsState = {
+  loading: false,
+  settingsError: null as string | null,
+  routingConfig: {
+    exposeHttp: false,
+    httpPort: 9527,
+    skipAuth: false,
+    mcpStrictValidation: false,
+    allowedCidrs: [] as string[],
+    bearerAuthHeaderName: 'Authorization',
+    jsonBodyLimit: '1m',
+  },
+  smartRoutingConfig: { enabled: false },
+  oauthServerConfig: {
+    enabled: false,
+    accessTokenLifetime: 3600,
+    refreshTokenLifetime: 1209600,
+    authorizationCodeLifetime: 60,
+    allowedScopes: '',
+    dynamicRegistration: { enabled: false, clientTtl: 0, allowedGrantTypes: [], requiresAuthentication: false },
+  },
+  mcpRouterConfig: { apiKey: '', baseUrl: '' },
+  toolResultCompressionConfig: { enabled: false, maxTokens: 2000, threshold: 500, strategy: 'truncate' },
+  installConfig: { baseUrl: '', pythonIndexUrl: '', npmRegistry: '' },
+  nameSeparator: '::',
+  dashboardName: 'MCPHub',
+  toolPolicies: [] as unknown[],
+  bearerKeys: [] as unknown[],
+  users: [] as unknown[],
+  servers: [] as unknown[],
+  groups: [] as unknown[],
+  ...settingsMocks,
+};
+
+vi.mock('@/contexts/SettingsContext', () => ({
+  useSettings: () => settingsState,
+}));
+
+// api 层 mock（组件内直接调用的 apiPut/apiPost/apiGet/apiDelete）
+export const apiMocks = {
+  apiGet: vi.fn((..._a: unknown[]) => Promise.resolve({})),
+  apiPut: vi.fn((..._a: unknown[]) => Promise.resolve({ success: true })),
+  apiPost: vi.fn((..._a: unknown[]) => Promise.resolve({ success: true })),
+  apiDelete: vi.fn((..._a: unknown[]) => Promise.resolve({ success: true })),
+};
+
+vi.mock('@/utils/api', () => ({
+  apiGet: (url: string, body?: unknown) => apiMocks.apiGet(url, body),
+  apiPut: (url: string, body?: unknown) => apiMocks.apiPut(url, body),
+  apiPost: (url: string, body?: unknown) => apiMocks.apiPost(url, body),
+  apiDelete: (url: string, body?: unknown) => apiMocks.apiDelete(url, body),
+}));
+
+// ToastContext mock
+export const toastMocks = { showToast: vi.fn() };
+vi.mock('@/contexts/ToastContext', () => ({
+  useToast: () => toastMocks,
+  ToastProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+
+// PermissionChecker：测试中默认放行（权限逻辑由 registry/page 层测试覆盖）
+vi.mock('@/components/PermissionChecker', () => ({
+  PermissionChecker: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  usePermissionCheck: () => true,
+  default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  clearTauriEnv();
+});
