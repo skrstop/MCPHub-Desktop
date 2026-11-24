@@ -1067,7 +1067,16 @@
       "fieldModel": "Modèle",
       "sourceUi": "Requête depuis la page",
       "sourceMcp": "Appel d’outil MCP",
-      "scoreHint": "Le score est le logit brut du modèle, utilisé uniquement pour classer les options — son signe n’a pas de sens absolu ; reportez-vous à la probabilité"
+      "scoreHint": "Le score est le logit brut du modèle, utilisé uniquement pour classer les options — son signe n’a pas de sens absolu ; reportez-vous à la probabilité",
+      "simulate": "Simuler",
+      "simulateHint": "Construire manuellement une requête et invoquer le modèle de décision",
+      "simulateTitle": "Simuler une décision",
+      "optionsPerLine": "Une option par ligne (au moins deux)",
+      "simulateRun": "Exécuter la décision",
+      "simRunning": "Exécution…",
+      "simulateFailed": "Échec de l’appel",
+      "resultTitle": "Résultat de la décision",
+      "simulateDisabledHint": "Le support de décision est désactivé — activez-le avant de simuler."
     }
   },
   "logs": {

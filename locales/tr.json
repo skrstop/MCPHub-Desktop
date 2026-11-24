@@ -1067,7 +1067,16 @@
       "fieldModel": "Model",
       "sourceUi": "Sayfa isteği",
       "sourceMcp": "MCP araç çağrısı",
-      "scoreHint": "Puan, yalnızca seçenekleri sıralamak için kullanılan ham model logitidir — işaretinin mutlak anlamı yoktur; olasılığa bakın"
+      "scoreHint": "Puan, yalnızca seçenekleri sıralamak için kullanılan ham model logitidir — işaretinin mutlak anlamı yoktur; olasılığa bakın",
+      "simulate": "Simüle Et",
+      "simulateHint": "İsteği elle oluştur ve karar modelini çağır",
+      "simulateTitle": "Karar Simülasyonu",
+      "optionsPerLine": "Her satıra bir seçenek (en az iki)",
+      "simulateRun": "Kararı çalıştır",
+      "simRunning": "Çalışıyor…",
+      "simulateFailed": "Çağrı başarısız",
+      "resultTitle": "Karar sonucu",
+      "simulateDisabledHint": "Karar desteği kapalı — simüle etmeden önce etkinleştirin."
     }
   },
   "logs": {

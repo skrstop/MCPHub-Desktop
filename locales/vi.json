@@ -1067,7 +1067,16 @@
       "fieldModel": "Mô hình",
       "sourceUi": "Yêu cầu từ giao diện",
       "sourceMcp": "Gọi công cụ MCP",
-      "scoreHint": "Điểm là logit thô của mô hình, chỉ dùng để xếp hạng các lựa chọn — dấu không có ý nghĩa tuyệt đối; hãy tham khảo xác suất"
+      "scoreHint": "Điểm là logit thô của mô hình, chỉ dùng để xếp hạng các lựa chọn — dấu không có ý nghĩa tuyệt đối; hãy tham khảo xác suất",
+      "simulate": "Mô phỏng",
+      "simulateHint": "Tự tạo yêu cầu và gọi mô hình quyết định",
+      "simulateTitle": "Mô phỏng quyết định",
+      "optionsPerLine": "Mỗi dòng một lựa chọn (ít nhất hai)",
+      "simulateRun": "Chạy quyết định",
+      "simRunning": "Đang chạy…",
+      "simulateFailed": "Gọi thất bại",
+      "resultTitle": "Kết quả quyết định",
+      "simulateDisabledHint": "Hỗ trợ quyết định đang tắt — hãy bật trước khi mô phỏng."
     }
   },
   "logs": {

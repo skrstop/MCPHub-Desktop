@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { BrainCircuit, Eye, Loader2, RefreshCw, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
 import { Switch } from '@/components/ui/ToggleGroup';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import DecisionSimulateDialog from '@/components/DecisionSimulateDialog';
 import Pagination from '@/components/ui/Pagination';
 import {
   clearDecisionHistory,
@@ -57,6 +58,7 @@ const DecisionPage: React.FC = () => {
   // "View tools" dialog — shows the MCP tools decision support exposes
   // (decision_decide), same pattern as the RAG page's tools dialog.
   const [showTools, setShowTools] = useState(false);
+  const [showSimulate, setShowSimulate] = useState(false);
   const mounted = useRef(true);
   // True while a toggle is in flight — fetchAll consults it so a stale
   // pre-toggle status can't revert an accepted toggle.
@@ -291,6 +293,14 @@ const DecisionPage: React.FC = () => {
               title={t('pages.decision.viewToolsHint')}
             >
               {t('pages.decision.viewTools')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowSimulate(true)}
+              className="hub-btn sm"
+              title={t('pages.decision.simulateHint')}
+            >
+              {t('pages.decision.simulate')}
             </button>
           </div>
         </div>
@@ -579,6 +589,9 @@ const DecisionPage: React.FC = () => {
       {/* View decision tools dialog — shows the MCP tools decision support
           exposes (decision_decide): name, description, input schema. */}
       {showTools && <ToolsDialog onClose={() => setShowTools(false)} enabled={enabled} />}
+      {showSimulate && (
+        <DecisionSimulateDialog onClose={() => setShowSimulate(false)} enabled={enabled} />
+      )}
     </div>
   );
 };

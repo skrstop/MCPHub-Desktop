@@ -1067,7 +1067,16 @@
       "fieldModel": "模型",
       "sourceUi": "页面手动请求",
       "sourceMcp": "MCP 工具调用",
-      "scoreHint": "分数为模型原始打分（logit），仅用于选项间排序，正负无绝对含义；请以概率为准"
+      "scoreHint": "分数为模型原始打分（logit），仅用于选项间排序，正负无绝对含义；请以概率为准",
+      "simulate": "模拟调用",
+      "simulateHint": "手动构造请求并调用决策模型",
+      "simulateTitle": "模拟调用决策",
+      "optionsPerLine": "每行一个选项（至少两个）",
+      "simulateRun": "运行决策",
+      "simRunning": "运行中…",
+      "simulateFailed": "调用失败",
+      "resultTitle": "决策结果",
+      "simulateDisabledHint": "决策支持未开启——请先开启后再模拟调用。"
     }
   },
   "logs": {

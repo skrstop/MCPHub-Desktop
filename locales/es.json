@@ -1117,7 +1117,16 @@
       "fieldModel": "Modelo",
       "sourceUi": "Solicitud desde la página",
       "sourceMcp": "Llamada a herramienta MCP",
-      "scoreHint": "La puntuación es el logit bruto del modelo, solo para ordenar opciones — su signo no tiene significado absoluto; consulte la probabilidad"
+      "scoreHint": "La puntuación es el logit bruto del modelo, solo para ordenar opciones — su signo no tiene significado absoluto; consulte la probabilidad",
+      "simulate": "Simular",
+      "simulateHint": "Construir manualmente una solicitud e invocar el modelo de decisión",
+      "simulateTitle": "Simular decisión",
+      "optionsPerLine": "Una opción por línea (al menos dos)",
+      "simulateRun": "Ejecutar decisión",
+      "simRunning": "Ejecutando…",
+      "simulateFailed": "La llamada falló",
+      "resultTitle": "Resultado de la decisión",
+      "simulateDisabledHint": "El soporte de decisiones está desactivado — actívelo antes de simular."
     }
   },
   "logs": {

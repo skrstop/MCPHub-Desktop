@@ -1067,7 +1067,16 @@
       "fieldModel": "Model",
       "sourceUi": "Page request",
       "sourceMcp": "MCP tool call",
-      "scoreHint": "Score is the raw model logit, used only to rank options — its sign has no absolute meaning; refer to the probability"
+      "scoreHint": "Score is the raw model logit, used only to rank options — its sign has no absolute meaning; refer to the probability",
+      "simulate": "Simulate",
+      "simulateHint": "Manually build a request and invoke the decision model",
+      "simulateTitle": "Simulate Decision",
+      "optionsPerLine": "One option per line (at least two)",
+      "simulateRun": "Run decision",
+      "simRunning": "Running…",
+      "simulateFailed": "Call failed",
+      "resultTitle": "Decision result",
+      "simulateDisabledHint": "Decision support is off — enable it before simulating."
     }
   },
   "logs": {
