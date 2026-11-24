@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import React from 'react';
+import { SETTINGS_SECTIONS } from './settingsRegistry';
 
 /**
  * 设置内搜索高亮（自有实现）：搜索激活时，分区标题中命中搜索词的片段
@@ -54,9 +55,35 @@ export function HighlightText({
   );
 }
 
-/** 分区标题：搜索激活时高亮命中的 token，否则渲染纯文本。 */
-export function SectionTitle({ text }: { text: string }) {
+/** 分区标题：搜索激活时高亮标题中命中的 token；标题不含搜索词（经关键词命中）时，
+ *  在标题旁展示命中的关键词徽章，保证搜索命中始终有可见反馈。 */
+export function SectionTitle({ text, titleKey }: { text: string; titleKey?: string }) {
   const { active, tokens } = useContext(SearchHighlightContext);
   if (!active || tokens.length === 0) return <>{text}</>;
-  return <HighlightText text={text} tokens={tokens} />;
+  if (tokens.some((t) => text.toLowerCase().includes(t))) {
+    return <HighlightText text={text} tokens={tokens} />;
+  }
+  // 关键词命中兜底：展示匹配的关键词徽章（最多 3 个）
+  const section = titleKey ? SETTINGS_SECTIONS.find((s) => s.titleKey === titleKey) : undefined;
+  const matchedKeywords = section
+    ? section.keywords
+        .filter((kw) => tokens.some((tok) => kw.toLowerCase().includes(tok)))
+        .slice(0, 3)
+    : [];
+  if (matchedKeywords.length === 0) return <>{text}</>;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5 align-middle">
+      {text}
+      <span className="inline-flex flex-wrap gap-1">
+        {matchedKeywords.map((kw) => (
+          <mark
+            key={kw}
+            className="rounded-sm bg-amber-200 px-1 py-px text-xs font-normal text-inherit dark:bg-amber-400/30"
+          >
+            {kw}
+          </mark>
+        ))}
+      </span>
+    </span>
+  );
 }

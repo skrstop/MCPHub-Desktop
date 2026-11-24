@@ -33,7 +33,7 @@ const PasswordSection: React.FC<PasswordSectionProps> = ({ skipAuth, expanded, o
       >
         <div className="flex items-center gap-2.5">
           <KeyRound size={15} className="text-[var(--hub-ink-2)]" />
-          <h2 className="font-medium text-[var(--hub-ink)]"><SectionTitle text={t('auth.changePassword')} /></h2>
+          <h2 className="font-medium text-[var(--hub-ink)]"><SectionTitle titleKey='auth.changePassword' text={t('auth.changePassword')} /></h2>
         </div>
         <span className="text-[var(--hub-ink-3)]">{expanded ? '−' : '+'}</span>
       </div>

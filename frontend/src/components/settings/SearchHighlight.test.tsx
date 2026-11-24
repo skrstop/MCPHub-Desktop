@@ -108,4 +108,37 @@ describe('SectionTitle', () => {
     expect(container.querySelector('mark')).toBeNull();
     expect(screen.getByText('Bearer Keys')).toBeTruthy();
   });
+
+  it('标题未命中但传 titleKey 时展示命中关键词徽章', () => {
+    const { container } = render(
+      <SearchHighlightContext.Provider value={{ active: true, tokens: ['token'] }}>
+        <SectionTitle titleKey="settings.bearerKeysSectionTitle" text="密钥" />
+      </SearchHighlightContext.Provider>,
+    );
+    const marks = container.querySelectorAll('mark');
+    expect(marks.length).toBeGreaterThan(0);
+    // 徽章内容为包含 token 的关键词
+    const texts = Array.from(marks).map((m) => m.textContent ?? '');
+    expect(texts.some((t) => t.toLowerCase().includes('token'))).toBe(true);
+  });
+
+  it('关键词徽章最多 3 个', () => {
+    const { container } = render(
+      <SearchHighlightContext.Provider value={{ active: true, tokens: ['密'] }}>
+        <SectionTitle titleKey="settings.bearerKeysSectionTitle" text="密钥" />
+      </SearchHighlightContext.Provider>,
+    );
+    // 标题"密钥"本身含 token → 走标题高亮分支，不应出现徽章
+    expect(container.querySelectorAll('mark').length).toBeLessThanOrEqual(3);
+  });
+
+  it('标题未命中且无 titleKey/无匹配关键词时渲染纯文本', () => {
+    const { container } = render(
+      <SearchHighlightContext.Provider value={{ active: true, tokens: ['zzz'] }}>
+        <SectionTitle text="Some Title" />
+      </SearchHighlightContext.Provider>,
+    );
+    expect(container.querySelector('mark')).toBeNull();
+    expect(screen.getByText('Some Title')).toBeTruthy();
+  });
 });

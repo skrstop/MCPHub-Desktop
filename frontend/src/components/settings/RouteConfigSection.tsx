@@ -81,7 +81,7 @@ const RouteConfigSection: React.FC<RouteConfigSectionProps> = ({
         >
           <div className="flex items-center gap-2.5">
             <ShieldCheck size={15} className="text-[var(--hub-ink-2)]" />
-            <h2 className="font-medium text-[var(--hub-ink)]"><SectionTitle text={t('pages.settings.routeConfig')} /></h2>
+            <h2 className="font-medium text-[var(--hub-ink)]"><SectionTitle titleKey='pages.settings.routeConfig' text={t('pages.settings.routeConfig')} /></h2>
           </div>
           <span className="text-[var(--hub-ink-3)]">{expanded ? '−' : '+'}</span>
         </div>
