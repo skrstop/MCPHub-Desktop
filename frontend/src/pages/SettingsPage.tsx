@@ -194,10 +194,17 @@ const SettingsPage: React.FC = () => {
     bearerKeys: false,
     toolPolicies: false,
   });
+  // 搜索态下被用户手动折叠的命中分区（覆盖强制展开；查询变化时重置）
+  const [searchCollapsed, setSearchCollapsed] = useState<Set<SettingsSectionId>>(
+    () => new Set(),
+  );
 
   // 设置内搜索（自有实现，采纳 origin #1521 想法）：按标题/关键词过滤分区，
   // 搜索时命中的分区强制展开，清空搜索恢复用户手动展开状态。
   const [settingsSearch, setSettingsSearch] = useState('');
+  useEffect(() => {
+    setSearchCollapsed(new Set());
+  }, [settingsSearch]);
   const searchHits = useMemo(
     () => searchSettingsSections(settingsSearch, (key, fallback) => t(key, { defaultValue: fallback ?? '' }) as string),
     [settingsSearch, t],
@@ -224,7 +231,8 @@ const SettingsPage: React.FC = () => {
   const searchEmpty =
     searchActive && ![...searchHits].some((id) => sectionSearchable(id));
   const sectionExpanded = (id: SettingsSectionId, manual: boolean) =>
-    (searchActive && searchHits.has(id)) || manual;
+    manual ||
+    (searchActive && searchHits.has(id) && !searchCollapsed.has(id));
 
   const toggleSection = (
     section:
@@ -240,6 +248,19 @@ const SettingsPage: React.FC = () => {
       | 'exportConfig'
       | 'bearerKeys'
   ) => {
+    if (searchActive && searchHits.has(section)) {
+      // 搜索态：命中分区默认强制展开，点击切换为用户手动折叠/展开
+      const effective =
+        sectionsVisible[section] ||
+        (searchHits.has(section) && !searchCollapsed.has(section));
+      setSearchCollapsed((prev) => {
+        const next = new Set(prev);
+        if (effective) next.add(section);
+        else next.delete(section);
+        return next;
+      });
+      return;
+    }
     setSectionsVisible((prev) => {
       const next = { ...prev, [section]: !prev[section] };
       return next;

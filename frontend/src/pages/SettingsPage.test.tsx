@@ -363,6 +363,35 @@ describe('SettingsPage', () => {
     toggleAndCheck(h.InstallConfigSection);
   });
 
+  it('搜索态下命中分区可手动折叠（覆盖强制展开）', () => {
+    renderPage();
+    setSearch('bearer');
+    // 命中分区强制展开
+    expect(lastProps(h.BearerKeysSection).expanded).toBe(true);
+    // 点击折叠 → 生效（不再被强制展开顶回）
+    act(() => (lastProps(h.BearerKeysSection).onToggle as () => void)());
+    expect(lastProps(h.BearerKeysSection).expanded).toBe(false);
+    // 再点击 → 重新展开
+    act(() => (lastProps(h.BearerKeysSection).onToggle as () => void)());
+    expect(lastProps(h.BearerKeysSection).expanded).toBe(true);
+    // 查询变化 → 折叠覆盖重置，命中分区恢复强制展开
+    setSearch('bearer key');
+    expect(lastProps(h.BearerKeysSection).expanded).toBe(true);
+  });
+
+  it('搜索态下未命中分区被隐藏（不渲染）', () => {
+    renderPage();
+    setSearch('bearer');
+    // routeConfig 未命中：整个分区不渲染（无法交互，符合过滤语义）
+    expect(h.RouteConfigSection).not.toHaveBeenCalledWith(
+      expect.objectContaining({ expanded: true }),
+    );
+    const callsAfterSearch = h.RouteConfigSection.mock.calls.length;
+    act(() => (lastProps(h.RouteConfigSection).onToggle as () => void)());
+    // 卸载后无新渲染调用
+    expect(h.RouteConfigSection.mock.calls.length).toBe(callsAfterSearch);
+  });
+
   describe('handleRoutingConfigChange', () => {
     const getHandler = () =>
       lastProps(h.BearerKeysSection).onRoutingConfigChange as (
