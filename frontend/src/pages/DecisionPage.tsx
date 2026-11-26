@@ -81,6 +81,8 @@ const DecisionPage: React.FC = () => {
       .catch(() => {});
   }, []);
   const modelLabel = useCallback(
+    /* v8 ignore next 2 — 只在 `e.model &&` 守卫后被调用，falsy-key 分支
+     * 是不可达的防御代码（两处调用点均有真值守卫）。 */
     (key?: string | null) => (key ? modelLabels[key] ?? key : key),
     [modelLabels],
   );

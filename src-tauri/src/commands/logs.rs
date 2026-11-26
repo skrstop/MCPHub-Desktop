@@ -168,9 +168,26 @@ pub async fn cleanup_old_logs(
     let (app_deleted, activity_deleted, vacuum_done, size_before, size_after) = log_service::cleanup_old_logs()
         .await
         .map_err(|e| e.to_string())?;
+    // Decision history rides along with the manual cleanup so the Data
+    // Cleanup section's "clean now" button prunes everything at once.
+    // Same config-driven retention as the periodic task (default 15 days).
+    let decision_days = crate::services::config_service::get()
+        .await
+        .ok()
+        .and_then(|c| {
+            c.get("dataCleanup")
+                .and_then(|d| d.get("decisionHistoryRetentionDays"))
+                .and_then(|v| v.as_i64())
+        })
+        .map(|d| d.clamp(1, 3650))
+        .unwrap_or(15);
+    let decision_deleted = crate::services::decision_service::cleanup_history(decision_days)
+        .await
+        .unwrap_or(0);
     Ok(serde_json::json!({
         "appLogDeleted": app_deleted,
         "activityLogDeleted": activity_deleted,
+        "decisionHistoryDeleted": decision_deleted,
         "vacuumDone": vacuum_done,
         "sizeBefore": size_before,
         "sizeAfter": size_after,

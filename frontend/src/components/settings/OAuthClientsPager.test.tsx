@@ -177,3 +177,21 @@ describe('OAuthClientsPager', () => {
     expect(container.textContent).not.toContain('Previous');
   });
 });
+
+describe('OAuthClientsPager 补充分支', () => {
+  it('非 Escape 按键不关闭详情弹框', () => {
+    const { container } = renderPager([row('c1')]);
+    fireEvent.click(container.querySelector('ul button')!);
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(screen.queryByRole('dialog')).toBeTruthy();
+  });
+
+  it('详情弹框：scopes 为空时回退 mcp:all', () => {
+    const { container } = renderPager([row('c1', { scopes: [] })]);
+    fireEvent.click(container.querySelector('ul button')!);
+    const dialog = screen.getByRole('dialog', { name: 'settings.oauthClientDetail' });
+    expect(dialog.textContent).toContain('mcp:all');
+  });
+});

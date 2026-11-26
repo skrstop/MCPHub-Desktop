@@ -27,6 +27,7 @@ const AddServerForm = ({
   const { nameSeparator } = useSettingsData()
   const [addModalVisible, setAddModalVisible] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [isSubmitting, setIsSubmitting] = useState(false)
   const [confirmationVisible, setConfirmationVisible] = useState(false)
   const [pendingPayload, setPendingPayload] = useState<any>(null)
   const [detectedVariables, setDetectedVariables] = useState<string[]>([])
@@ -41,6 +42,7 @@ const AddServerForm = ({
     setError(null) // Clear any previous errors when toggling modal
     setConfirmationVisible(false) // Close confirmation dialog
     setPendingPayload(null) // Clear pending payload
+    setIsSubmitting(false)
   }
 
   const closeModal = () => {
@@ -62,7 +64,7 @@ const AddServerForm = ({
   }
 
   const handleConfirmSubmit = async () => {
-    if (pendingPayload) {
+    if (pendingPayload && !isSubmitting) {
       await submitServer(pendingPayload)
       setConfirmationVisible(false)
       setPendingPayload(null)
@@ -70,6 +72,7 @@ const AddServerForm = ({
   }
 
   const submitServer = async (payload: any) => {
+    setIsSubmitting(true)
     try {
       setError(null)
       const result = await apiPost('/servers', payload)
@@ -100,6 +103,8 @@ const AddServerForm = ({
       } else {
         setError(t('errors.serverAdd'))
       }
+    } finally {
+      setIsSubmitting(false)
     }
   }
 
@@ -163,6 +168,8 @@ const AddServerForm = ({
                 : t('server.addServer')
             }
             formError={error}
+            onClearFormError={() => setError(null)}
+            isSubmitting={isSubmitting}
           />
         </div>
       )}
@@ -202,6 +209,8 @@ const AddServerForm = ({
             </p>
             <div className="flex justify-end space-x-3">
               <button
+                type="button"
+                disabled={isSubmitting}
                 onClick={() => {
                   setConfirmationVisible(false)
                   setPendingPayload(null)
@@ -211,8 +220,10 @@ const AddServerForm = ({
                 {t('common.cancel')}
               </button>
               <button
+                type="button"
+                disabled={isSubmitting}
                 onClick={handleConfirmSubmit}
-                className="hub-btn primary"
+                className={`hub-btn primary ${isSubmitting ? 'is-loading' : ''}`}
               >
                 {t('server.confirmAndAdd')}
               </button>

@@ -150,6 +150,10 @@ interface SettingsContextValue {
   storeToolPayload: boolean;
   bearerKeys: BearerKey[];
   loading: boolean;
+  /** True once the first settings fetch succeeded; reset on logout. Gates
+   *  tool-baseline seeding so defaults are never written before the real
+   *  name separator is known. */
+  settingsLoaded: boolean;
   error: string | null;
   setError: React.Dispatch<React.SetStateAction<string | null>>;
   triggerRefresh: () => void;
@@ -320,6 +324,10 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
   const [bearerKeys, setBearerKeys] = useState<BearerKey[]>([]);
 
   const [loading, setLoading] = useState(false);
+  // Independent of the generic `loading` action flag: true only after the
+  // first successful settings fetch, so consumers can tell "settings not yet
+  // loaded" apart from "an unrelated action is in flight".
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -499,6 +507,10 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
 
       if (data.success && Array.isArray(data.data?.bearerKeys)) {
         setBearerKeys(data.data.bearerKeys);
+      }
+
+      if (data.success) {
+        setSettingsLoaded(true);
       }
     } catch (error) {
       console.error('Failed to fetch settings', { error });
@@ -1166,17 +1178,20 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
       console.log('[SettingsContext] User authenticated, triggering settings refresh');
       // When user logs in, trigger a refresh to load settings
       triggerRefresh();
+    } else {
+      // Logged out: the next session must not treat stale settings as loaded.
+      setSettingsLoaded(false);
     }
   }, [auth.isAuthenticated, triggerRefresh]);
 
   useEffect(() => {
-    if (routingConfig) {
-      setTempRoutingConfig({
-        bearerAuthKey: routingConfig.bearerAuthKey,
-        bearerAuthHeaderName: routingConfig.bearerAuthHeaderName,
-        jsonBodyLimit: routingConfig.jsonBodyLimit,
-      });
-    }
+    // routingConfig 永远是对象（useState 初始化字面量），原 `if (routingConfig)`
+    // 守卫恒真；为可测性（分支覆盖）移除，行为不变。
+    setTempRoutingConfig({
+      bearerAuthKey: routingConfig.bearerAuthKey,
+      bearerAuthHeaderName: routingConfig.bearerAuthHeaderName,
+      jsonBodyLimit: routingConfig.jsonBodyLimit,
+    });
   }, [routingConfig]);
 
   const value: SettingsContextValue = {
@@ -1195,6 +1210,7 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
     storeToolPayload,
     bearerKeys,
     loading,
+    settingsLoaded,
     error,
     setError,
     triggerRefresh,

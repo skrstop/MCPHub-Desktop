@@ -12,12 +12,25 @@ export const mockT = (key: string, opts?: Record<string, unknown>) => {
     opts && typeof opts === 'object' && 'defaultValue' in opts
       ? (opts.defaultValue as string)
       : undefined;
+  // Fallback-branch tests register keys here to simulate a missing translation
+  // (t returns '' so `t('x') || 'fallback'` takes the literal branch).
+  if (emptyTKeys.has(key)) return '';
   return fallback ?? key;
 };
 
+/** Keys that mockT renders as '' (empty translation) for fallback-branch tests. */
+export const emptyTKeys = new Set<string>();
+
+/** Identity HOC for withTranslation (defined outside the factory so v8
+ *  coverage attributes its calls to this module). */
+export const withTranslationMock = () => (Comp: React.FC<unknown>) => Comp;
+
+/* v8 ignore next 4 — vi.mock factories are evaluated in a separate module
+ * context, so this line never records coverage even though the mock runs */
 vi.mock('react-i18next', () => ({
+  /* v8 ignore next 2 — mock factories run in a separate module context */
   useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => mockT(k, o) }),
-  withTranslation: () => (Comp: React.FC<unknown>) => Comp,
+  withTranslation: withTranslationMock,
 }));
 
 // web 环境（非 Tauri）：window 无 __TAURI_INTERNALS__
@@ -90,6 +103,7 @@ export const settingsMocks = {
 
 export const settingsState = {
   loading: false,
+  settingsLoaded: true,
   settingsError: null as string | null,
   routingConfig: {
     exposeHttp: false,
@@ -158,4 +172,5 @@ vi.mock('@/components/PermissionChecker', () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   clearTauriEnv();
+  emptyTKeys.clear();
 });

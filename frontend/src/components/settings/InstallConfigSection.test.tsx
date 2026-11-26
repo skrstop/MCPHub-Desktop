@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import React from 'react';
-import { toastMocks, apiMocks, emitMock, setupTauriEnv } from '@/test/settingsTestSetup';
+import { toastMocks, apiMocks, emitMock, setupTauriEnv, emptyTKeys } from '@/test/settingsTestSetup';
 import InstallConfigSection from './InstallConfigSection';
 import '@/test/expectMatchers';
 
@@ -160,5 +160,81 @@ describe('InstallConfigSection', () => {
     expect(await screen.findByText('settings.clearingCache')).toBeInTheDocument();
     resolvePost({ success: true, results: {} });
     await waitFor(() => expect(screen.getByRole('button', { name: /settings.clearCache/ })).toBeEnabled());
+  });
+});
+
+describe('InstallConfigSection 补充分支（翻译缺失回退）', () => {
+  const emptyKeys = [
+    'settings.clearCacheError',
+    'settings.clearCacheSkipped',
+    'settings.clearingCache',
+    'settings.clearCacheConfirm',
+  ];
+
+  const openDialogAndEmptyT = async () => {
+    fireEvent.click(screen.getByRole('button', { name: /settings.clearCache/ }));
+    expect(screen.getByTestId('confirm-dialog')).toBeInTheDocument();
+    emptyKeys.forEach((k) => emptyTKeys.add(k));
+  };
+
+  it('清缓存失败且无 message、翻译缺失 → 回退文案', async () => {
+    postMock.mockResolvedValue({ success: false });
+    const { rerender } = renderSection();
+    await openDialogAndEmptyT();
+    rerender(
+      <InstallConfigSection
+        expanded={true}
+        onToggle={noop}
+        loading={false}
+        installConfig={draft}
+        onChange={noop}
+        onSave={noop}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('confirm-ok'));
+    await waitFor(() =>
+      expect(toastMocks.showToast).toHaveBeenCalledWith('Failed to clear cache', 'error'),
+    );
+  });
+
+  it('skipped 与无 message 的 failed 结果使用回退文案', async () => {
+    postMock.mockResolvedValue({
+      success: true,
+      results: {
+        npm: { status: 'skipped' },
+        pip: { status: 'failed' },
+      },
+    });
+    renderSection();
+    await openDialogAndEmptyT();
+    fireEvent.click(screen.getByTestId('confirm-ok'));
+    await waitFor(() =>
+      expect(toastMocks.showToast).toHaveBeenCalledWith('npm: skipped, pip: ✗ ', 'success'),
+    );
+  });
+
+  it('请求抛错且翻译缺失 → 回退错误文案', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    postMock.mockRejectedValue(new Error('network'));
+    renderSection();
+    await openDialogAndEmptyT();
+    fireEvent.click(screen.getByTestId('confirm-ok'));
+    await waitFor(() =>
+      expect(toastMocks.showToast).toHaveBeenCalledWith('Failed to clear cache', 'error'),
+    );
+    errSpy.mockRestore();
+  });
+
+  it('清缓存进行中且翻译缺失 → 按钮显示 Clearing...', async () => {
+    let resolvePost: (v: unknown) => void = () => {};
+    postMock.mockImplementation(() => new Promise((res) => (resolvePost = res as (v: unknown) => void)));
+    renderSection();
+    await openDialogAndEmptyT();
+    fireEvent.click(screen.getByTestId('confirm-ok'));
+    expect(await screen.findByText('Clearing...')).toBeInTheDocument();
+    resolvePost({ success: true, results: {} });
+    await waitFor(() =>
+      expect(toastMocks.showToast).toHaveBeenCalledWith('settings.clearCacheSuccess', 'success'),
+    );
   });
 });

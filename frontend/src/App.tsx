@@ -4,6 +4,7 @@ import { AuthProvider } from './contexts/AuthContext';
 import { ToastProvider } from './contexts/ToastContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ServerProvider } from './contexts/ServerContext';
+import { GroupProvider } from './contexts/GroupContext';
 import { ServerInstallProgressProvider } from './contexts/ServerInstallProgressContext';
 import { SettingsProvider } from './contexts/SettingsContext';
 import { BuiltinDataProvider } from './contexts/BuiltinDataContext';
@@ -13,6 +14,12 @@ import MainLayout from './layouts/MainLayout';
 import ProtectedRoute from './components/ProtectedRoute';
 import { HttpServerStatusProvider } from './components/HttpServerStatusListener';
 import { UpdateCheckProvider } from './contexts/UpdateCheckContext';
+import {
+  canManageSkills,
+  canManageUsers,
+  canViewActivity,
+  canViewSystemLogs,
+} from './utils/navigationPermissions';
 
 class AppErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -81,6 +88,7 @@ function App() {
       <AuthProvider>
         <UpdateCheckProvider>
         <ServerProvider>
+          <GroupProvider>
           <ServerInstallProgressProvider>
           <ToastProvider>
             <HttpServerStatusProvider>
@@ -110,18 +118,28 @@ function App() {
                       <Route path="/groups" element={<GroupsPage />} />
                       <Route path="/prompts" element={<PromptsPage />} />
                       <Route path="/resources" element={<ResourcesPage />} />
-                      <Route path="/skills" element={<SkillsPage />} />
-                      <Route path="/rag" element={<RagPage />} />
-                      <Route path="/decision" element={<DecisionPage />} />
-                      <Route path="/users" element={<UsersPage />} />
                       <Route path="/market" element={<MarketPage />} />
                       <Route path="/market/:serverName" element={<MarketPage />} />
                       {/* Legacy cloud routes redirect to the local market page */}
                       <Route path="/cloud" element={<Navigate to="/market" replace />} />
                       <Route path="/cloud/:serverName" element={<CloudRedirect />} />
-                      <Route path="/logs" element={<LogsPage />} />
-                      <Route path="/activity" element={<ActivityPage />} />
                       <Route path="/settings" element={<SettingsPage />} />
+
+                      {/* Admin / permission-gated routes */}
+                      <Route element={<ProtectedRoute canAccess={canManageSkills} />}>
+                        <Route path="/skills" element={<SkillsPage />} />
+                      </Route>
+                      <Route element={<ProtectedRoute canAccess={canManageUsers} />}>
+                        <Route path="/users" element={<UsersPage />} />
+                      </Route>
+                      <Route element={<ProtectedRoute canAccess={canViewSystemLogs} />}>
+                        <Route path="/logs" element={<LogsPage />} />
+                      </Route>
+                      <Route element={<ProtectedRoute canAccess={canViewActivity} />}>
+                        <Route path="/activity" element={<ActivityPage />} />
+                      </Route>
+                      <Route path="/rag" element={<RagPage />} />
+                      <Route path="/decision" element={<DecisionPage />} />
                     </Route>
                   </Route>
 
@@ -136,6 +154,7 @@ function App() {
             </HttpServerStatusProvider>
           </ToastProvider>
           </ServerInstallProgressProvider>
+          </GroupProvider>
         </ServerProvider>
         </UpdateCheckProvider>
       </AuthProvider>

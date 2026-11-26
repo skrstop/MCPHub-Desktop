@@ -42,8 +42,19 @@ const DEFAULT_POLL_INTERVAL: u64 = 5000;
 /// How long a terminal task is retained after completion/cancellation so the
 /// client can still call `tasks/result`. The spec lets the server drop a
 /// terminal task once the result has been retrieved; we hold it a fixed
-/// window (5 min) regardless, to bound memory — see `spawn_ttl_sweeper`.
+/// window (default 5 min, configurable via `dataCleanup.mcpTaskRetentionMinutes`
+/// in the Data Cleanup settings) regardless, to bound memory — see
+/// `spawn_ttl_sweeper`.
 const TERMINAL_RETENTION_MS: i64 = 5 * 60 * 1000;
+/// Live override for the terminal retention, refreshed by the sweeper each
+/// cycle from the system config (sync readers can't await the DB-backed
+/// config store). Starts at the built-in default.
+static TERMINAL_RETENTION_OVERRIDE: std::sync::atomic::AtomicI64 =
+    std::sync::atomic::AtomicI64::new(TERMINAL_RETENTION_MS);
+
+fn terminal_retention_ms() -> i64 {
+    TERMINAL_RETENTION_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed)
+}
 /// Hard backstop for tasks stuck in `working`: a task with no client TTL
 /// whose upstream call hangs (or whose background job panicked without
 /// calling complete/fail) would otherwise live in the map forever — the TTL
@@ -163,8 +174,8 @@ fn is_expired(t: &Task) -> bool {
     if let Some(ref done) = t.completed_at {
         if let Ok(d) = chrono::DateTime::parse_from_rfc3339(done) {
             let retention = ttl_i64
-                .map(|ttl| ttl.max(TERMINAL_RETENTION_MS))
-                .unwrap_or(TERMINAL_RETENTION_MS);
+                .map(|ttl| ttl.max(terminal_retention_ms()))
+                .unwrap_or_else(terminal_retention_ms);
             return (now - d.with_timezone(&Utc)).num_milliseconds() > retention;
         }
     }
@@ -188,6 +199,25 @@ pub fn spawn_ttl_sweeper() {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
         loop {
             interval.tick().await;
+            // Refresh the terminal-retention override from the system config
+            // (dataCleanup.mcpTaskRetentionMinutes, Data Cleanup settings;
+            // default 5 min, clamped to [1 min, 24h]). Read failure keeps the
+            // previous value — cleanup must never be disabled by a bad read.
+            if let Some(mins) = crate::services::config_service::get()
+                .await
+                .ok()
+                .and_then(|c| {
+                    c.get("dataCleanup")
+                        .and_then(|d| d.get("mcpTaskRetentionMinutes"))
+                        .and_then(|v| v.as_i64())
+                })
+                .map(|m| m.clamp(1, 24 * 60))
+            {
+                TERMINAL_RETENTION_OVERRIDE.store(
+                    mins * 60 * 1000,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+            }
             let mut map = tasks().write().await;
             let expired: Vec<String> = map
                 .iter()

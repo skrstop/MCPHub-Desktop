@@ -15,6 +15,7 @@ import {
   Wrench,
   Library,
   BrainCircuit,
+  X,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useBranding } from '@/contexts/BrandingContext';
@@ -24,13 +25,16 @@ import { useGroupData } from '@/hooks/useGroupData';
 import { useSkillData } from '@/hooks/useSkillData';
 import { useRagData } from '@/hooks/useRagData';
 import { isTauri } from '@/utils/tauriClient';
-import { canViewSystemLogs } from '@/utils/navigationPermissions';
+import { canViewActivity, canViewSystemLogs, canManageSkills } from '@/utils/navigationPermissions';
 import { usePermissionCheck } from '../PermissionChecker';
+import { PERMISSIONS } from '@/constants/permissions';
 import UserProfileMenu from '@/components/ui/UserProfileMenu';
 import { checkActivityAvailable } from '@/services/activityService';
 
 interface SidebarProps {
   collapsed: boolean;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
 }
 
 interface MenuItem {
@@ -42,7 +46,7 @@ interface MenuItem {
   end?: boolean;
 }
 
-const Sidebar: React.FC<SidebarProps> = ({ collapsed }) => {
+const Sidebar: React.FC<SidebarProps> = ({ collapsed, mobileOpen = false, onCloseMobile }) => {
   const { t } = useTranslation();
   const { dashboardTitle } = useBranding();
   const { auth } = useAuth();
@@ -54,18 +58,37 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed }) => {
   const [activityAvailable, setActivityAvailable] = useState(false);
 
   const appVersion = import.meta.env.PACKAGE_VERSION as string;
+  const userCanViewActivity = canViewActivity(auth.user);
 
   useEffect(() => {
+    if (!userCanViewActivity) {
+      setActivityAvailable(false);
+      return;
+    }
+
+    let active = true;
     checkActivityAvailable()
-      .then(setActivityAvailable)
-      .catch(() => setActivityAvailable(false));
-  }, []);
+      .then((available) => {
+        if (active) {
+          setActivityAvailable(available);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setActivityAvailable(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [userCanViewActivity]);
 
   // Hook must be called UNCONDITIONALLY: short-circuiting it behind
   // auth.user?.isAdmin changes hook call order between renders (auth.user is
   // null on first render, flips to a value after the auth request resolves)
   // → React throws "Rendered more hooks than during the previous render".
-  const hasManageUsersPermission = usePermissionCheck('x');
+  const hasManageUsersPermission = usePermissionCheck(PERMISSIONS.USERS_MANAGE);
   const userCanManageUsers = !!auth.user?.isAdmin && hasManageUsersPermission;
 
   const workspaceItems: MenuItem[] = [
@@ -84,7 +107,9 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed }) => {
     },
     { path: '/prompts', label: t('nav.prompts'), icon: <MessageSquare className="h-4 w-4" />, badge: prompts.length || undefined },
     { path: '/resources', label: t('nav.resources'), icon: <FileText className="h-4 w-4" />, badge: resources.length || undefined },
-    { path: '/skills', label: t('nav.skills'), icon: <Wrench className="h-4 w-4" />, badge: skills.length || undefined },
+    ...(canManageSkills(auth.user)
+      ? [{ path: '/skills', label: t('nav.skills'), icon: <Wrench className="h-4 w-4" />, badge: skills.length || undefined }]
+      : []),
     { path: '/rag', label: t('nav.rag'), icon: <Library className="h-4 w-4" />, badge: ragDocs.length || undefined, beta: true },
     ...(isTauri()
       ? [{ path: '/decision', label: t('nav.decision'), icon: <BrainCircuit className="h-4 w-4" />, beta: true }]
@@ -105,92 +130,135 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed }) => {
     { path: '/settings', label: t('nav.settings'), icon: <SettingsIcon className="h-4 w-4" /> },
   ];
 
-  const renderItem = (item: MenuItem) => (
-    <NavLink
-      key={item.path}
-      to={item.path}
-      end={item.end}
-      className={({ isActive }) =>
-        [
-          'group flex items-center gap-2.5 rounded-md text-[13.5px] transition-colors',
-          collapsed ? 'justify-center px-2 py-2' : 'px-2.5 py-1.5',
-          isActive
-            ? 'bg-[var(--hub-surface)] text-[var(--hub-ink)] ring-1 ring-inset ring-[var(--hub-line)]'
-            : 'text-[var(--hub-ink-2)] hover:bg-[var(--hub-surface-hover)] hover:text-[var(--hub-ink)]',
-        ].join(' ')
-      }
-    >
-      {({ isActive }) => (
-        <>
-          <span
-            className={
-              isActive
-                ? 'text-[var(--hub-ink)] flex-shrink-0'
-                : 'text-[var(--hub-ink-3)] group-hover:text-[var(--hub-ink-2)] flex-shrink-0'
-            }
-          >
-            {item.icon}
-          </span>
-          {!collapsed && (
-            <>
-              <span className="truncate">{item.label}</span>
-              {item.beta && (
-                <span className="ml-1 inline-flex flex-shrink-0 items-center rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-amber-700 dark:border-amber-700/60 dark:bg-amber-900/20 dark:text-amber-300">
-                  {t('nav.beta')}
-                </span>
-              )}
-              {item.badge != null && (
-                <span className="ml-auto hub-mono hub-num text-[11px] text-[var(--hub-ink-3)]">
-                  {item.badge}
-                </span>
-              )}
-            </>
-          )}
-        </>
-      )}
-    </NavLink>
-  );
+  // Mobile drawer is always rendered in expanded mode so labels remain readable.
+  const isCompact = collapsed && !mobileOpen;
+
+  const renderItem = (item: MenuItem) => {
+    const label = item.label;
+    const badge = item.badge;
+    const tooltip = badge != null ? `${label} (${badge})` : label;
+
+    return (
+      <NavLink
+        key={item.path}
+        to={item.path}
+        end={item.end}
+        onClick={onCloseMobile}
+        title={isCompact ? tooltip : undefined}
+        aria-label={isCompact ? tooltip : undefined}
+        className={({ isActive }) =>
+          [
+            'group flex items-center gap-2.5 rounded-md text-[13.5px] transition-colors',
+            isCompact ? 'justify-center px-2 py-2' : 'px-2.5 py-1.5',
+            isActive
+              ? 'bg-[var(--hub-surface)] font-medium text-[var(--hub-ink)] ring-1 ring-inset ring-[var(--hub-line)]'
+              : 'text-[var(--hub-ink-2)] hover:bg-[var(--hub-surface-hover)] hover:text-[var(--hub-ink)]',
+          ].join(' ')
+        }
+      >
+        {({ isActive }) => (
+          <>
+            <span
+              className={
+                isActive
+                  ? 'text-[var(--hub-ink)] flex-shrink-0'
+                  : 'text-[var(--hub-ink-3)] group-hover:text-[var(--hub-ink-2)] flex-shrink-0'
+              }
+            >
+              {item.icon}
+            </span>
+            {!isCompact && (
+              <>
+                <span className="truncate">{label}</span>
+                {item.beta && (
+                  <span className="ml-1 inline-flex flex-shrink-0 items-center rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-amber-700 dark:border-amber-700/60 dark:bg-amber-900/20 dark:text-amber-300">
+                    {t('nav.beta')}
+                  </span>
+                )}
+                {badge != null && (
+                  <span className="ml-auto hub-mono hub-num text-[11px] text-[var(--hub-ink-3)]">
+                    {badge}
+                  </span>
+                )}
+              </>
+            )}
+          </>
+        )}
+      </NavLink>
+    );
+  };
 
   return (
-    <aside
-      className={
-        'flex flex-col h-full relative shrink-0 transition-[width] duration-200 ease-out ' +
-        'bg-[var(--hub-bg-2)] border-r border-[var(--hub-line)] ' +
-        (collapsed ? 'w-14' : 'w-[232px]')
-      }
-    >
-      {/* Brand */}
-      <div className={'flex items-center gap-2.5 ' + (collapsed ? 'px-2 py-3 justify-center' : 'px-4 py-3')}>
-        <img
-          src="/assets/logo.png"
-          alt="MCPHub Desktop"
-          className="relative grid shrink-0 h-7 w-7 rounded-md"
+    <>
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-black/35 backdrop-blur-[1px] md:hidden"
+          onClick={onCloseMobile}
+          aria-hidden="true"
         />
-        {!collapsed && (
-          <div className="flex flex-wrap items-baseline gap-x-1.5 min-w-0">
-            <span className="font-semibold tracking-tight text-[var(--hub-ink)] break-words min-w-0 max-w-full">
-              {dashboardTitle}
-            </span>
+      )}
+
+      <aside
+        aria-label={t('nav.workspace')}
+        className={[
+          'flex flex-col h-full shrink-0 transition-[width,translate] duration-200 ease-out',
+          'bg-[var(--hub-bg-2)] border-r border-[var(--hub-line)]',
+          'fixed inset-y-0 left-0 z-40 w-[248px] shadow-xl md:static md:z-auto md:shadow-none',
+          mobileOpen ? 'max-md:translate-x-0' : 'max-md:-translate-x-full',
+          collapsed ? 'md:w-14' : 'md:w-[232px]',
+        ].join(' ')}
+      >
+        {/* Brand */}
+        <div
+          className={
+            'flex items-center gap-2 ' +
+            (isCompact ? 'px-2 py-3 justify-center' : 'px-3.5 py-3 justify-between')
+          }
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src="/assets/logo.png"
+              alt="MCPHub Desktop"
+              className="relative grid shrink-0 h-7 w-7 rounded-md"
+            />
+            {!isCompact && (
+              <div className="flex flex-wrap items-baseline gap-x-1.5 min-w-0">
+                <span className="font-semibold tracking-tight text-[var(--hub-ink)] break-words min-w-0 max-w-full">
+                  {dashboardTitle}
+                </span>
+              </div>
+            )}
           </div>
-        )}
-      </div>
 
-      <div className="flex-1 overflow-y-auto pb-2">
-        {!collapsed && <div className="hub-sect px-3 pt-2 pb-1.5">{t('nav.workspace')}</div>}
-        <nav className={'flex flex-col gap-px ' + (collapsed ? 'px-1.5' : 'px-2')}>
-          {workspaceItems.map(renderItem)}
-        </nav>
+          {mobileOpen && (
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              className="hub-icon-btn sm md:hidden shrink-0"
+              aria-label={t('app.closeButton')}
+            >
+              <X size={15} aria-hidden="true" />
+            </button>
+          )}
+        </div>
 
-        {!collapsed && <div className="hub-sect px-3 pt-3 pb-1.5">{t('nav.system')}</div>}
-        <nav className={'flex flex-col gap-px ' + (collapsed ? 'px-1.5 mt-1' : 'px-2')}>
-          {systemItems.map(renderItem)}
-        </nav>
-      </div>
+        <div className="flex-1 overflow-y-auto pb-2">
+          {!isCompact && <div className="hub-sect px-3 pt-2 pb-1.5">{t('nav.workspace')}</div>}
+          <nav aria-label={t('nav.workspace')} className={'flex flex-col gap-px ' + (isCompact ? 'px-1.5' : 'px-2')}>
+            {workspaceItems.map(renderItem)}
+          </nav>
 
-      <div className="p-2.5 border-t border-[var(--hub-line)]">
-        <UserProfileMenu collapsed={collapsed} version={appVersion} />
-      </div>
-    </aside>
+          {!isCompact && <div className="hub-sect px-3 pt-3 pb-1.5">{t('nav.system')}</div>}
+          <nav aria-label={t('nav.system')} className={'flex flex-col gap-px ' + (isCompact ? 'px-1.5 mt-1' : 'px-2')}>
+            {systemItems.map(renderItem)}
+          </nav>
+        </div>
+
+        <div className="p-2.5 border-t border-[var(--hub-line)]">
+          <UserProfileMenu collapsed={isCompact} version={appVersion} onNavigate={onCloseMobile} />
+        </div>
+      </aside>
+    </>
   );
 };
 

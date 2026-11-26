@@ -635,6 +635,8 @@ const OAuthServerSection: React.FC<OAuthServerSectionProps> = ({
                 onConfirm={() => {
                   const id = revokeClientTarget;
                   setRevokeClientTarget(null);
+                  /* v8 ignore next 1 — 确认弹框仅在 revokeClientTarget 非空时渲染，
+                   * onConfirm 触发前 id 已捕获非空值，`if (id)` 恒真（防御式判空）。 */
                   if (id) handleRevokeOAuthClient(id);
                 }}
                 title={t('settings.oauthClientRevoke')}

@@ -10,10 +10,10 @@ import {
 const translate = (_key: string, fallback?: string) => fallback ?? '';
 
 describe('settingsRegistry', () => {
-  it('注册表包含 11 个分区且 id 唯一', () => {
-    expect(SETTINGS_SECTIONS).toHaveLength(12);
+  it('注册表包含 13 个分区且 id 唯一', () => {
+    expect(SETTINGS_SECTIONS).toHaveLength(13);
     const ids = SETTINGS_SECTIONS.map((s) => s.id);
-    expect(new Set(ids).size).toBe(12);
+    expect(new Set(ids).size).toBe(13);
   });
 
   it('每个分区都有 titleKey/fallbackTitle/icon/keywords', () => {

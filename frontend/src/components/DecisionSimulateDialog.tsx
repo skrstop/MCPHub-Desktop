@@ -58,6 +58,7 @@ export const DecisionSimulateDialog: React.FC<{
     !running && state.trim().length > 0 && question.trim().length > 0 && filledOptions.length >= 2;
 
   const run = async () => {
+    // v8 ignore next 1 — the run button is disabled unless canRun
     if (!canRun) return;
     setRunning(true);
     setError('');

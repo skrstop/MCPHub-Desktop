@@ -530,18 +530,18 @@ patch -p1 --dry-run --batch --forward --no-backup-if-mismatch -F 5 < /tmp/origin
 
 | 项 | 值 |
 | --- | --- |
-| **当前已同步到 origin commit** | `7321763`（origin/main，自 `addaed3` 后 2 commit 评估，无镜像） |
-| **对应 origin tag** | `v1.1.10`（后 81 commit，未发布新 tag） |
-| **桌面端版本号** | `26.11.17`（**新规则 2026-11-05**：`2位年.月份.迭代号`（26=2026 年，中间位=月份 1-12，≤255 兼容 WiX MSI）；同月内发布迭代号递增，跨月重置为 1；Cargo semver 拒绝前导零；历史 changelog 已合并：1.1.5001~5007 → 26.1027.7，26.1027.7~29.1030.1 → 26.1030.1，26.11.14~26.11.16 → 26.11.16，26.1027.7~26.1104.1 旧方案（月日中间位）因 WiX minor≤255 限制废弃） |
-| **同步执行日期** | 2026-11-23（7321763，2 commit 评估轮） |
+| **当前已同步到 origin commit** | `b2e7741`（origin/main，自 `1217ef2` 后 2 commit：#1522/#1551） |
+| **对应 origin tag** | `v1.1.10`（后 88 commit，未发布新 tag） |
+| **桌面端版本号** | `26.11.19`（**新规则 2026-11-05**：`2位年.月份.迭代号`（26=2026 年，中间位=月份 1-12，≤255 兼容 WiX MSI）；同月内发布迭代号递增，跨月重置为 1；Cargo semver 拒绝前导零；历史 changelog 已合并：1.1.5001~5007 → 26.1027.7，26.1027.7~29.1030.1 → 26.1030.1，26.11.14~26.11.16 → 26.11.16，26.1027.7~26.1104.1 旧方案（月日中间位）因 WiX minor≤255 限制废弃） |
+| **同步执行日期** | 2026-11-25（b2e7741，2 commit 评估+镜像轮） |
 
-> 下次同步以 `7321763` 为基线起点（`git log --oneline 7321763..HEAD`；#1521/#1519/#1470/#1460/#1461/#1463/#1467/#1469/#1455/#1453/#1446/#1454/#1447/#1451/#1449/#1437/#1435/#1434/#1428/#1433/#1431/#1430/#1429/#1427/#1416/#1422/#1407/#1412/#1406/#1405/#1404/#1401/#1400/#1398/#1396/#1394/#1393/#1387 已裁定，勿重复评估；本轮新增裁定见下）。
+> 下次同步以 `b2e7741` 为基线起点（`git log --oneline b2e7741..HEAD`；#1521/#1519/#1470/#1460/#1461/#1463/#1467/#1469/#1455/#1453/#1446/#1454/#1447/#1451/#1449/#1437/#1435/#1434/#1428/#1433/#1431/#1430/#1429/#1427/#1416/#1422/#1407/#1412/#1406/#1405/#1404/#1401/#1400/#1398/#1396/#1394/#1393/#1387 已裁定，勿重复评估；本轮新增裁定见下）。
 
 > **changelog 合并（2026-11-03）**：`doc/upgrade/26.1103.1~3.md` 已合并为 `doc/upgrade/26.1103.4.md`（新功能/修复/基线同步三分节），旧三个文件已删除；下文历史条目中的 26.1103.1/2/3.md 引用系当时动作记录。
 > **changelog 合并（2026-11-04）**：`doc/upgrade/26.1103.4.md` 已并入 `doc/upgrade/26.11.1.md`（基线同步节追加 #1455 评估条目；2026-11-05 随版本号方案改为年.月.迭代号由 26.1104.1.md 重命名），26.1103.4.md 已删除。
 > **changelog 合并（2026-11-23）**：`doc/upgrade/26.11.14.md`、`doc/upgrade/26.11.15.md` 已并入 `doc/upgrade/26.11.17.md`（新功能/修复/基线同步/升级说明四分节，基线同步按第三十/三十一轮分列），旧两个文件已删除；下文历史条目中的 26.11.14/15.md 引用系当时动作记录。
 > **记录精简（2026-11-23）**：同步记录只保留最近 3 次（第二十九/三十/三十一轮）+ 桌面功能条目（2026-10-30 Git 下载源，非同步）；更早轮次（≤第二十八轮）已删除，逐 commit 评估见 git 历史。
-> **历史「已评估不镜像」台账**（防重复评估，按轮次序）：#1521 SettingsPage 大重构（2026-11-23 评估，纯前端重构无行为修复，桌面 SettingsPage 重度定制不镜像；**三个想法已当日自行落地**：设置页原子拆分/设置内搜索/draft 草稿机制，见第三十二轮）、#1519 Market 默认目录切 Registry（2026-11-23 评估，HostedMarket 属托管面板预览域，#1056/#1513 同族；桌面市场为内嵌 servers.json）、#1508 Agent Skills 托管发布（2026-11-22 评估，桌面 skills 为本地库无托管发布语义）、#1513 staging 上传链接（2026-11-22 评估，宿主 #1056 staging 域不镜像）、#1510 OpenAPI 路由 bearer scope（2026-11-22 评估，桌面无对外 OpenAPI HTTP 面）、#1512 staging 共享凭证解析（2026-11-21 评估，宿主 #1491 未镜像）、#1500 passkey/WebAuthn（2026-11-21 评估，无 Better Auth）、#1498 OpenAI 兼容工具名（2026-11-21 评估，无 /v1 端点）、#1505 PG 串行化（2026-11-21，SQLite）、#1485 PG 重连（2026-11-21，sqlx 无重连循环）、#1503 per-user OAuth OpenAPI（2026-11-21，历史裁定同族）、#1501 mcpService 拆分（2026-11-21，纯重构）、#1465 OAuth pending 并发（2026-11-21，单实例单用户）、#1480 endpoint URL（2026-11-21，loopback 恒可达）、#1478 MCPHUB_HOST（2026-11-21，双监听更完备）、#1483 列表变更循环（2026-11-21，无反馈环）、#1488 hono（2026-11-21，Axum）、#1479 POSIX 测试（2026-11-21，无同型断言）、#1487 分页发现（2026-11-21，已全页拉取）、#1472 资源模板路由（2026-11-21，不暴露模板）、#1491/#1471 file staging（2026-11-21，本机 stdio 问题域不存在，MIRROR-LATER）、#1470 个人密钥限制分组（2026-11-10 评估，桌面无 user-kind 密钥体系）、#1460 陈旧向量写入防护（2026-11-10 评估，桌面 lancedb 版 skip-check+EMBED_WRITE_LOCK 已等价）、#1461 OAuth 记住授权/应用撤销（2026-11-10 评估，桌面单用户无 consent 记忆需求，revoke 已覆盖）、#1463 动态注册凭证持久化（2026-11-10 评估，rmcp Rust SDK 无同型缺陷）、#1467 个人运行时会话恢复（2026-11-10 评估，无 per-user 体系）、#1469 工具发现报告个人 OAuth（2026-11-10 评估，无 per-user 体系）、#1455 个人凭证跨服务器复制（2026-11-04 评估，无 per-user 凭证体系）、#1453 Authorization 透传 opt-in（2026-11-03 评估，桌面无调用方头转发路径）、#1446 Fake-IP 异常（2026-11-03 评估，无 Fake-IP 机制）、#1454 Docker 文档（docs 不同步）、#1447 OpenAPI 可空/联合参数（2026-11-03 已镜像）、#1451 重装后版本刷新（2026-11-03 已镜像）、#1449 配置变更保持连接（桌面架构已等价，2026-11-03 评估）、#1437 Better Auth OIDC、#1435 上游 OAuth 过期持久化/个人 token 续期、#1434/#1428 个人凭证预览/掩码、#1433 HA 文档、#1431 PG 副本、#1430 Node 22 要求、#1429 用户组共享、#1427 分组服务通知、#1416 事件总线、#1422/#1407 凭证 broker、#1412 CI 脚本、#1406 分组改名密钥 scope（桌面已有等价）、#1405 resolvedLanguage、#1404 i18n 检测顺序（已镜像）、#1401 密钥编辑器可访问性（已镜像）、#1400 导入 BOM（已镜像）、#1398 嵌入编码协商（无链路）、#1396 重置密钥、#1394/#1393 per-user 凭证绑定、#1387 bearer 哈希（用户裁定维持明文）。
+> **历史「已评估不镜像」台账**（防重复评估，按轮次序）：#1551 capability snapshot 继承 HOSTNAME（2026-11-25 评估，桌面 Rust 指纹只含声明 env，缺陷域不存在）、#1546 个人上游 OAuth 登录补全（2026-11-25 评估，桌面无 per-user 凭证体系，同族 #1455/#1434/#1394）、#1547 ServerForm 分区重构（2026-11-25 评估，纯 UI 重构，桌面 ServerForm 重度定制不镜像结构，已摘取 isSubmitting 防重复提交修复）、#1521 SettingsPage 大重构（2026-11-23 评估，纯前端重构无行为修复，桌面 SettingsPage 重度定制不镜像；**三个想法已当日自行落地**：设置页原子拆分/设置内搜索/draft 草稿机制，见第三十二轮）、#1519 Market 默认目录切 Registry（2026-11-23 评估，HostedMarket 属托管面板预览域，#1056/#1513 同族；桌面市场为内嵌 servers.json）、#1508 Agent Skills 托管发布（2026-11-22 评估，桌面 skills 为本地库无托管发布语义）、#1513 staging 上传链接（2026-11-22 评估，宿主 #1056 staging 域不镜像）、#1510 OpenAPI 路由 bearer scope（2026-11-22 评估，桌面无对外 OpenAPI HTTP 面）、#1512 staging 共享凭证解析（2026-11-21 评估，宿主 #1491 未镜像）、#1500 passkey/WebAuthn（2026-11-21 评估，无 Better Auth）、#1498 OpenAI 兼容工具名（2026-11-21 评估，无 /v1 端点）、#1505 PG 串行化（2026-11-21，SQLite）、#1485 PG 重连（2026-11-21，sqlx 无重连循环）、#1503 per-user OAuth OpenAPI（2026-11-21，历史裁定同族）、#1501 mcpService 拆分（2026-11-21，纯重构）、#1465 OAuth pending 并发（2026-11-21，单实例单用户）、#1480 endpoint URL（2026-11-21，loopback 恒可达）、#1478 MCPHUB_HOST（2026-11-21，双监听更完备）、#1483 列表变更循环（2026-11-21，无反馈环）、#1488 hono（2026-11-21，Axum）、#1479 POSIX 测试（2026-11-21，无同型断言）、#1487 分页发现（2026-11-21，已全页拉取）、#1472 资源模板路由（2026-11-21，不暴露模板）、#1491/#1471 file staging（2026-11-21，本机 stdio 问题域不存在，MIRROR-LATER）、#1470 个人密钥限制分组（2026-11-10 评估，桌面无 user-kind 密钥体系）、#1460 陈旧向量写入防护（2026-11-10 评估，桌面 lancedb 版 skip-check+EMBED_WRITE_LOCK 已等价）、#1461 OAuth 记住授权/应用撤销（2026-11-10 评估，桌面单用户无 consent 记忆需求，revoke 已覆盖）、#1463 动态注册凭证持久化（2026-11-10 评估，rmcp Rust SDK 无同型缺陷）、#1467 个人运行时会话恢复（2026-11-10 评估，无 per-user 体系）、#1469 工具发现报告个人 OAuth（2026-11-10 评估，无 per-user 体系）、#1455 个人凭证跨服务器复制（2026-11-04 评估，无 per-user 凭证体系）、#1453 Authorization 透传 opt-in（2026-11-03 评估，桌面无调用方头转发路径）、#1446 Fake-IP 异常（2026-11-03 评估，无 Fake-IP 机制）、#1454 Docker 文档（docs 不同步）、#1447 OpenAPI 可空/联合参数（2026-11-03 已镜像）、#1451 重装后版本刷新（2026-11-03 已镜像）、#1449 配置变更保持连接（桌面架构已等价，2026-11-03 评估）、#1437 Better Auth OIDC、#1435 上游 OAuth 过期持久化/个人 token 续期、#1434/#1428 个人凭证预览/掩码、#1433 HA 文档、#1431 PG 副本、#1430 Node 22 要求、#1429 用户组共享、#1427 分组服务通知、#1416 事件总线、#1422/#1407 凭证 broker、#1412 CI 脚本、#1406 分组改名密钥 scope（桌面已有等价）、#1405 resolvedLanguage、#1404 i18n 检测顺序（已镜像）、#1401 密钥编辑器可访问性（已镜像）、#1400 导入 BOM（已镜像）、#1398 嵌入编码协商（无链路）、#1396 重置密钥、#1394/#1393 per-user 凭证绑定、#1387 bearer 哈希（用户裁定维持明文）。
 
 #### 2026-11-23（第三十二轮）：`addaed3` -> `7321763`（2 commit，版本 26.11.16 → 26.11.17，评估轮 + 3 想法落地）
 
@@ -554,6 +554,34 @@ patch -p1 --dry-run --batch --forward --no-backup-if-mismatch -F 5 < /tmp/origin
   - **draft 草稿机制**：`hooks/useSettingsDraft.ts`（草稿只记显式编辑字段，远端刷新不冲掉未保存输入；dirty/dirtyFields/discard/commit），已应用于 McpRouter/ToolResultCompression 分区；SmartRouting/OAuth/Install 保留既有 dirty-ref 机制（语义等价），后续渐进迁移。
 - **验证**：tsc 0 错；vitest 229 passed；vite build 通过；cargo 侧无改动。
 - **影响功能点与结果**：设置页新增站内搜索；设置页架构原子化（可维护性）；未保存编辑保护。**用户需重启生效**。
+
+#### 2026-11-25（第三十四轮）：`1217ef2` -> `b2e7741`（2 commit，版本 26.11.18 → 26.11.19，1 镜像 + 1 评估不镜像）
+
+- **`a3bfc09` #1522（新工具发现高亮，已镜像）**：新增 `hooks/useNewTools.ts` + `utils/toolChanges.ts`（cp，各补 100% 覆盖率单测 40 用例）；`ServerCard.tsx` 手动合并 4 处（capability stat 高亮/tab +N 徽标/tools tab 确认条/ToolCard isNew，保留桌面 useSettingsData/baseUrl/下载进度等全部定制）；`ToolCard/ServersPage/index.css` 手动合并；locales 6 语言各 +4 键（server.newTools* + tool.new）。
+- **`b2e7741` #1551（capability snapshot 指纹忽略继承 HOSTNAME，不镜像）**：上游缺陷源于 Node 端指纹合并了继承的进程环境变量；桌面 Rust `launch_config_bytes` 只对声明的 `cfg.env` 指纹、从不合并进程环境，缺陷域不存在（免疫）。
+- **附带修复**：上轮覆盖率战役新增测试文件的 211 个 tsc 类型错误清零（仅类型层修复，断言未弱化）。
+- **验证**：tsc 0 错；vitest 101 文件 / 2123 用例全过；新文件 toolChanges/useNewTools 覆盖率 100%；locales JSON 校验通过。
+- **影响功能点与结果**：服务器列表新增工具发现高亮（+N 徽标/确认条/工具卡 NEW 标）。**用户需重启生效**。
+
+#### 2026-11-25（第三十三轮）：`7321763` -> `1217ef2`（5 commit，版本 26.11.17 → 26.11.18，2 镜像 + 3 评估/摘取）
+
+- **`c703ff2` #1545 + `1217ef2` #1549（Market 分页持久化 + Registry 卡片打磨，已镜像）**：`useMarketData/useRegistryData/RegistryServerCard` 无自定义直接 cp；`MarketPage/MarketServerCard/ui/Pagination/index.css` 手动合并（保留桌面自绘 tabs/分类侧栏/div+onClick 卡片/ResizeObserver 响应式页码，合入 marketPagination、hub-market-* 样式类、Pagination className prop）；新增 `utils/marketPagination.ts` + 测试（jest→vitest 适配，落位 src/utils/*.test.ts）；`HostedMarket.tsx` 跳过（桌面无托管面板，#1519 同族）。
+- **`51a9b16` #1546（个人上游 OAuth 登录时补全，不镜像）**：PersonalOAuthControls 桌面不存在，桌面无 per-user 凭证体系（#1455/#1434/#1394 同族裁定）；Node 端 oauthCallback/oauthRelay 改动无 Rust 镜像落点；index.css personal-oauth 类无引用方。
+- **`ba911ed` #1547（ServerForm 分区重构，不镜像结构、摘取行为修复）**：上游 2544 行纯 UI 重构（拆 server-form/* 5 分区 + serverFormUi.ts），桌面 ServerForm 重度定制（1660 行，差异 1773 行），完整镜像风险不成比例（#1521 同族裁定）；摘取唯一行为修复——**提交防抖 isSubmitting**（Add/Edit 确认弹窗防重复提交），ServerForm 加可选 isSubmitting/onClearFormError props；locales 6 语言各 +37 缺失键（只增不删）。
+- **`de01ffd` #1548（nav 重构，镜像）**：详见下方第三十三轮镜像明细（navigationRegistry 不引入、GroupContext 抽取采纳、UserProfileMenu popover 采纳并去 sponsor/wechat/discord、路由 canAccess 守卫、AboutDialog portal 化）。
+- **验证**：tsc 0 错；vitest 573+15 passed；6 locale JSON 校验通过；四源版本号 + 双 lockfile + Cargo.lock 已更新至 26.11.18。
+- **影响功能点与结果**：市场/Registry 分页偏好持久化与卡片打磨；服务器表单防重复提交；侧栏移动端抽屉/折叠持久化、用户菜单 popover 化、路由权限守卫、分组状态上提 GroupContext。**用户需重启生效**。
+
+#### 2026-11-25（第三十三轮镜像明细：#1548 nav 重构）
+
+- **`de01ffd` #1548 refactor(nav)**——上游将 Sidebar/Header 菜单抽至 `navigationRegistry`、GroupContext 从 useGroupData 抽出、UserProfileMenu 重做 popover、路由权限守卫、弹框 portal 化。桌面逐文件裁定：
+  - **直接采用（无自定义）**：`components/index.ts`、`constants/permissions.ts`（新增 `USERS_MANAGE:'x'`）、`utils/groupCache.ts`（新增）、`utils/navigationPermissions.ts`（新增 canViewActivity/canManageSkills/canManageUsers + NavigationUser）、`layouts/MainLayout.tsx`（侧栏折叠 localStorage 持久化 + 移动端抽屉 + Esc 关闭）。
+  - **手动合并**：`App.tsx`（GroupProvider 包入 ServerProvider 内；skills/users/logs/activity 四路由加 `ProtectedRoute canAccess` 守卫；保留桌面 providers/路由/无 OAuth 页差异）；`ProtectedRoute.tsx`（canAccess/unauthorizedRedirectPath，保留桌面 loading 样式）；`PermissionChecker.tsx`（'x' → `PERMISSIONS.USERS_MANAGE`，保留 Array.isArray 守卫）；`EditServerForm.tsx`（改名后 refreshGroups，保留 enabled 注入/isSubmitting）；`AboutDialog.tsx`（createPortal + 遮罩点击关闭，其余桌面定制全保留）。
+  - **桌面语义重写（不镜像 registry）**：`Sidebar.tsx`——采纳上游结构（mobileOpen/onCloseMobile props、isCompact、aria、activity effect 守卫、UserProfileMenu onNavigate、移动端 fixed 抽屉），但**不引入 navigationRegistry**（桌面菜单含 rag/decision/beta/内置数据徽标，与上游 registry 项集不合），保留桌面本地菜单数组/Logo/无版本号；`UserProfileMenu.tsx`——采纳上游 popover UX（键盘导航/Esc/aria/hub 样式/admin 副标题/ChevronsUpDown），**去 sponsor/wechat/discord/credentials/passkeys/oauth 项**（桌面无此语义），保留 UpdateCheckContext openAbout + guest 退出语义；`Header.tsx` 不动（桌面 GitHub 链接/无文档按钮/rag 面包屑定制保留，registry 面包屑不适用）。
+  - **GroupContext 抽取（受益采纳）**：新增 `contexts/GroupContext.tsx`（上游结构 + 桌面 API 签名：createGroup 第 4 参 instructions、updateGroup 桌面 data 形状、保留桌面 console.log）+ `useGroupData` 改薄包装（refreshOnMount 选项）；GroupsPage/SettingsPage/ServersPage 加 `refreshOnMount: true`（ServersPage 为桌面等益扩展，上游未改该文件）。skipAuth 下 guest `isAuthenticated:true`，GroupContext 拉取正常。
+  - **不镜像**：`SponsorDialog/WeChatDialog`（桌面存在但零引用，去 sponsor/wechat 语义，保持不动）；`navigationRegistry.ts` 及其测试（桌面导航项集不合，未引入）；Header registry 面包屑。
+  - **locales**：6 语言只增 `nav.capabilities/account/breadcrumb` + `header.github/documentation`（header.* 当前无消费点，随上游键集补齐）。
+- **验证**：tsc 0 错；vitest 573 passed（44 files）。未 commit（子模块指针待收口时一并提交）。
 
 #### 2026-11-24（第三十二轮收口）：设置页拆分 50 轮全量复核战役 + 全量组件测试
 

@@ -4,7 +4,7 @@ import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/re
 import userEvent from '@testing-library/user-event';
 
 import '@/test/settingsTestSetup';
-import { settingsMocks, toastMocks, setupTauriEnv } from '@/test/settingsTestSetup';
+import { settingsMocks, toastMocks, setupTauriEnv, emptyTKeys } from '@/test/settingsTestSetup';
 
 import ToolResultCompressionSection from './ToolResultCompressionSection';
 
@@ -183,5 +183,65 @@ describe('ToolResultCompressionSection', () => {
       expect((input as HTMLInputElement).disabled).toBe(true);
     }
     expect((screen.getByRole('button', { name: 'common.save' }) as HTMLInputElement).disabled).toBe(true);
+  });
+});
+
+describe('ToolResultCompressionSection 补充分支', () => {
+  const emptyKeys = [
+    'settings.toolResultCompressionTitle',
+    'settings.toolResultCompressionEnable',
+    'settings.toolResultCompressionDescription',
+    'settings.toolResultCompressionStrategy',
+    'settings.toolResultCompressionStrategyDescription',
+    'settings.toolResultCompressionMinTokens',
+    'settings.toolResultCompressionMinTokensDescription',
+    'settings.toolResultCompressionMaxOutputTokens',
+    'settings.toolResultCompressionMaxOutputTokensDescription',
+    'settings.noChanges',
+  ];
+
+  it('config 字段为 0/undefined 时回退默认草稿值', () => {
+    renderSection({
+      config: { enabled: true, minTokens: 0, maxOutputTokens: 0, strategy: undefined as never },
+    });
+    const numbers = screen.getAllByRole('spinbutton') as HTMLInputElement[];
+    expect(numbers.map((n) => n.value)).toEqual(['2000', '1200']);
+    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('auto');
+  });
+
+  it('翻译缺失时渲染回退文案（渲染期 t() || fallback 分支）', () => {
+    emptyKeys.forEach((k) => emptyTKeys.add(k));
+    const { container } = renderSection();
+    expect(container.textContent).toContain('Tool Result Compression');
+    expect(container.textContent).toContain('Minimum tokens');
+    expect(container.textContent).toContain('Output token budget');
+  });
+
+  it('翻译缺失时保存无变更 → noChanges 回退文案', async () => {
+    const user = userEvent.setup();
+    emptyKeys.forEach((k) => emptyTKeys.add(k));
+    renderSection();
+    await user.click(screen.getAllByRole('button')[0]);
+    await waitFor(() => {
+      expect(toastMocks.showToast).toHaveBeenCalledWith('No changes to save', 'info');
+    });
+  });
+
+  it('翻译缺失时非法输入 → 校验 toast 使用回退标签', async () => {
+    const user = userEvent.setup();
+    emptyKeys.forEach((k) => emptyTKeys.add(k));
+    renderSection();
+    const numbers = screen.getAllByRole('spinbutton') as HTMLInputElement[];
+    fireEvent.change(numbers[0], { target: { value: '0' } });
+    await user.click(screen.getAllByRole('button')[0]);
+    await waitFor(() => {
+      expect(toastMocks.showToast).toHaveBeenCalledWith('Minimum tokens must be a positive number', 'error');
+    });
+    fireEvent.change(numbers[0], { target: { value: '3000' } });
+    fireEvent.change(numbers[1], { target: { value: '-1' } });
+    await user.click(screen.getAllByRole('button')[0]);
+    await waitFor(() => {
+      expect(toastMocks.showToast).toHaveBeenLastCalledWith('Output token budget must be a positive number', 'error');
+    });
   });
 });

@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import '@/test/settingsTestSetup';
-import { toastMocks } from '@/test/settingsTestSetup';
+import { toastMocks, emptyTKeys } from '@/test/settingsTestSetup';
 import BearerKeyRow from './BearerKeyRow';
 
 import type { BearerKey } from '@/types';
@@ -266,5 +266,150 @@ describe('BearerKeyRow', () => {
     });
     expect(onDelete).not.toHaveBeenCalled();
     confirmSpy.mockRestore();
+  });
+});
+
+describe('BearerKeyRow 补充分支（翻译缺失回退）', () => {
+  const emptyKeys = [
+    'settings.selectAtLeastOneGroup',
+    'settings.selectAtLeastOneServer',
+    'settings.selectAtLeastOneGroupOrServer',
+    'settings.selectAtLeastOneExcludedGroupOrServer',
+    'settings.deleteBearerKeyConfirm',
+    'settings.bearerKeyAccessUserVisibility',
+    'settings.bearerKeyAccessAll',
+    'settings.bearerKeyAccessGroups',
+    'settings.bearerKeyAccessServers',
+    'settings.bearerKeyAccessCustom',
+    'settings.bearerKeyAccessExclude',
+    'settings.bearerKeyExcludedGroups',
+    'settings.bearerKeyExcludedServers',
+    'settings.bearerKeyName',
+    'settings.bearerKeyToken',
+    'settings.bearerKeyEnabled',
+    'settings.bearerKeyAccessType',
+    'settings.bearerKeyAllowedGroups',
+    'settings.bearerKeyAllowedServers',
+    'settings.selectGroups',
+    'settings.selectServers',
+    'common.active',
+    'common.inactive',
+    'common.cancel',
+    'common.saving',
+    'common.save',
+    'common.copySuccess',
+    'common.copyFailed',
+    'common.copy',
+    'common.delete',
+  ];
+
+  it('翻译缺失时渲染回退文案（列表 + 各访问范围 + 编辑器各模式）', async () => {
+    emptyKeys.forEach((k) => emptyTKeys.add(k));
+    renderRow(makeKey({ kind: 'user', owner: 'alice', accessType: 'all' }));
+    renderRow(makeKey({ id: 'k0', name: 'K0', accessType: 'all' }));
+    renderRow(makeKey({ id: 'k2', name: 'K2', accessType: 'groups', allowedGroups: ['g1'] }));
+    renderRow(makeKey({ id: 'k3', name: 'K3', accessType: 'servers', allowedServers: ['s1'] }));
+    renderRow(makeKey({ id: 'k4', name: 'K4', accessType: 'custom', allowedGroups: ['g1'] }));
+    renderRow(makeKey({ id: 'k5', name: 'K5', accessType: 'custom', allowedServers: ['s1'] }));
+    renderRow(makeKey({ id: 'k6', name: 'K6', accessType: 'exclude', excludedGroups: ['g1'] }));
+    renderRow(makeKey({ id: 'k7', name: 'K7', accessType: 'exclude', excludedServers: ['s1'] }));
+    renderRow(makeKey({ id: 'k8', name: 'K8', enabled: false, token: 'short', kind: undefined as never, accessType: undefined as never }));
+    expect(screen.getByText('User visibility · alice')).toBeTruthy();
+    expect(screen.getByText('All Resources')).toBeTruthy();
+    expect(screen.getByText('Groups: g1')).toBeTruthy();
+    expect(screen.getByText('All except: Excluded groups: g1')).toBeTruthy();
+    expect(screen.getByText('Inactive')).toBeTruthy();
+
+    // 编辑器：groups 模式打开后切换到 custom / exclude / servers / all
+    fireEvent.click(screen.getAllByRole('button', { name: 'common.edit' })[2]);
+    expect(screen.getByText('Name')).toBeTruthy();
+    expect(screen.getByText('Token')).toBeTruthy();
+    expect(screen.getByText('Status')).toBeTruthy();
+    expect(screen.getByText('Access scope')).toBeTruthy();
+    expect(screen.getByText('Allowed groups')).toBeTruthy();
+    const combobox = screen.getByRole('combobox', { name: 'Access scope' });
+    const pickOption = (index: number) => {
+      fireEvent.click(combobox);
+      fireEvent.click(screen.getAllByRole('option')[index]);
+    };
+    pickOption(3); // custom
+    expect(screen.getByText('Allowed servers')).toBeTruthy();
+    pickOption(4); // exclude
+    expect(screen.getByText('Excluded groups')).toBeTruthy();
+    expect(screen.getByText('Excluded servers')).toBeTruthy();
+    pickOption(2); // servers
+    expect(screen.getAllByText('Allowed servers').length).toBeGreaterThan(0);
+    pickOption(0); // all
+    expect(screen.getByText('Cancel')).toBeTruthy();
+    expect(screen.getByText('Save')).toBeTruthy();
+  });
+
+  it('翻译缺失时保存中/复制/删除均使用回退文案', async () => {
+    let resolveSave: () => void = () => {};
+    onSave.mockImplementation(() => new Promise<void>((res) => (resolveSave = res)));
+    const { rerender } = renderRow();
+    openEditor();
+    emptyKeys.forEach((k) => emptyTKeys.add(k));
+    rerender(
+      <table><tbody><BearerKeyRow
+        keyData={makeKey()}
+        loading={false}
+        availableServers={availableServers}
+        availableGroups={availableGroups}
+        groupSearchFn={groupSearchFn}
+        isAdmin={true}
+        onSave={onSave}
+        onDelete={onDelete}
+      /></tbody></table>,
+    );
+    // 校验 toast 回退文案（groups/servers/custom/exclude 空选择）
+    const validationCases: [number, string][] = [
+      [1, 'Please select at least one group'],
+      [2, 'Please select at least one server'],
+      [3, 'Please select at least one group or server'],
+      [4, 'Please select at least one group or server to exclude'],
+    ];
+    const combo = screen.getByRole('combobox', { name: 'Access scope' });
+    for (const [optIdx, fallbackMsg] of validationCases) {
+      fireEvent.click(combo);
+      fireEvent.click(screen.getAllByRole('option')[optIdx]);
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => {
+        expect(toastMocks.showToast).toHaveBeenLastCalledWith(fallbackMsg, 'error');
+      });
+      expect(onSave).not.toHaveBeenCalled();
+    }
+    // 编辑器内禁用状态回退文案
+    fireEvent.click(screen.getByRole('switch'));
+    expect(screen.getByText('Inactive')).toBeTruthy();
+    fireEvent.click(screen.getByRole('switch'));
+    // 保存中回退文案（切回 all 避免空选择校验拦截）
+    fireEvent.click(combo);
+    fireEvent.click(screen.getAllByRole('option')[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Saving...')).toBeTruthy();
+    resolveSave();
+    await waitFor(() => {
+      expect(screen.queryByText('Saving...')).not.toBeTruthy();
+    });
+    // 复制成功/失败回退文案
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    await waitFor(() => {
+      expect(toastMocks.showToast).toHaveBeenCalledWith('Copied to clipboard', 'success');
+    });
+    writeTextMock.mockRejectedValueOnce(new Error('denied'));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    await waitFor(() => {
+      expect(toastMocks.showToast).toHaveBeenCalledWith('Copy failed', 'error');
+    });
+    // 删除确认回退文案
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => {
+      expect(confirmSpy).toHaveBeenCalled();
+    });
+    expect(onDelete).not.toHaveBeenCalled();
+    confirmSpy.mockRestore();
+    onSave.mockImplementation(async () => {});
   });
 });

@@ -220,7 +220,7 @@ const RouteConfigSection: React.FC<RouteConfigSectionProps> = ({
             </div>
 
             {/* 允许访问的上游 CIDR 范围（安全配置子项，桌面语义）：无身份
-                判断，管理员与游客模式均可编辑，调用时只看配置。留空 =
+                判断，管理员与免登录模式均可编辑，调用时只看配置。留空 =
                 允许全部（默认）；非空 = 内网段默认拦截、列表内放行。 */}
             <div className="rounded-lg p-4 bg-gray-50 dark:bg-[var(--hub-item)]">
               <h3 className="font-medium text-gray-900 dark:text-gray-100 mb-3 flex items-center gap-2">

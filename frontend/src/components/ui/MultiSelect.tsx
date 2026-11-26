@@ -126,6 +126,7 @@ export const MultiSelect: React.FC<MultiSelectProps> = ({
       );
 
   const handleToggleOption = (value: string) => {
+    // v8 ignore next 1 — the menu only renders when not disabled
     if (disabled) return;
 
     const newSelected = selected.includes(value)
@@ -137,12 +138,14 @@ export const MultiSelect: React.FC<MultiSelectProps> = ({
 
   const handleRemoveItem = (value: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    // v8 ignore next 1 — remove buttons only render when not disabled
     if (disabled) return;
     onChange(selected.filter((item) => item !== value));
   };
 
   const syncMenuRect = () => {
     const el = dropdownRef.current;
+    // v8 ignore next 1 — the ref is set for the lifetime of the mounted component
     if (!el) return;
     const r = el.getBoundingClientRect();
     const h = menuRef.current?.offsetHeight ?? 0;

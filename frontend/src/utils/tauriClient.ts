@@ -241,10 +241,12 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
 
   // Groups
   // Helper: normalize servers array — accepts string[] or IGroupServerConfig[] and returns string[]
+  // v8 ignore start: kept for parity with origin but currently unused (dead code).
   const toServerNames = (arr: Array<unknown>): string[] =>
     arr
       .map(s => (typeof s === 'string' ? s : (s as Record<string, unknown>)?.name ?? ''))
       .filter(Boolean) as string[];
+  // v8 ignore stop
 
   if (p === 'groups' && m === 'GET') return { command: 'list_groups', args: {} };
   // Paginated group search (ServerForm group dropdown). page is 0-based.

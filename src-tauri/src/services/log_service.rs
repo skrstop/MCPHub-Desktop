@@ -604,8 +604,34 @@ pub async fn clear_logs() -> Result<()> {
     Ok(())
 }
 
-/// Retention period for logs (days).
+/// Retention period for logs (days) — default when no config value is set.
 const LOG_RETENTION_DAYS: i64 = 15;
+
+/// Read a `dataCleanup.<key>` integer from the system config, clamped.
+async fn cleanup_config_days(key: &str, default_days: i64, max: i64) -> i64 {
+    crate::services::config_service::get()
+        .await
+        .ok()
+        .and_then(|cfg| {
+            cfg.get("dataCleanup")
+                .and_then(|d| d.get(key))
+                .and_then(|v| v.as_i64())
+        })
+        .map(|d| d.clamp(1, max))
+        .unwrap_or(default_days)
+}
+
+/// App log retention (DB `app_log` + FTS index + on-disk daily files).
+/// Configurable via `dataCleanup.appLogRetentionDays` (Data Cleanup settings).
+async fn get_app_log_retention_days() -> i64 {
+    cleanup_config_days("appLogRetentionDays", LOG_RETENTION_DAYS, 365).await
+}
+
+/// Activity log retention (DB `activity_log`). Configurable via
+/// `dataCleanup.activityLogRetentionDays` (Data Cleanup settings).
+async fn get_activity_log_retention_days() -> i64 {
+    cleanup_config_days("activityLogRetentionDays", LOG_RETENTION_DAYS, 365).await
+}
 
 /// Get the database file size in bytes by querying SQLite page count and page size.
 async fn get_db_size() -> u64 {
@@ -644,7 +670,12 @@ fn format_size(bytes: u64) -> String {
 ///
 /// Returns (app_log_deleted, activity_log_deleted, vacuum_done, size_before, size_after).
 pub async fn cleanup_old_logs() -> Result<(i64, i64, bool, u64, u64)> {
-    let cutoff = format!("datetime('now', 'localtime', '-{} days')", LOG_RETENTION_DAYS);
+    // App log and activity log have independent, individually configurable
+    // retention periods (Data Cleanup settings).
+    let app_retention_days = get_app_log_retention_days().await;
+    let activity_retention_days = get_activity_log_retention_days().await;
+    let app_cutoff = format!("datetime('now', 'localtime', '-{} days')", app_retention_days);
+    let activity_cutoff = format!("datetime('now', 'localtime', '-{} days')", activity_retention_days);
 
     // Get DB size before cleanup
     let size_before = get_db_size().await;
@@ -665,7 +696,7 @@ pub async fn cleanup_old_logs() -> Result<(i64, i64, bool, u64, u64)> {
     // 同事务删 app_log + 删 fts_app_log——FTS5 无范围删除，按 ref_id→rowid 两步删）
     let ids_sql = format!(
         "SELECT id FROM app_log WHERE created_at < {}",
-        cutoff
+        app_cutoff
     );
     let stale_ids: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(&*ids_sql))
         .fetch_all(db::pool())
@@ -679,7 +710,7 @@ pub async fn cleanup_old_logs() -> Result<(i64, i64, bool, u64, u64)> {
     let mut tx = db::pool().begin().await?;
     let app_log_sql = format!(
         "DELETE FROM app_log WHERE created_at < {}",
-        cutoff
+        app_cutoff
     );
     let app_result = sqlx::query(sqlx::AssertSqlSafe(&*app_log_sql))
         .execute(&mut *tx)
@@ -706,7 +737,7 @@ pub async fn cleanup_old_logs() -> Result<(i64, i64, bool, u64, u64)> {
     // Delete old activity_log entries (uses created_at column)
     let activity_sql = format!(
         "DELETE FROM activity_log WHERE created_at < {}",
-        cutoff
+        activity_cutoff
     );
     let activity_result = sqlx::query(sqlx::AssertSqlSafe(&*activity_sql))
         .execute(db::pool())
@@ -714,8 +745,8 @@ pub async fn cleanup_old_logs() -> Result<(i64, i64, bool, u64, u64)> {
     let activity_deleted = activity_result.rows_affected() as i64;
 
     log::info!(
-        "[log_cleanup] Deleted: app_log={}, activity_log={} (retention={}d)",
-        app_deleted, activity_deleted, LOG_RETENTION_DAYS
+        "[log_cleanup] Deleted: app_log={} (retention={}d), activity_log={} (retention={}d)",
+        app_deleted, app_retention_days, activity_deleted, activity_retention_days
     );
 
     // Run VACUUM to reclaim disk space
@@ -742,9 +773,9 @@ pub async fn cleanup_old_logs() -> Result<(i64, i64, bool, u64, u64)> {
         (true, size_before)
     };
 
-    // Trim on-disk daily log files with the same retention as the DB, so file
-    // and DB logs age out together (file mirror written by app_logger).
-    crate::services::app_logger::cleanup_old_log_files(LOG_RETENTION_DAYS);
+    // Trim on-disk daily log files with the same retention as the app log DB,
+    // so file and DB logs age out together (file mirror written by app_logger).
+    crate::services::app_logger::cleanup_old_log_files(app_retention_days);
 
     Ok((app_deleted, activity_deleted, vacuum_done, size_before, size_after))
 }
@@ -752,12 +783,15 @@ pub async fn cleanup_old_logs() -> Result<(i64, i64, bool, u64, u64)> {
 /// Run log cleanup and return a summary message.
 /// Logs the result to both stderr and database.
 pub async fn run_cleanup_with_summary() -> String {
+    // Mirror the retentions actually applied by cleanup_old_logs (config-driven).
+    let app_retention_days = get_app_log_retention_days().await;
+    let activity_retention_days = get_activity_log_retention_days().await;
     match cleanup_old_logs().await {
         Ok((app_deleted, activity_deleted, vacuum_done, size_before, size_after)) => {
             let vacuum_status = if vacuum_done { "done" } else { "failed" };
             let msg = format!(
-                "Log cleanup: deleted {} app_log + {} activity_log (retention={}d), DB {} -> {}, vacuum={}",
-                app_deleted, activity_deleted, LOG_RETENTION_DAYS,
+                "Log cleanup: deleted {} app_log (retention={}d) + {} activity_log (retention={}d), DB {} -> {}, vacuum={}",
+                app_deleted, app_retention_days, activity_deleted, activity_retention_days,
                 format_size(size_before), format_size(size_after), vacuum_status
             );
             log::info!("[log_cleanup] {}", msg);

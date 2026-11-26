@@ -6,7 +6,7 @@ import { render, screen, fireEvent, act, cleanup } from '@testing-library/react'
 import React from 'react';
 
 import SettingsPage from './SettingsPage';
-import { authState, setupTauriEnv } from '@/test/settingsTestSetup';
+import { authState, setupTauriEnv, emptyTKeys } from '@/test/settingsTestSetup';
 
 // ---------------------------------------------------------------------------
 // Hoisted mocks
@@ -37,6 +37,7 @@ const h = vi.hoisted(() => {
     InstallConfigSection: sectionStub(),
     PasswordSection: sectionStub(),
     ExportConfigSection: sectionStub(),
+    DataCleanupSection: sectionStub(),
     settingsData: {
       routingConfig: {
         exposeHttp: false,
@@ -149,6 +150,9 @@ vi.mock('@/components/settings/PasswordSection', () => ({
 }));
 vi.mock('@/components/settings/ExportConfigSection', () => ({
   default: (props: unknown) => (h.ExportConfigSection(props), null),
+}));
+vi.mock('@/components/settings/DataCleanupSection', () => ({
+  default: (props: unknown) => (h.DataCleanupSection(props), null),
 }));
 
 // ---------------------------------------------------------------------------
@@ -581,5 +585,39 @@ describe('SettingsPage', () => {
       rerenderPage();
       expect(getInstallProps().installConfig.npmRegistry).toBe('http://draft-npm');
     });
+  });
+});
+
+describe('SettingsPage 补充分支', () => {
+  const getInstallProps = () =>
+    lastProps(h.InstallConfigSection) as unknown as {
+      installConfig: Record<string, string>;
+      onChange: (key: 'pythonIndexUrl' | 'npmRegistry' | 'baseUrl', value: string) => void;
+    };
+
+  it('savedInstallConfig 为空时不合并（effect 早退）', () => {
+    setSavedInstallConfig(null as unknown as { baseUrl: string; pythonIndexUrl: string; npmRegistry: string });
+    renderPage();
+    expect(h.InstallConfigSection).toHaveBeenCalled();
+  });
+
+  it('web 端搜索命中桌面专属分区：不展示也不算有效命中', () => {
+    renderPage();
+    setSearch('model');
+    // modelVector 是桌面专属分区：web 端命中但不渲染
+    expect(h.ModelVectorSettings).not.toHaveBeenCalled();
+  });
+
+  it('桌面端搜索命中桌面专属分区', () => {
+    setupTauriEnv();
+    renderPage();
+    setSearch('model');
+    expect(h.ModelVectorSettings).toHaveBeenCalled();
+  });
+
+  it('翻译缺失时副标题回退为空字符串', () => {
+    emptyTKeys.add('settings.subtitle');
+    renderPage();
+    expect(screen.getByRole('searchbox')).toBeTruthy();
   });
 });

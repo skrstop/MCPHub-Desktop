@@ -140,3 +140,31 @@ describe('collectDirKeys', () => {
     expect(out).toEqual(new Set(['git\nrepo\np', 'git\nrepo\np/c']));
   });
 });
+
+describe('buildDirTree fallback branches', () => {
+  it('sorts docs with empty uploadedAt as oldest', () => {
+    const tree = buildDirTree([
+      doc('no-date', 'n.md', '', ''),
+      doc('dated', 'd.md', '', '2026-01-01'),
+    ]);
+    expect(tree.map((n) => n.doc!.id)).toEqual(['dated', 'no-date']);
+  });
+});
+
+describe('buildDirTree fallback branches', () => {
+  it('sorts docs with empty uploadedAt as oldest', () => {
+    const tree = buildDirTree([
+      doc('no-date', 'n.md', '', ''),
+      doc('dated', 'd.md', '', '2026-01-01'),
+    ]);
+    expect(tree.map((n) => n.doc!.id)).toEqual(['dated', 'no-date']);
+  });
+
+  it('sorts docs when both uploadedAt values are empty', () => {
+    const tree = buildDirTree([
+      doc('n1', 'n1.md', '', ''),
+      doc('n2', 'n2.md', '', ''),
+    ]);
+    expect(tree.map((n) => n.doc!.id)).toEqual(['n1', 'n2']);
+  });
+});

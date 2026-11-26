@@ -10,6 +10,7 @@ import {
   setupTauriEnv,
   clearTauriEnv,
   toastMocks,
+  emptyTKeys,
 } from '@/test/settingsTestSetup';
 
 import SmartRoutingSection from './SmartRoutingSection';
@@ -76,9 +77,14 @@ vi.mock('@/components/ui/ToggleGroup', () => ({
   ),
 }));
 
+const sliderValue = vi.hoisted(() => ({ current: 0.25 }));
 vi.mock('@/components/settings/SrSlider', () => ({
   default: (p: any) => (
-    <button type="button" data-testid={`sr-slider-${p.label}`} onClick={() => p.onChange(0.25)} />
+    <button
+      type="button"
+      data-testid={`sr-slider-${p.label}`}
+      onClick={() => p.onChange(sliderValue.current)}
+    />
   ),
 }));
 
@@ -910,5 +916,259 @@ describe('SmartRoutingSection', () => {
     expect(
       screen.queryByText((_, el) => el?.tagName === 'P' && el.textContent === 'annotations — settings.fieldAnnotations'),
     ).toBeNull();
+  });
+});
+
+describe('SmartRoutingSection 补充分支', () => {
+  const slider = (label: string) => screen.getByTestId(`sr-slider-${label}`);
+
+  afterEach(() => {
+    sliderValue.current = 0.25;
+  });
+
+  it('encodingFormat=float 的 temp 归一化', () => {
+    const { container } = renderSection({
+      smartRoutingConfig: savedConfig({ embeddingEncodingFormat: 'float' }) as any,
+    });
+    const selects = container.querySelectorAll('select');
+    expect((selects[2] as HTMLSelectElement).value).toBe('float');
+  });
+
+  it('enable（azure 全字段已保存、无编辑）：diff 全部相等走 else 分支', async () => {
+    settingsMocks.updateSmartRoutingConfigBatch.mockResolvedValue(true);
+    const { container } = renderSection({
+      smartRoutingConfig: savedConfig({
+        embeddingProvider: 'azure_openai',
+        azureOpenaiEndpoint: 'https://az',
+        azureOpenaiApiKey: 'az-key',
+        azureOpenaiApiVersion: 'v1',
+        azureOpenaiEmbeddingDeployment: 'dep',
+        azureOpenaiEmbeddingModel: 'embed',
+        vectorWeight: 0.5,
+        keywordWeight: 0.5,
+        maxResults: 20,
+        scoreThreshold: 0.5,
+      }) as any,
+    });
+    // 清空 version 输入 → temp 为空串，校验回退读取 saved 值
+    fireEvent.change(valueInputs(container)[3], { target: { value: '' } });
+    fireEvent.click(switches()[0]);
+    await waitFor(() => {
+      expect(settingsMocks.updateSmartRoutingConfigBatch).toHaveBeenCalled();
+    });
+    const payload = (settingsMocks.updateSmartRoutingConfigBatch.mock.calls as any[][])[0][0] as any;
+    expect(payload.enabled).toBe(true);
+    expect(payload.azureOpenaiApiVersion).toBe('');
+  });
+
+  it('enable（azure 无编辑）：version diff 相等走 else 分支', async () => {
+    settingsMocks.updateSmartRoutingConfigBatch.mockResolvedValue(true);
+    renderSection({
+      smartRoutingConfig: savedConfig({
+        embeddingProvider: 'azure_openai',
+        azureOpenaiEndpoint: 'https://az',
+        azureOpenaiApiKey: 'az-key',
+        azureOpenaiApiVersion: 'v1',
+        azureOpenaiEmbeddingDeployment: 'dep',
+        azureOpenaiEmbeddingModel: 'embed',
+        vectorWeight: 0.5,
+        keywordWeight: 0.5,
+        maxResults: 20,
+        scoreThreshold: 0.5,
+      }) as any,
+    });
+    fireEvent.click(switches()[0]);
+    await waitFor(() => {
+      expect(settingsMocks.updateSmartRoutingConfigBatch).toHaveBeenCalled();
+    });
+    const payload = (settingsMocks.updateSmartRoutingConfigBatch.mock.calls as any[][])[0][0] as any;
+    expect(payload.azureOpenaiApiVersion).toBeUndefined();
+  });
+
+  it('enable 校验（翻译缺失）：dbUrl/azure/openai 缺失字段回退文案', async () => {
+    const keys = [
+      'settings.dbUrl',
+      'settings.azureOpenaiEndpoint',
+      'settings.azureOpenaiApiKey',
+      'settings.azureOpenaiApiVersion',
+      'settings.azureOpenaiEmbeddingDeployment',
+      'settings.llmProviderApiKey',
+      'settings.llmProviderBaseUrl',
+      'settings.embeddingModel',
+    ];
+    // dbUrl 缺失
+    keys.forEach((k) => emptyTKeys.add(k));
+    renderSection({ smartRoutingConfig: savedConfig({ dbUrl: '' }) as any });
+    fireEvent.click(switches()[0]);
+    await act(async () => {});
+    expect(toastMocks.showToast).toHaveBeenCalledWith('settings.smartRoutingValidationError');
+    cleanup();
+
+    // azure 四字段缺失
+    renderSection({
+      smartRoutingConfig: savedConfig({ embeddingProvider: 'azure_openai' }) as any,
+    });
+    fireEvent.click(switches()[0]);
+    await act(async () => {});
+    expect(toastMocks.showToast).toHaveBeenCalledWith('settings.smartRoutingValidationError');
+    cleanup();
+
+    // openai 三字段缺失
+    renderSection({
+      smartRoutingConfig: savedConfig({
+        dbUrl: 'postgres://db',
+        llmProviderApiKey: '',
+        llmProviderBaseUrl: '',
+        embeddingModel: '',
+      }) as any,
+    });
+    fireEvent.click(switches()[0]);
+    await act(async () => {});
+    expect(toastMocks.showToast).toHaveBeenCalledWith('settings.smartRoutingValidationError');
+  });
+
+  it('Save 无变更（翻译缺失）：noChanges 回退文案', async () => {
+    emptyTKeys.add('settings.noChanges');
+    const { container } = renderSection({
+      smartRoutingConfig: savedConfig({
+        azureOpenaiEndpoint: '',
+        azureOpenaiApiKey: '',
+        azureOpenaiApiVersion: '2024-02-15-preview',
+        azureOpenaiEmbeddingDeployment: '',
+        azureOpenaiEmbeddingModel: '',
+        vectorWeight: 0.5,
+        keywordWeight: 0.5,
+        maxResults: 20,
+        scoreThreshold: 0.5,
+        embeddingDimensions: null,
+        embeddingMaxTokens: null,
+        similarityThreshold: null,
+        fullSchemaTopN: null,
+        basePacingDelayMs: null,
+        toolDefinitionFields: ['title', 'annotations'],
+      }) as any,
+    });
+    const dbUrl = valueInputs(container)[0] as HTMLInputElement;
+    fireEvent.change(dbUrl, { target: { value: 'x' } });
+    fireEvent.change(dbUrl, { target: { value: 'postgres://db:5432/mcphub' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(toastMocks.showToast).toHaveBeenCalledWith('No changes to save', 'info');
+    });
+  });
+
+  it('翻译缺失：端点占位/复制提示/工作流/嵌入面板回退文案（web + 桌面）', () => {
+    const keys = [
+      'pages.dashboard.namePlaceholder',
+      'pages.dashboard.openapiNamePlaceholder',
+      'pages.dashboard.mcpConfigCopied',
+      'pages.dashboard.mcpConfigCopiedPlaceholder',
+      'pages.dashboard.mcpConfigCopiedWithAuth',
+      'settings.smartReindex',
+      'settings.smartRoutingWorkflow',
+      'settings.smartRoutingWorkflowDescription',
+      'settings.wfPrompt',
+      'settings.wfClient',
+      'settings.wfEmbedding',
+      'settings.wfLancedb',
+      'settings.wfTopk',
+      'settings.wfLlm',
+      'settings.embeddingProvider',
+      'settings.embeddingProviderPreset',
+      'settings.embeddingProviderPresetDescription',
+      'settings.embeddingProviderPresetOpenai',
+      'settings.embeddingProviderPresetOpenrouter',
+      'settings.embeddingProviderPresetSiliconflow',
+      'settings.embeddingProviderPresetGemini',
+      'settings.embeddingProviderPresetCustom',
+      'settings.embeddingDimensions',
+      'settings.embeddingDimensionsDescription',
+      'settings.embeddingDimensionsPlaceholder',
+      'settings.embeddingDimensionsApiPassthrough',
+      'settings.embeddingDimensionsApiPassthroughDescription',
+      'settings.basePacingDelayMsPlaceholder',
+      'settings.embeddingEncodingFormatAuto',
+      'settings.embeddingMaxTokensPlaceholder',
+      'settings.azureOpenaiEndpoint',
+      'settings.azureOpenaiEndpointPlaceholder',
+      'settings.azureOpenaiApiKey',
+      'settings.azureOpenaiApiKeyPlaceholder',
+      'settings.azureOpenaiApiVersion',
+      'settings.azureOpenaiApiVersionPlaceholder',
+      'settings.azureOpenaiEmbeddingDeployment',
+      'settings.azureOpenaiEmbeddingDeploymentPlaceholder',
+      'settings.azureOpenaiEmbeddingModel',
+      'settings.azureOpenaiEmbeddingModelDescription',
+      'settings.azureOpenaiEmbeddingModelPlaceholder',
+    ];
+    keys.forEach((k) => emptyTKeys.add(k));
+    // web：无鉴权 / 占位符鉴权 / 含鉴权三种复制提示
+    renderSection();
+    expect(screen.getByText('Prompt')).toBeTruthy();
+    expect(screen.getByText('Embedding Provider')).toBeTruthy();
+    expect(screen.getByText('Provider Preset')).toBeTruthy();
+    cleanup();
+    renderSection({
+      routingConfig: { enableBearerAuth: true, bearerAuthHeaderName: 'Authorization' } as any,
+      bearerKeys: [{ token: 'tok', enabled: true }] as any,
+    });
+    cleanup();
+    renderSection({
+      routingConfig: { enableBearerAuth: true, bearerAuthHeaderName: 'Authorization' } as any,
+      bearerKeys: [] as any[],
+    });
+    cleanup();
+
+    // azure 面板回退文案
+    renderSection({
+      smartRoutingConfig: savedConfig({
+        embeddingProvider: 'azure_openai',
+        azureOpenaiEndpoint: 'https://az',
+        azureOpenaiApiKey: 'k',
+        azureOpenaiApiVersion: 'v',
+        azureOpenaiEmbeddingDeployment: 'd',
+        azureOpenaiEmbeddingModel: 'm',
+      }) as any,
+    });
+    expect(screen.getByText('Azure OpenAI Endpoint')).toBeTruthy();
+    cleanup();
+
+    // 桌面：本地模式工作流回退文案
+    emptyTKeys.add('settings.smartRoutingWorkflowDescriptionLocal');
+    emptyTKeys.add('settings.srLocalModeTitle');
+    setupTauriEnv();
+    renderSection({ smartRoutingConfig: savedConfig({ enabled: true }) as any });
+    expect(screen.getByText('Workflow')).toBeTruthy();
+    expect(screen.getByText('hybrid · cosine')).toBeTruthy();
+    expect(screen.getByText('weight · threshold')).toBeTruthy();
+    expect(screen.getByText('relevant subset')).toBeTruthy();
+  });
+
+  it('tip 气泡：mouseleave 时 tip 已切到其他字段（v !== field 分支）', () => {
+    const { container } = renderSection();
+    const nameLabel = labelByText(container, 'name');
+    const descLabel = labelByText(container, 'description');
+    fireEvent.mouseEnter(nameLabel);
+    fireEvent.mouseEnter(descLabel);
+    fireEvent.mouseLeave(nameLabel);
+    expect(tipPopover('description — settings.fieldDescription')).toBeTruthy();
+    const titleLabel = labelByText(container, 'title');
+    const annLabel = labelByText(container, 'annotations');
+    fireEvent.mouseEnter(titleLabel);
+    fireEvent.mouseEnter(annLabel);
+    fireEvent.mouseLeave(titleLabel);
+    expect(tipPopover('annotations — settings.fieldAnnotations')).toBeTruthy();
+  });
+
+  it('桌面滑杆值为 0：parseFloat(...) || 0 回退分支', () => {
+    setupTauriEnv();
+    renderSection({ smartRoutingConfig: savedConfig({ enabled: true }) as any });
+    sliderValue.current = 0;
+    fireEvent.click(slider('settings.srVectorWeight'));
+    expect(
+      screen.getByTestId('sr-slider-settings.srVectorWeight').getAttribute('data-x'),
+    ).toBeNull();
+    fireEvent.click(slider('settings.srKeywordWeight'));
+    fireEvent.click(slider('settings.srScoreThreshold'));
   });
 });

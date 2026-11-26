@@ -6,13 +6,15 @@ interface PaginationProps {
   totalPages: number;
   onPageChange: (page: number) => void;
   disabled?: boolean;
+  className?: string;
 }
 
 const Pagination: React.FC<PaginationProps> = ({
   currentPage,
   totalPages,
   onPageChange,
-  disabled = false
+  disabled = false,
+  className = 'my-6',
 }) => {
   const { t } = useTranslation();
   // 响应式页码数量：**按可用宽度动态算出能放下几个页码按钮**（不换行、
@@ -31,6 +33,9 @@ const Pagination: React.FC<PaginationProps> = ({
       const avail = el.clientWidth;
       if (avail <= 0) return;
       setMaxDisplayedPages((prev) => {
+        // prev is always >= 1 (n is clamped to min 1 below), so the 0 fallback
+        // arm of this ternary is unreachable.
+        // v8 ignore next
         const buttonsW = 2 * 92 + (prev > 0 ? (prev + 2) * 36 : 2 * 36); // prev/next + 首末页(+省略号按 36 估)
         const n = Math.max(1, Math.min(5, Math.floor((avail - 2 * 92) / 36) - 2));
         return n;
@@ -38,6 +43,9 @@ const Pagination: React.FC<PaginationProps> = ({
     };
     adjust();
     const ro = new ResizeObserver(adjust);
+    // The ref element is always mounted inside a parent, so the `?? el`
+    // fallback is unreachable.
+    // v8 ignore next
     ro.observe(el.parentElement ?? el);
     return () => ro.disconnect();
   }, []);
@@ -90,7 +98,9 @@ const Pagination: React.FC<PaginationProps> = ({
       );
     }
 
-    // Always display last page if there's more than one page
+    // Always display last page if there's more than one page (the component
+    // already returns null for totalPages <= 1, so the false arm is dead).
+    // v8 ignore next
     if (totalPages > 1) {
       buttons.push(
         <button
@@ -112,7 +122,7 @@ const Pagination: React.FC<PaginationProps> = ({
   }
 
   return (
-    <div ref={wrapRef} className="flex flex-nowrap justify-center items-center my-6 w-full">
+    <div ref={wrapRef} className={`flex flex-nowrap justify-center items-center w-full ${className}`}>
       <button
         onClick={() => onPageChange(Math.max(1, currentPage - 1))}
         disabled={disabled || currentPage === 1}

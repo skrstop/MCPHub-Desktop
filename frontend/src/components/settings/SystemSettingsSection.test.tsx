@@ -203,3 +203,18 @@ describe('SystemSettingsSection', () => {
     expect((screen.getByLabelText('settings.dashboardName') as HTMLInputElement).disabled).toBe(false);
   });
 });
+
+describe('SystemSettingsSection 补充分支', () => {
+  it('保存失败且无 message 时回退使用 error 字段', async () => {
+    const user = userEvent.setup();
+    apiPutMock.mockResolvedValue({ success: false, error: 'err-field' } as never);
+    renderSection();
+    const input = screen.getByLabelText('settings.dashboardName') as HTMLInputElement;
+    await user.type(input, 'X');
+    await user.click(screen.getAllByRole('button', { name: 'common.save' })[0]);
+    await waitFor(() => {
+      expect(toastMocks.showToast).toHaveBeenCalledWith('settings.dashboardNameSaveFailed', 'error');
+    });
+    expect(brandingState.setDashboardName).not.toHaveBeenCalled();
+  });
+});

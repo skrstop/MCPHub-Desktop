@@ -15,7 +15,8 @@ export type SettingsSectionId =
   | 'password'
   | 'exportConfig'
   | 'mcpRouterConfig'
-  | 'toolResultCompressionConfig';
+  | 'toolResultCompressionConfig'
+  | 'dataCleanup';
 
 export interface SettingsSectionMeta {
   id: SettingsSectionId;
@@ -128,6 +129,16 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
     fallbackTitle: 'Tool Result Compression',
     icon: 'FileText',
     keywords: ['compression', 'tokens', 'compress', '压缩', '工具结果', 'token'],
+  },
+  {
+    id: 'dataCleanup',
+    titleKey: 'settings.dataCleanup.title',
+    fallbackTitle: 'Data Cleanup',
+    icon: 'Trash2',
+    keywords: [
+      'cleanup', 'clean', 'retention', 'logs', 'history', 'vacuum',
+      '清理', '数据清理', '保留天数', '日志清理', '历史清理',
+    ],
   },
 ];
 

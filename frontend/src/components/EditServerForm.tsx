@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Server } from '@/types';
+import { useGroupData } from '@/hooks/useGroupData';
 import { apiPut } from '../utils/fetchInterceptor';
 import ServerForm from './ServerForm';
 
@@ -12,9 +13,12 @@ interface EditServerFormProps {
 
 const EditServerForm = ({ server, onEdit, onCancel }: EditServerFormProps) => {
   const { t } = useTranslation();
+  const { triggerRefresh: refreshGroups } = useGroupData();
   const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSubmit = async (payload: any) => {
+    setIsSubmitting(true);
     try {
       setError(null);
       const encodedServerName = encodeURIComponent(server.name);
@@ -43,6 +47,9 @@ const EditServerForm = ({ server, onEdit, onCancel }: EditServerFormProps) => {
         return;
       }
 
+      if (isRenaming) {
+        refreshGroups();
+      }
       onEdit();
     } catch (err) {
       console.error('Error updating server:', err);
@@ -58,6 +65,8 @@ const EditServerForm = ({ server, onEdit, onCancel }: EditServerFormProps) => {
       } else {
         setError(t('errors.serverUpdate', { serverName: server.name }));
       }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -79,6 +88,8 @@ const EditServerForm = ({ server, onEdit, onCancel }: EditServerFormProps) => {
         initialData={server}
         modalTitle={t('server.editTitle', { serverName: server.name })}
         formError={error}
+        onClearFormError={() => setError(null)}
+        isSubmitting={isSubmitting}
       />
     </div>
   );

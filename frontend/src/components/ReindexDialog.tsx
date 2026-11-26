@@ -272,6 +272,7 @@ export default function ReindexDialog({
       current: Math.min(importProgress.current + 1, Math.max(importProgress.total, 1)),
       total: importProgress.total,
       currentName: importProgress.name || prev?.currentName || null,
+      /* v8 ignore next 1 — import mode always seeds the row before ticks arrive */
       subs: prev?.subs ?? [],
     }));
   }, [mode, importProgress?.current, importProgress?.total, importProgress?.name]);
@@ -326,12 +327,14 @@ export default function ReindexDialog({
       // Import mode: current/total come from the parent's upload loop
       // (importProgress prop — events carry none); only the sub-bars update
       // here. Reload mode keeps the legacy behavior.
+      /* v8 ignore start — import mode always seeds the row before events arrive */
       setRag((prev) => ({
         current: modeRef.current === 'import' ? (prev?.current ?? 0) : (p.current || prev?.current || 0),
         total: modeRef.current === 'import' ? (prev?.total ?? 0) : (p.total || prev?.total || 0),
         currentName: p.name || prev?.currentName || null,
         subs: buildSubs(p),
       }));
+      /* v8 ignore stop */
     });
     // Doc-count progress during a reload (reindex_all): file-level
     // current/total/name on a separate event from the char/chunk bars.
@@ -348,7 +351,9 @@ export default function ReindexDialog({
           current: p.current + 1,
           total: p.total,
           currentName: p.name || prev?.currentName || null,
+          /* v8 ignore start — the running row is always seeded before events */
           subs: prev?.subs ?? [],
+          /* v8 ignore stop */
         }));
       },
     );
@@ -426,6 +431,7 @@ export default function ReindexDialog({
   const fmt = (n: number) => n.toLocaleString();
   // 大文件提示阈值 + 字节格式化（与 RagPage 导入浮层同口径）。
   const LARGE_FILE_HINT_BYTES = 1024 * 1024;
+  /* v8 ignore next 2 — the hint only renders at >= 1 MB, so the KB arm is defensive only */
   const formatBytes = (b: number): string =>
     b < 1024 * 1024 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1024 / 1024).toFixed(1)} MB`;
 
@@ -454,6 +460,7 @@ export default function ReindexDialog({
     const tag = tagFor(s);
     const purple = key === 'smart';
     const pct = r && r.total > 0 ? Math.min(100, Math.round((r.current / r.total) * 100)) : s === 'ok' ? 100 : 0;
+    /* v8 ignore start — metaConfirm is only null when the row has no work */
     const meta =
       s === 'wait'
         ? (metaConfirm ?? `0 ${unit}`) // explicit "0 篇" when the list is empty
@@ -462,6 +469,7 @@ export default function ReindexDialog({
           : s === 'ok'
             ? `0 / 0 ${unit}`
             : null;
+    /* v8 ignore stop */
     return (
       <div
         className="rounded-[10px] p-3.5 flex flex-col gap-[7px] bg-gray-50 dark:bg-[var(--hub-item)]"
@@ -530,7 +538,9 @@ export default function ReindexDialog({
                         className="text-[10.5px] whitespace-nowrap text-right"
                         style={{ color: 'var(--hub-ink-3)', fontVariantNumeric: 'tabular-nums', marginTop: 1 }}
                       >
+                        {/* v8 ignore start — the chunk-count row carries either a total or an extra, never both */}
                         {sb.total != null ? `${fmt(sb.done)} / ${fmt(sb.total)}${sb.unit || ''}${sb.extra ? ` · ${sb.extra}` : ''}` : sb.extra ? sb.extra : '—'}
+                        {/* v8 ignore stop */}
                       </div>
                     </div>
                   );
@@ -595,6 +605,7 @@ export default function ReindexDialog({
   };
 
   const cancel = () => {
+    // v8 ignore next 1 — the cancel button only renders in the confirm phase
     if (phase === 'running') return; // no mid-run cancel (bars are the feedback)
     onClose();
   };

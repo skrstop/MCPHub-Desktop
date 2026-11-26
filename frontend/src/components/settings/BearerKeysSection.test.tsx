@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import '@/test/settingsTestSetup';
-import { toastMocks } from '@/test/settingsTestSetup';
+import { toastMocks, emptyTKeys } from '@/test/settingsTestSetup';
 import BearerKeysSection from './BearerKeysSection';
 
 import type { BearerKey, User } from '@/types';
@@ -370,5 +370,163 @@ describe('BearerKeysSection', () => {
       expect(props.refreshBearerKeys).toHaveBeenCalled();
     });
     confirmSpy.mockRestore();
+  });
+});
+
+describe('BearerKeysSection 补充分支', () => {
+  it('创建成功（exclude + 排除分组）：excludedGroups 提交', async () => {
+    const props = makeProps({
+      groupSearchFn: vi.fn(async () => ({ items: availableGroups, total: availableGroups.length })),
+    });
+    render(<BearerKeysSection {...props} />);
+    openAddForm();
+    fireEvent.change(screen.getByPlaceholderText('e.g. My API Key'), {
+      target: { value: 'My Key' },
+    });
+    chooseComboboxOption('settings.bearerKeyAccessType', 'settings.bearerKeyAccessExclude');
+    fireEvent.click(screen.getByText('settings.selectGroups'));
+    // exclude 模式的分组选择器走后端搜索（250ms 防抖）
+    fireEvent.click(await screen.findByText('G1', {}, { timeout: 3000 }));
+    fireEvent.click(screen.getByRole('button', { name: 'settings.addBearerKeyButton' }));
+    await waitFor(() => {
+      expect(props.createBearerKey).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accessType: 'exclude',
+          excludedGroups: ['g1'],
+        }),
+      );
+    });
+  });
+
+  it('行内更新返回 null：抛错且不刷新', async () => {
+    const props = makeProps({
+      bearerKeys: [makeKey()],
+      updateBearerKey: vi.fn(async () => null),
+    });
+    render(<BearerKeysSection {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'common.save' })[1]);
+    await waitFor(() => {
+      expect(props.updateBearerKey).toHaveBeenCalled();
+    });
+    expect(props.refreshBearerKeys).not.toHaveBeenCalled();
+  });
+});
+
+describe('BearerKeysSection 补充分支（翻译缺失回退）', () => {
+  const emptyKeys = [
+    'settings.bearerKeyNameRequired',
+    'settings.selectAtLeastOneGroup',
+    'settings.selectAtLeastOneServer',
+    'settings.selectAtLeastOneGroupOrServer',
+    'settings.selectAtLeastOneExcludedGroupOrServer',
+    'settings.bearerKeysSectionTitle',
+    'settings.enableBearerAuth',
+    'settings.enableBearerAuthDescription',
+    'settings.bearerKeysSectionDescription',
+    'common.search',
+    'settings.bearerKeyScopeFilter',
+    'settings.addBearerKey',
+    'settings.noBearerKeys',
+    'settings.bearerKeyName',
+    'settings.bearerKeyToken',
+    'settings.bearerKeyEnabled',
+    'settings.bearerKeyAccessType',
+    'common.actions',
+    'common.active',
+    'common.inactive',
+    'settings.bearerKeyAccessAll',
+    'settings.bearerKeyAccessGroups',
+    'settings.bearerKeyAccessServers',
+    'settings.bearerKeyAccessCustom',
+    'settings.bearerKeyAccessExclude',
+    'settings.bearerKeyAllowedGroups',
+    'settings.bearerKeyAllowedServers',
+    'settings.selectGroups',
+    'settings.selectServers',
+    'settings.bearerKeyExcludedGroups',
+    'settings.bearerKeyExcludedServers',
+    'common.cancel',
+    'settings.addBearerKeyButton',
+  ];
+
+  it('翻译缺失时渲染回退文案并触发校验回退提示', async () => {
+    emptyKeys.forEach((k) => emptyTKeys.add(k));
+    const props = makeProps({ bearerKeys: [makeKey({ enabled: false })] });
+    const { rerender, container } = render(<BearerKeysSection {...props} />);
+    expect(container.textContent.length).toBeGreaterThan(0);
+    expect(screen.getByText('Name')).toBeTruthy();
+    expect(screen.getByText('Token')).toBeTruthy();
+    expect(screen.getByText('Status')).toBeTruthy();
+    expect(screen.getByText('Access Scope')).toBeTruthy();
+    expect(screen.getByText('Actions')).toBeTruthy();
+    expect(screen.getByText('Inactive')).toBeTruthy();
+    expect(screen.getByPlaceholderText('Search...')).toBeTruthy();
+
+    // 空列表渲染
+    rerender(<BearerKeysSection {...makeProps()} />);
+
+    // 打开新增表单（按钮文案为回退值）
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add bearer key' })[0]);
+    expect(screen.getByText('Access scope')).toBeTruthy();
+    const createBtn = screen.getByRole('button', { name: 'Create Key' });
+    const combo = screen.getByRole('combobox', { name: 'Access scope' });
+    const pick = (i: number) => {
+      fireEvent.click(combo);
+      fireEvent.click(screen.getAllByRole('option')[i]);
+    };
+
+    // 名称必填回退提示
+    fireEvent.click(createBtn);
+    await waitFor(() => {
+      expect(toastMocks.showToast).toHaveBeenLastCalledWith('Name is required', 'error');
+    });
+    fireEvent.change(screen.getByPlaceholderText('e.g. My API Key'), {
+      target: { value: 'My Key' },
+    });
+
+    // 各模式空选择校验回退提示
+    const cases: [number, string][] = [
+      [1, 'Please select at least one group'],
+      [2, 'Please select at least one server'],
+      [3, 'Please select at least one group or server'],
+      [4, 'Please select at least one group or server to exclude'],
+    ];
+    for (const [opt, msg] of cases) {
+      pick(opt);
+      fireEvent.click(screen.getByRole('button', { name: 'Create Key' }));
+      await waitFor(() => {
+        expect(toastMocks.showToast).toHaveBeenLastCalledWith(msg, 'error');
+      });
+      expect(props.createBearerKey).not.toHaveBeenCalled();
+    }
+
+    // 新增表单禁用状态回退文案
+    fireEvent.click(screen.getAllByRole('switch')[1]);
+    expect(screen.getByText('Inactive')).toBeTruthy();
+
+    // custom / exclude 模式渲染双选择器回退文案
+    pick(3);
+    expect(screen.getByText('Allowed groups')).toBeTruthy();
+    expect(screen.getByText('Allowed servers')).toBeTruthy();
+    pick(4);
+    expect(screen.getByText('Excluded groups')).toBeTruthy();
+    expect(screen.getByText('Excluded servers')).toBeTruthy();
+    expect(screen.getByText('Cancel')).toBeTruthy();
+  });
+
+  it('翻译缺失时行内更新失败抛错使用回退文案', async () => {
+    emptyTKeys.add('errors.failedToUpdateBearerKey');
+    const props = makeProps({
+      bearerKeys: [makeKey()],
+      updateBearerKey: vi.fn(async () => null),
+    });
+    render(<BearerKeysSection {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'common.edit' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'common.save' })[1]);
+    await waitFor(() => {
+      expect(props.updateBearerKey).toHaveBeenCalled();
+    });
+    expect(props.refreshBearerKeys).not.toHaveBeenCalled();
   });
 });

@@ -97,6 +97,83 @@ describe('SmartRoutingSettingsDialog', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it('links the keyword weight and updates the vector weight complement', async () => {
+    render(
+      <SmartRoutingSettingsDialog
+        onClose={() => {}}
+        config={baseConfig}
+        onSave={vi.fn()}
+      />,
+    );
+    const [, keyword] = screen.getAllByRole('spinbutton');
+    fireEvent.change(keyword, { target: { value: '0.3' } });
+    await waitFor(() => {
+      expect((keyword as HTMLInputElement).value).toBe('0.30');
+      expect((screen.getAllByRole('spinbutton')[0] as HTMLInputElement).value).toBe('0.70');
+    });
+  });
+
+  it('updates maxResults and the score threshold from their inputs', async () => {
+    render(
+      <SmartRoutingSettingsDialog
+        onClose={() => {}}
+        config={baseConfig}
+        onSave={vi.fn()}
+      />,
+    );
+    const spins = screen.getAllByRole('spinbutton');
+    fireEvent.change(spins[2], { target: { value: '35' } });
+    fireEvent.change(spins[3], { target: { value: '0.9' } });
+    await waitFor(() => {
+      expect((spins[2] as HTMLInputElement).value).toBe('35');
+      expect((spins[3] as HTMLInputElement).value).toBe('0.90');
+    });
+  });
+
+  it('ignores non-numeric input in the number fields', async () => {
+    render(
+      <SmartRoutingSettingsDialog
+        onClose={() => {}}
+        config={baseConfig}
+        onSave={vi.fn()}
+      />,
+    );
+    const vector = screen.getAllByRole('spinbutton')[0];
+    fireEvent.change(vector, { target: { value: 'abc' } });
+    // value unchanged (NaN early return)
+    expect((vector as HTMLInputElement).value).toBe('0.50');
+  });
+
+  it('updates values via the range sliders', async () => {
+    render(
+      <SmartRoutingSettingsDialog
+        onClose={() => {}}
+        config={baseConfig}
+        onSave={vi.fn()}
+      />,
+    );
+    const ranges = screen.getAllByRole('slider');
+    fireEvent.change(ranges[0], { target: { value: '0.25' } });
+    await waitFor(() => {
+      expect((ranges[0] as HTMLInputElement).value).toBe('0.25');
+      expect((screen.getAllByRole('spinbutton')[1] as HTMLInputElement).value).toBe('0.75');
+    });
+    fireEvent.change(ranges[2], { target: { value: '80' } });
+    await waitFor(() => expect((ranges[2] as HTMLInputElement).value).toBe('80'));
+  });
+
+  it('falls back to the defaults for missing config fields', () => {
+    render(
+      <SmartRoutingSettingsDialog
+        onClose={() => {}}
+        config={{} as typeof baseConfig}
+        onSave={vi.fn()}
+      />,
+    );
+    const vals = screen.getAllByRole('spinbutton').map((n) => (n as HTMLInputElement).value);
+    expect(vals).toEqual(['0.50', '0.50', '20', '0.50']);
+  });
+
   it('clamps maxResults into [1, 200]', async () => {
     const user = userEvent.setup();
     const onSave = vi.fn().mockResolvedValue(true);

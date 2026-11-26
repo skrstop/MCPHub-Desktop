@@ -86,6 +86,7 @@ const SearchableSelect: React.FC<SearchableSelectProps> = ({
 
   const updateDropPos = useCallback(() => {
     const el = rootRef.current;
+    // v8 ignore next 1 — the ref is set for the lifetime of the mounted component
     if (!el) return;
     const r = el.getBoundingClientRect();
     const spaceBelow = window.innerHeight - r.bottom;

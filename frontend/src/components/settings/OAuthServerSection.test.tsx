@@ -4,7 +4,7 @@ import React from 'react';
 import { render, fireEvent, waitFor, screen, act, cleanup } from '@testing-library/react';
 import { afterEach } from 'vitest';
 import '@/test/settingsTestSetup';
-import { settingsMocks, toastMocks, setupTauriEnv } from '@/test/settingsTestSetup';
+import { settingsMocks, toastMocks, setupTauriEnv, emptyTKeys } from '@/test/settingsTestSetup';
 import OAuthServerSection from './OAuthServerSection';
 
 const fetchMocks = vi.hoisted(() => ({
@@ -514,5 +514,60 @@ describe('OAuthServerSection', () => {
       expect((s as HTMLButtonElement).disabled).toBe(true);
     });
     inputs(container).forEach((i) => expect(i.disabled).toBe(true));
+  });
+});
+
+describe('OAuthServerSection 补充分支', () => {
+  it('clients 接口无 data 字段时回退空列表', async () => {
+    setupTauriEnv();
+    fetchMocks.apiGet.mockResolvedValue({ success: true });
+    renderSection();
+    await waitFor(() => expect(fetchMocks.apiGet).toHaveBeenCalled());
+    expect(screen.getByText(/settings.oauthClientsEmpty/)).toBeTruthy();
+  });
+
+  it('clients 缺少 redirectUris 时回退空数组', async () => {
+    setupTauriEnv();
+    fetchMocks.apiGet.mockResolvedValue({
+      success: true,
+      data: [clientRow('c1', { redirectUris: undefined })],
+    });
+    renderSection();
+    await waitFor(() => expect(fetchMocks.apiGet).toHaveBeenCalled());
+    fireEvent.click(screen.getByText(/settings.oauthClientsViewList/));
+    await waitFor(() => {
+      expect(screen.getByText('client-c1')).toBeTruthy();
+    });
+  });
+
+  it('翻译缺失时非法数字提示使用回退文案', async () => {
+    emptyTKeys.add('settings.invalidNumberInput');
+    const { container } = renderSection();
+    const inputAt = (idx: number) => inputs(container)[idx];
+    const saveBtn = (idx: number) => saveButtons(container)[idx];
+    // 数字字段：空串与非法值
+    fireEvent.change(inputAt(0), { target: { value: '' } });
+    fireEvent.click(saveBtn(0));
+    await waitFor(() =>
+      expect(toastMocks.showToast).toHaveBeenLastCalledWith('Please enter a valid number', 'error'),
+    );
+    const callsBefore = toastMocks.showToast.mock.calls.length;
+    fireEvent.change(inputAt(1), { target: { value: '1.5' } });
+    fireEvent.click(saveBtn(1));
+    await waitFor(() =>
+      expect(toastMocks.showToast.mock.calls.length).toBeGreaterThan(callsBefore),
+    );
+    expect(toastMocks.showToast).toHaveBeenLastCalledWith('Please enter a valid number', 'error');
+    // clientTtl：空串与非法值
+    fireEvent.change(inputAt(5), { target: { value: '' } });
+    fireEvent.click(saveBtn(5));
+    await waitFor(() =>
+      expect(toastMocks.showToast).toHaveBeenLastCalledWith('Please enter a valid number', 'error'),
+    );
+    fireEvent.change(inputAt(5), { target: { value: '-1' } });
+    fireEvent.click(saveBtn(5));
+    await waitFor(() =>
+      expect(toastMocks.showToast).toHaveBeenLastCalledWith('Please enter a valid number', 'error'),
+    );
   });
 });

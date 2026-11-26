@@ -112,6 +112,82 @@ describe('DecisionSimulateDialog', () => {
     await waitFor(() => expect(screen.getByText('boom')).toBeTruthy());
   });
 
+  it('切换决策类型', () => {
+    render(<DecisionSimulateDialog onClose={() => {}} enabled={true} />);
+    const select = document.querySelector('select') as HTMLSelectElement;
+    expect(select.value).toBe('choice');
+    fireEvent.change(select, { target: { value: 'score' } });
+    expect(select.value).toBe('score');
+    expect(screen.getByText('pages.decision.type_score')).toBeTruthy();
+  });
+
+  it('预填 initial 数据（候选项不足时回退为两个空项）', () => {
+    render(
+      <DecisionSimulateDialog
+        onClose={() => {}}
+        enabled={true}
+        initial={{ decisionType: 'score', state: 's', question: 'q', options: ['A'] }}
+      />,
+    );
+    const inputs = screen.getAllByRole('textbox') as HTMLInputElement[];
+    // state/question prefilled + two empty option inputs (fewer than 2 options)
+    expect((inputs[0] as unknown as HTMLTextAreaElement).value).toBe('s');
+    expect(inputs[2].value).toBe('');
+    expect(inputs[3].value).toBe('');
+    const select = document.querySelector('select') as HTMLSelectElement;
+    expect(select.value).toBe('score');
+  });
+
+  it('非 Escape 按键不关闭弹框', () => {
+    const onClose = vi.fn();
+    render(<DecisionSimulateDialog onClose={onClose} enabled={true} />);
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('响应为空时展示占位结果', async () => {
+    decideMock.mockResolvedValue(null);
+    render(<DecisionSimulateDialog onClose={() => {}} enabled={true} />);
+    fill();
+    fireEvent.click(screen.getByText('pages.decision.simulateRun'));
+    await waitFor(() => expect(screen.getByText('pages.decision.resultTitle')).toBeTruthy());
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('非 Error 异常展示默认失败文案', async () => {
+    decideMock.mockRejectedValue('boom-string');
+    render(<DecisionSimulateDialog onClose={() => {}} enabled={true} />);
+    fill();
+    fireEvent.click(screen.getByText('pages.decision.simulateRun'));
+    await waitFor(() => expect(screen.getByText('pages.decision.simulateFailed')).toBeTruthy());
+  });
+
+  it('预填候选项不少于两个时直接使用', () => {
+    render(
+      <DecisionSimulateDialog
+        onClose={() => {}}
+        enabled={true}
+        initial={{ options: ['A', 'B', 'C'] }}
+      />,
+    );
+    const inputs = screen.getAllByRole('textbox') as HTMLInputElement[];
+    expect(inputs[2].value).toBe('A');
+    expect(inputs[3].value).toBe('B');
+    expect(inputs[4].value).toBe('C');
+  });
+
+  it('结果缺少 option/index 时回退到候选项列表与占位符', async () => {
+    decideMock.mockResolvedValue({ decisionType: 'choice', probabilities: [0.5], index: 1 });
+    render(<DecisionSimulateDialog onClose={() => {}} enabled={true} />);
+    fill();
+    fireEvent.click(screen.getByText('pages.decision.simulateRun'));
+    await waitFor(() => expect(screen.getByText('pages.decision.resultTitle')).toBeTruthy());
+    // selected falls back to ranOptions[index] -> '选项B'; score column shows '—'
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(1);
+    // out-of-range probability falls back to 0 -> '0.0%'
+    expect(screen.getAllByText(/0\.0%/).length).toBeGreaterThanOrEqual(1);
+  });
+
   it('决策支持未开启时显示提示', () => {
     render(<DecisionSimulateDialog onClose={() => {}} enabled={false} />);
     expect(screen.getByText('pages.decision.simulateDisabledHint')).toBeTruthy();

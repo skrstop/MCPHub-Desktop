@@ -151,3 +151,17 @@ describe('RouteConfigSection', () => {
     );
   });
 });
+
+describe('RouteConfigSection 补充分支', () => {
+  it('httpPort 缺失时草稿回退默认端口 23333', async () => {
+    const user = userEvent.setup();
+    renderComp({
+      routingConfig: { ...baseRoutingConfig, httpPort: undefined } as unknown as typeof baseRoutingConfig,
+    });
+    const port = screen.getByDisplayValue('23333');
+    await user.clear(port);
+    await user.type(port, '3000');
+    fireEvent.blur(port);
+    expect(baseProps.onRoutingConfigChange).toHaveBeenCalledWith('httpPort', 3000);
+  });
+});

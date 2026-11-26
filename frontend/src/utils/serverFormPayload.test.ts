@@ -1,0 +1,360 @@
+import { describe, expect, it } from 'vitest';
+import type { EnvVar, ServerFormData } from '../types';
+import { buildServerPayload } from './serverFormPayload';
+
+const envVars: EnvVar[] = [
+  { key: ' A ', value: '1' },
+  { key: '', value: 'dropped' },
+  { key: 'B', value: '2' },
+];
+
+const baseForm = {
+  name: ' my-server ',
+  description: '  ',
+  tags: [' t1 '],
+  options: {},
+} as unknown as ServerFormData;
+
+describe('buildServerPayload', () => {
+  it('builds a stdio payload with command/args/env', () => {
+    const form = {
+      ...baseForm,
+      command: ' npx ',
+      args: ['-y', 'x'],
+    } as ServerFormData;
+    const p = buildServerPayload({ formData: form, serverType: 'stdio', envVars, headerVars: [] });
+    expect(p.name).toBe('my-server');
+    expect(p.config).toMatchObject({
+      type: 'stdio',
+      description: '',
+      tags: ['t1'],
+      command: 'npx',
+      args: ['-y', 'x'],
+      env: { A: '1', B: '2' },
+    });
+  });
+
+  it('echoes numeric options and drops invalid ones', () => {
+    const form = {
+      ...baseForm,
+      command: 'x',
+      options: {
+        timeout: 5000,
+        resetTimeoutOnProgress: true,
+        maxTotalTimeout: 10000,
+      },
+    } as unknown as ServerFormData;
+    const p = buildServerPayload({ formData: form, serverType: 'stdio', envVars: [], headerVars: [] });
+    expect(p.config.options).toEqual({
+      timeout: 5000,
+      resetTimeoutOnProgress: true,
+      maxTotalTimeout: 10000,
+    });
+
+    const minimal = buildServerPayload({
+      formData: { ...baseForm, command: 'x', options: { timeout: Number.NaN } } as ServerFormData,
+      serverType: 'stdio',
+      envVars: [],
+      headerVars: [],
+    });
+    expect(minimal.config.options).toEqual({});
+  });
+
+  it('validates maxBufferSize', () => {
+    const form = {
+      ...baseForm,
+      command: 'x',
+      options: { maxBufferSize: 1024 },
+    } as unknown as ServerFormData;
+    const p = buildServerPayload({ formData: form, serverType: 'stdio', envVars: [], headerVars: [] });
+    expect(p.config.options).toEqual({ maxBufferSize: 1024 });
+
+    const bad = { ...baseForm, command: 'x', options: { maxBufferSize: 0 } } as unknown as ServerFormData;
+    expect(() =>
+      buildServerPayload({ formData: bad, serverType: 'stdio', envVars: [], headerVars: [] }),
+    ).toThrow('options.maxBufferSize must be a positive safe integer in bytes');
+
+    const unsafe = {
+      ...baseForm,
+      command: 'x',
+      options: { maxBufferSize: 1.5 },
+    } as unknown as ServerFormData;
+    expect(() =>
+      buildServerPayload({ formData: unsafe, serverType: 'stdio', envVars: [], headerVars: [] }),
+    ).toThrow();
+  });
+
+  it('builds an sse payload with keep-alive, oauth and passthrough headers', () => {
+    const form = {
+      ...baseForm,
+      url: ' http://a ',
+      passthroughHeaders: 'X-1, X-2,,',
+      keepAlive: { enabled: true, interval: 5000 },
+      oauth: {
+        clientId: ' c ',
+        clientSecret: ' s ',
+        scopes: 'a, b  c',
+        accessToken: 'at',
+        refreshToken: 'rt',
+        authorizationEndpoint: 'ae',
+        tokenEndpoint: 'te',
+        resource: 'r',
+        allowInsecureTokenEndpoint: true,
+        dynamicRegistration: { enabled: true },
+        revocationEndpoint: 'rev',
+        redirectUri: 'redir',
+      },
+      protocolNegotiation: 'auto',
+    } as unknown as ServerFormData;
+    const p = buildServerPayload({ formData: form, serverType: 'sse', envVars, headerVars: envVars });
+    expect(p.config).toMatchObject({
+      type: 'sse',
+      url: 'http://a',
+      env: { A: '1', B: '2' },
+      headers: { A: '1', B: '2' },
+      passthroughHeaders: ['X-1', 'X-2'],
+      enableKeepAlive: true,
+      keepAliveInterval: 5000,
+      protocolNegotiation: undefined,
+      oauth: {
+        clientId: 'c',
+        clientSecret: 's',
+        scopes: ['a', 'b', 'c'],
+        accessToken: 'at',
+        refreshToken: 'rt',
+        authorizationEndpoint: 'ae',
+        tokenEndpoint: 'te',
+        resource: 'r',
+        allowInsecureTokenEndpoint: true,
+        dynamicRegistration: { enabled: true },
+        revocationEndpoint: 'rev',
+        redirectUri: 'redir',
+      },
+    });
+  });
+
+  it('defaults keepAliveInterval and disables negotiation for sse', () => {
+    const form = {
+      ...baseForm,
+      url: 'http://a',
+      keepAlive: { enabled: true },
+    } as unknown as ServerFormData;
+    const p = buildServerPayload({ formData: form, serverType: 'sse', envVars: [], headerVars: [] });
+    expect(p.config.keepAliveInterval).toBe(60000);
+    expect(p.config.protocolNegotiation).toBeUndefined();
+    expect(p.config.enableKeepAlive).toBe(true);
+  });
+
+  it('keeps protocolNegotiation only for streamable-http', () => {
+    const form = {
+      ...baseForm,
+      url: 'http://a',
+      protocolNegotiation: 'legacy',
+    } as unknown as ServerFormData;
+    const p = buildServerPayload({
+      formData: form,
+      serverType: 'streamable-http',
+      envVars: [],
+      headerVars: [],
+    });
+    expect(p.config.protocolNegotiation).toBe('legacy');
+  });
+
+  it('builds an openapi payload with url / schema / security variants', () => {
+    const urlForm = {
+      ...baseForm,
+      openapi: {
+        version: '',
+        inputMode: 'url',
+        url: 'http://spec',
+        passthroughHeaders: 'A,B',
+        securityType: 'apiKey',
+        apiKeyName: 'k',
+        apiKeyIn: 'query',
+        apiKeyValue: 'v',
+      },
+    } as unknown as ServerFormData;
+    const p1 = buildServerPayload({ formData: urlForm, serverType: 'openapi', envVars: [], headerVars: envVars });
+    expect(p1.config.openapi).toEqual({
+      version: '3.1.0',
+      passthroughHeaders: ['A', 'B'],
+      url: 'http://spec',
+      security: { type: 'apiKey', apiKey: { name: 'k', in: 'query', value: 'v' } },
+    });
+    expect(p1.config.headers).toEqual({ A: '1', B: '2' });
+
+    const schemaForm = {
+      ...baseForm,
+      openapi: {
+        inputMode: 'schema',
+        schema: '{"openapi":"3.1.0"}',
+        securityType: 'http',
+        httpScheme: 'basic',
+        httpCredentials: 'c',
+      },
+    } as unknown as ServerFormData;
+    const p2 = buildServerPayload({ formData: schemaForm, serverType: 'openapi', envVars: [], headerVars: [] });
+    expect(p2.config.openapi!.schema).toEqual({ openapi: '3.1.0' });
+    expect(p2.config.openapi!.security).toEqual({
+      type: 'http',
+      http: { scheme: 'basic', credentials: 'c' },
+    });
+
+    const oauth2Form = {
+      ...baseForm,
+      openapi: { inputMode: 'url', securityType: 'oauth2', oauth2Token: 't' },
+    } as unknown as ServerFormData;
+    expect(
+      buildServerPayload({ formData: oauth2Form, serverType: 'openapi', envVars: [], headerVars: [] })
+        .config.openapi!.security,
+    ).toEqual({ type: 'oauth2', oauth2: { token: 't' } });
+
+    const oidcForm = {
+      ...baseForm,
+      openapi: { inputMode: 'url', securityType: 'openIdConnect', openIdConnectUrl: 'u', openIdConnectToken: 't' },
+    } as unknown as ServerFormData;
+    expect(
+      buildServerPayload({ formData: oidcForm, serverType: 'openapi', envVars: [], headerVars: [] })
+        .config.openapi!.security,
+    ).toEqual({ type: 'openIdConnect', openIdConnect: { url: 'u', token: 't' } });
+
+    const noneForm = {
+      ...baseForm,
+      openapi: { inputMode: 'url', securityType: 'none' },
+    } as unknown as ServerFormData;
+    expect(
+      buildServerPayload({ formData: noneForm, serverType: 'openapi', envVars: [], headerVars: [] })
+        .config.openapi!.security,
+    ).toBeUndefined();
+  });
+
+  it('throws on invalid schema JSON', () => {
+    const form = {
+      ...baseForm,
+      openapi: { inputMode: 'schema', schema: '{oops' },
+    } as unknown as ServerFormData;
+    expect(() =>
+      buildServerPayload({ formData: form, serverType: 'openapi', envVars: [], headerVars: [] }),
+    ).toThrow('Invalid JSON schema format');
+  });
+
+  it('handles perSessionClient and stdio start-on-demand scoping', () => {
+    const stdioOn = {
+      ...baseForm,
+      command: 'x',
+      perSessionClient: true,
+      startOnDemand: true,
+      idleTimeoutMs: 1000,
+    } as unknown as ServerFormData;
+    const p1 = buildServerPayload({ formData: stdioOn, serverType: 'stdio', envVars: [], headerVars: [] });
+    expect(p1.config.perSessionClient).toBe(true);
+    expect(p1.config.startOnDemand).toBe(true);
+    expect(p1.config.idleTimeoutMs).toBe(1000);
+
+    const stdioDefault = {
+      ...baseForm,
+      command: 'x',
+      startOnDemand: true,
+    } as unknown as ServerFormData;
+    const p2 = buildServerPayload({ formData: stdioDefault, serverType: 'stdio', envVars: [], headerVars: [] });
+    expect(p2.config.idleTimeoutMs).toBe(300000);
+
+    const sseForm = { ...baseForm, url: 'http://a', perSessionClient: true } as unknown as ServerFormData;
+    const p3 = buildServerPayload({ formData: sseForm, serverType: 'sse', envVars: [], headerVars: [] });
+    expect(p3.config.perSessionClient).toBe(true);
+    expect(p3.config.startOnDemand).toBeUndefined();
+
+    const openapiForm = {
+      ...baseForm,
+      openapi: { inputMode: 'url' },
+      perSessionClient: true,
+    } as unknown as ServerFormData;
+    const p4 = buildServerPayload({ formData: openapiForm, serverType: 'openapi', envVars: [], headerVars: [] });
+    expect(p4.config.perSessionClient).toBeUndefined();
+  });
+
+  it('round-trips the proxy config', () => {
+    const form = { ...baseForm, command: 'x', proxy: { enabled: true } } as unknown as ServerFormData;
+    const p = buildServerPayload({ formData: form, serverType: 'stdio', envVars: [], headerVars: [] });
+    expect(p.config.proxy).toEqual({ enabled: true });
+  });
+});
+
+describe('buildServerPayload: sparse field fallbacks', () => {
+  it('emits only the provided oauth fields', () => {
+    const form = {
+      ...baseForm,
+      url: 'http://a',
+      oauth: { clientId: 'c', scopes: ' , ', allowInsecureTokenEndpoint: false },
+    } as unknown as ServerFormData;
+    const p = buildServerPayload({ formData: form, serverType: 'sse', envVars: [], headerVars: [] });
+    expect(p.config.oauth).toEqual({ clientId: 'c', allowInsecureTokenEndpoint: false });
+  });
+
+  it('defaults openapi version/passthroughHeaders and security sub-fields', () => {
+    const form = {
+      ...baseForm,
+      openapi: { inputMode: 'schema', schema: '{"a":1}', securityType: 'apiKey' },
+    } as unknown as ServerFormData;
+    const p = buildServerPayload({ formData: form, serverType: 'openapi', envVars: [], headerVars: [] });
+    expect(p.config.openapi).toEqual({
+      version: '3.1.0',
+      passthroughHeaders: [],
+      schema: { a: 1 },
+      security: { type: 'apiKey', apiKey: { name: '', in: 'header', value: '' } },
+    });
+
+    const httpForm = {
+      ...baseForm,
+      openapi: { inputMode: 'url', securityType: 'http' },
+    } as unknown as ServerFormData;
+    expect(
+      buildServerPayload({ formData: httpForm, serverType: 'openapi', envVars: [], headerVars: [] })
+        .config.openapi!.security,
+    ).toEqual({ type: 'http', http: { scheme: 'bearer', credentials: '' } });
+
+    const oauth2Form = {
+      ...baseForm,
+      openapi: { inputMode: 'url', securityType: 'oauth2' },
+    } as unknown as ServerFormData;
+    expect(
+      buildServerPayload({ formData: oauth2Form, serverType: 'openapi', envVars: [], headerVars: [] })
+        .config.openapi!.security,
+    ).toEqual({ type: 'oauth2', oauth2: { token: '' } });
+
+    const oidcForm = {
+      ...baseForm,
+      openapi: { inputMode: 'url', securityType: 'openIdConnect' },
+    } as unknown as ServerFormData;
+    expect(
+      buildServerPayload({ formData: oidcForm, serverType: 'openapi', envVars: [], headerVars: [] })
+        .config.openapi!.security,
+    ).toEqual({
+      type: 'openIdConnect',
+      openIdConnect: { url: '', token: '' },
+    });
+  });
+
+  it('emits an empty oauth object when nothing is set', () => {
+    const form = { ...baseForm, url: 'http://a', oauth: {} } as unknown as ServerFormData;
+    const p = buildServerPayload({ formData: form, serverType: 'sse', envVars: [], headerVars: [] });
+    expect(p.config.oauth).toEqual({});
+  });
+
+  it('skips the openapi schema block when inputMode is schema without schema', () => {
+    const form = {
+      ...baseForm,
+      openapi: { inputMode: 'schema' },
+    } as unknown as ServerFormData;
+    const p = buildServerPayload({ formData: form, serverType: 'openapi', envVars: [], headerVars: [] });
+    expect(p.config.openapi).toEqual({ version: '3.1.0', passthroughHeaders: [] });
+    expect(p.config.openapi!.url).toBeUndefined();
+    expect(p.config.openapi!.schema).toBeUndefined();
+  });
+
+  it('skips absent optional option fields', () => {
+    const form = { ...baseForm, command: 'x' } as ServerFormData;
+    const p = buildServerPayload({ formData: form, serverType: 'stdio', envVars: [], headerVars: [] });
+    expect(p.config.options).toEqual({});
+  });
+});

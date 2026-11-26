@@ -54,6 +54,7 @@ const KNOWN_KEYS = new Set<keyof ServerConfig | string>([
  * Parse server type from string, handling various formats
  */
 function parseServerType(typeStr: string | undefined): NonNullable<ServerConfig['type']> {
+  // v8 ignore next: all call sites pass a non-empty detected type
   if (!typeStr) return 'stdio';
 
   const normalized = typeStr

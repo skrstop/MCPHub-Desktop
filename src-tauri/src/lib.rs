@@ -433,17 +433,46 @@ pub fn run() {
                         let _ = services::log_service::run_cleanup_with_summary().await;
                         // OAuth provider: drop expired codes/tokens opportunistically.
                         services::oauth_provider::cleanup_expired().await;
-                        // Decision-support request history: same 15-day
-                        // retention as the activity log. A failure must be
+                        // Decision-support request history: retention days
+                        // configurable via dataCleanup.decisionHistoryRetentionDays
+                        // (Data Cleanup settings; default 15). A failure must be
                         // visible — a silently dropped prune means rows pile
                         // up forever with no signal.
-                        if let Err(e) = services::decision_service::cleanup_history(15).await {
+                        let decision_days = crate::services::config_service::get()
+                            .await
+                            .ok()
+                            .and_then(|c| {
+                                c.get("dataCleanup")
+                                    .and_then(|d| d.get("decisionHistoryRetentionDays"))
+                                    .and_then(|v| v.as_i64())
+                            })
+                            .map(|d| d.clamp(1, 3650))
+                            .unwrap_or(15);
+                        if let Err(e) = services::decision_service::cleanup_history(decision_days).await {
                             services::app_logger::log_to_db(
                                 "warn",
                                 &format!("decision history cleanup failed: {e}"),
                             );
                         }
-                        tokio::time::sleep(std::time::Duration::from_secs(6 * 60 * 60)).await;
+                        // Cleanup interval is also configurable
+                        // (dataCleanup.cleanupIntervalHours, Data Cleanup
+                        // settings; default 6h). Re-read each cycle so a
+                        // changed value applies on the next sleep without
+                        // restarting the app; clamped to [1h, 7d].
+                        let interval_hours = crate::services::config_service::get()
+                            .await
+                            .ok()
+                            .and_then(|c| {
+                                c.get("dataCleanup")
+                                    .and_then(|d| d.get("cleanupIntervalHours"))
+                                    .and_then(|v| v.as_i64())
+                            })
+                            .map(|h| h.clamp(1, 168))
+                            .unwrap_or(6);
+                        tokio::time::sleep(std::time::Duration::from_secs(
+                            (interval_hours as u64) * 60 * 60,
+                        ))
+                        .await;
                     }
                 });
             });

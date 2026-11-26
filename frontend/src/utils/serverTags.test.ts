@@ -82,3 +82,20 @@ describe('serverTags', () => {
     expect(SERVER_TAG_MAX_LENGTH).toBe(64);
   });
 });
+
+describe('buildTagFilterOptions fallback branches', () => {
+  it('does not append a duplicate option when the selected tag is still visible', () => {
+    const visible = [server('a', ['x'])];
+    expect(buildTagFilterOptions(visible, visible, 'x')).toEqual([
+      { value: 'x', label: 'x', count: 1 },
+    ]);
+  });
+
+  it('falls back to the raw selected key when the tag is unknown in allServers', () => {
+    const visible = [server('a', ['x'])];
+    expect(buildTagFilterOptions(visible, [server('b', ['other'])], 'ghost')).toEqual([
+      { value: 'x', label: 'x', count: 1 },
+      { value: 'ghost', label: 'ghost', count: 0 },
+    ]);
+  });
+});

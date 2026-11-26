@@ -60,9 +60,12 @@ export const loadRuntimeConfig = async (): Promise<RuntimeConfig> => {
       // Try root config
       '/config',
       // Try with potential base paths
+      // v8 ignore start: browser pathnames always contain a leading '/',
+      // so the fallback literal below is unreachable outside tests.
       ...(currentPath.includes('/')
         ? [currentPath.split('/')[1] ? `/${currentPath.split('/')[1]}/config` : '/config']
         : ['/config']),
+      // v8 ignore stop
     ];
 
     for (const configPath of possibleConfigPaths) {

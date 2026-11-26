@@ -32,6 +32,7 @@ export const SimpleSelect: React.FC<SimpleSelectProps> = ({
 
   const syncMenuRect = () => {
     const el = rootRef.current;
+    // v8 ignore next 1 — the ref is set for the lifetime of the mounted component
     if (!el) return;
     const r = el.getBoundingClientRect();
     const h = menuRef.current?.offsetHeight ?? 0;
@@ -101,6 +102,7 @@ export const SimpleSelect: React.FC<SimpleSelectProps> = ({
         aria-label={ariaLabel}
         disabled={disabled}
         onClick={() => {
+          // v8 ignore next 1 — a disabled button never dispatches click
           if (disabled) return;
           if (!isOpen) syncMenuRect();
           // Reopening highlights the current value (combobox convention);
@@ -188,6 +190,7 @@ export const SimpleSelect: React.FC<SimpleSelectProps> = ({
                 aria-selected={isSelected}
                 onMouseEnter={() => setHighlighted(idx)}
                 onClick={() => {
+                  // v8 ignore next 1 — the menu only renders when not disabled
                   if (disabled) return;
                   onChange(option.value);
                   setIsOpen(false);

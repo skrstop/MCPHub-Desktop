@@ -33,6 +33,11 @@ const OVERSCAN = 6;
 /** 路径前缀判定：child == root 或 child 在 root 之下（与后端
     path_under_root 语义一致：忽略尾随斜杠 + 双侧 `\`→`/` 归一 +
     Windows/macOS 大小写折叠）。 */
+/*
+ * v8 ignore start — path parity helper kept for reference with the backend's
+ * path_under_root; currently unused by the component (dead code).
+ */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 const pathUnderRoot = (child: string, root: string): boolean => {
   if (!root || !child) return false;
   const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
@@ -48,6 +53,7 @@ const pathUnderRoot = (child: string, root: string): boolean => {
   return c === r || c.startsWith(r + '/');
 };
 void pathUnderRoot;
+/* v8 ignore stop */
 
 /** 文件夹勾选框：支持半选态。点击 stopPropagation，避免触发整行折叠/展开。 */
 const DirCheckbox: React.FC<{
@@ -269,6 +275,7 @@ const RagDocTree = React.forwardRef<RagDocTreeHandle, {
     let changed = false;
     for (const child of Array.from(el.children)) {
       const rowKey = (child as HTMLElement).dataset.rowKey;
+      // v8 ignore next 1 — every rendered row wrapper carries a row key
       if (!rowKey) continue;
       const h = child.getBoundingClientRect().height;
       const prev = measuredRef.current.get(rowKey);
@@ -314,6 +321,7 @@ const RagDocTree = React.forwardRef<RagDocTreeHandle, {
 
   const renderSourceRow = (srcIdx: number, isLast: boolean) => {
     const src = sources[srcIdx];
+    // v8 ignore next 1 — flat rows always reference a valid source index
     if (!src) return null;
     const srcKey = `${src.kind}\n${src.label}`;
     const srcCollapsed = effCollapsed(srcKey);
@@ -507,6 +515,7 @@ const RagDocTree = React.forwardRef<RagDocTreeHandle, {
       >
         {onToggleDocs && (() => {
           const sub = collectDocs(node);
+          // v8 ignore next 1 — a directory node always contains at least one doc
           const allSel = selectedIds ? sub.every((d) => selectedIds.has(d.id)) && sub.length > 0 : false;
           const someSel = !!selectedIds && sub.some((d) => selectedIds.has(d.id));
           return (

@@ -50,6 +50,7 @@ const ExportConfigSection: React.FC<ExportConfigSectionProps> = ({
   }, [expanded]);
 
   const handleCopyConfig = async () => {
+    // v8 ignore next 1 — the copy button is disabled while the JSON is empty
     if (!mcpSettingsJson) return;
 
     try {
@@ -85,6 +86,7 @@ const ExportConfigSection: React.FC<ExportConfigSectionProps> = ({
   };
 
   const handleDownloadConfig = async () => {
+    // v8 ignore next 1 — the download button is disabled while the JSON is empty
     if (!mcpSettingsJson) return;
 
     // The Tauri webview cannot perform programmatic blob-URL downloads the way

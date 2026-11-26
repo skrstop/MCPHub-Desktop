@@ -125,6 +125,8 @@ export const buildFlatRows = (
       }
       for (const n of nodes) {
         if (n.doc) continue;
+        /* v8 ignore next 1 — walk 仅以非空 path 递归调用（顶层传 n.name，深层传
+         * `path/name` 拼接结果），`path` 恒为真值，`: n.name` 分支不可达（防御式代码）。 */
         const dirPath = path ? `${path}/${n.name}` : n.name;
         if (pushDir(n, dirPath, indent)) walk(n.children, dirPath, indent + 14);
       }

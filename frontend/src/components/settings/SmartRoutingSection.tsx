@@ -370,14 +370,18 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
         }
       } else {
         // Get current LLM provider config values with explicit type checking and trim
+        /* v8 ignore next 3 — tempSmartRoutingConfig 各字段在 useState 初始化与重建
+         * effect 中均为字符串，typeof 恒为 'string'，else 分支为防御式死代码。 */
         const currentLlmProviderApiKey = (typeof tempSmartRoutingConfig.llmProviderApiKey === 'string'
           ? tempSmartRoutingConfig.llmProviderApiKey
           : smartRoutingConfig.llmProviderApiKey || ''
         ).trim();
+        /* v8 ignore next 3 — 同上：temp 恒为字符串，else 分支不可达。 */
         const currentLlmProviderBaseUrl = (typeof tempSmartRoutingConfig.llmProviderBaseUrl === 'string'
           ? tempSmartRoutingConfig.llmProviderBaseUrl
           : smartRoutingConfig.llmProviderBaseUrl || ''
         ).trim();
+        /* v8 ignore next 3 — 同上：temp 恒为字符串，else 分支不可达。 */
         const currentEmbeddingModel = (typeof tempSmartRoutingConfig.embeddingModel === 'string'
           ? tempSmartRoutingConfig.embeddingModel
           : smartRoutingConfig.embeddingModel || ''

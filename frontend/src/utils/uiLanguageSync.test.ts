@@ -21,6 +21,9 @@ vi.mock('@/utils/fetchInterceptor', () => ({
 }));
 
 import { initUiLanguageSync } from './uiLanguageSync';
+import i18nModule from '@/i18n';
+
+const listenersI18n = i18nModule;
 
 beforeEach(() => {
   apiPutMock.mockReset();
@@ -56,5 +59,21 @@ describe('initUiLanguageSync', () => {
     initUiLanguageSync();
     // The initial sync must not produce an unhandled rejection.
     await Promise.resolve();
+  });
+});
+
+describe('initUiLanguageSync fallbacks', () => {
+  it('falls back to "en" when the language is empty', () => {
+    const i18nMock = listenersI18n as unknown as { language: string };
+    i18nMock.language = '';
+    initUiLanguageSync();
+    expect(apiPutMock).toHaveBeenCalledWith('system-config', {
+      mcp: { uiLanguage: 'en' },
+    });
+    listeners['languageChanged']('');
+    expect(apiPutMock).toHaveBeenLastCalledWith('system-config', {
+      mcp: { uiLanguage: 'en' },
+    });
+    i18nMock.language = 'zh-CN';
   });
 });

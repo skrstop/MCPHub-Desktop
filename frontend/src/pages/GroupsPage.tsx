@@ -22,7 +22,7 @@ const GroupsPage: React.FC = () => {
     setError: setGroupError,
     deleteGroup,
     triggerRefresh,
-  } = useGroupData();
+  } = useGroupData({ refreshOnMount: true });
   const { allServers } = useServerData({ refreshOnMount: true });
   // Memoized: see ServersPage — per-render re-serialization is O(full catalog).
   const costRevision = useMemo(

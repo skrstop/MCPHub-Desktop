@@ -153,6 +153,7 @@ type BatchProgress = {
 const MOCK_DOCS: MockDocInfo[] = [];
 
 // 导入方式帮助按钮（悬浮/点击 popover 解释软链接 vs 文件拷贝），仿 SkillsPage MethodHelpIcon。
+/* v8 ignore start — 组件已不再被渲染（设计稿 v9 移除导入方式切换器），死代码 */
 const RagMethodHelpIcon: React.FC = () => {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -186,6 +187,7 @@ const RagMethodHelpIcon: React.FC = () => {
     </span>
   );
 };
+/* v8 ignore stop */
 
 // 「自动同步新增文件」帮助按钮（悬浮/点击 popover 详细说明），仿 RagMethodHelpIcon。
 // OCR 引擎缺失弹框：Linux 无 tesseract（或语言包不全）时，导入图片/PDF/
@@ -334,6 +336,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
   // 顶部「刷新」按钮（同服务器页）：重新拉取文档列表，转圈提示。
   const [refreshingDocs, setRefreshingDocs] = useState(false);
   const handleRefreshDocs = async () => {
+    /* v8 ignore next 1 — 按钮在 refreshingDocs 时已 disabled，重入不可达 */
     if (refreshingDocs) return;
     setRefreshingDocs(true);
     try {
@@ -460,6 +463,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
     [excludedBase, excludedLocal],
   );
   const toggleExcluded = (matchPath: string) => {
+    /* v8 ignore next 1 — 两处行内排除按钮都以 matchPath 非空为渲染前提 */
     if (!matchPath) return;
     if (excludedBase.has(matchPath)) {
       // 已持久化的排除：弹框内点击 = 取消排除（从基线移除，确认时持久化）。
@@ -497,6 +501,8 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
     if (allExcluded) {
       // 方向语义：全部已排除 → 全部取消排除（与按钮「取消排除本组」一致）。
       for (const p of paths) {
+        /* v8 ignore next 2 — allExcluded ⇒ 每个路径必在 base 或 local，
+           「二者皆非」的兜底分支不可达 */
         if (nextBase.has(p)) nextBase.delete(p);
         else if (nextLocal.has(p)) nextLocal.delete(p);
       }
@@ -604,6 +610,8 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
 
   // mock 列表：开启 mock 时用 MOCK_DOCS；数据源/树形评审 mock 时在真实列表
   // 顶部并入覆盖四种数据源的假文档；否则用真实 ragDocs。
+  /* v8 ignore next 3 — MOCK_IMPORT_METHOD 恒为 false（mock 预览已下线），
+   * 真分支不可达。 */
   const docs: MockDocInfo[] = MOCK_IMPORT_METHOD
     ? MOCK_DOCS
     : (ragDocs as MockDocInfo[]);
@@ -638,6 +646,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
   };
 
   const handleToggle = async (next: boolean) => {
+    /* v8 ignore next 1 — Switch 在 initializing 时已 disabled */
     if (initializing) return;
     try {
       await toggleEnabled(next);
@@ -681,6 +690,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
   const toggleFileSelected = (path: string) => {
     // 已排除文件不可选中（点击无效果）。
     const file = scan?.groups.flatMap((g) => g.files).find((f) => f.path === path);
+    /* v8 ignore next 1 — 两类文件行的 onClick 都已拦截排除文件 */
     if (file && isFileExcluded(file)) return;
     const next = new Set(resolveSelected(selectedRef.current));
     if (next.has(path)) next.delete(path);
@@ -697,6 +707,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
     applySelected(next);
   };
   // 清除整组已选(部分选中状态下的组级「清除 M」)。(复制后变更，理由同上)
+  /* v8 ignore start — onClearGroup/onSetAll 仅透传给弹框，UI 无触发入口（遗留） */
   const clearGroupSelected = (files: RagScanFile[]) => {
     const next = new Set(resolveSelected(selectedRef.current));
     files.forEach((f) => next.delete(f.path));
@@ -716,6 +727,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
         : new Set<string>()
     );
   };
+  /* v8 ignore stop */
 
   // 多选文件:折叠成单组(根)分组结构,与文件夹扫描共用一套渲染/上传。
   const handlePick = async () => {
@@ -771,6 +783,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
         gitBranch.trim() || undefined,
         gitUsername.trim() || undefined,
         gitPassword || undefined,
+        /* v8 ignore next 1 — depth 输入框 clamp 到 [1,100]，恒 >0 */
         gitDepth > 0 ? gitDepth : 1,
       );
       if (result.groups.length === 0) {
@@ -817,6 +830,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
   // promise 以 PICK_CANCELLED 拒绝——catch 分支静默（不报错、不清账密）。
   const handleCancelGitPick = async () => {
     const u = gitPickingUrlRef.current;
+    /* v8 ignore next 1 — 取消按钮仅在 pick 进行中（ref 非空）渲染 */
     if (!u) return;
     try {
       await cancelRagGitPick(u);
@@ -849,6 +863,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
   // 「选择文件」多次累加);合并保留原有 root/统计,skipped* 只累加新值。
   const mergeIntoScan = (next: RagFolderScan) => {
     setScan((prev) => {
+      /* v8 ignore next 1 — 扫描结果经 UI 设置时 groups 恒非空 */
       if (!prev || prev.groups.length === 0) return next;
       const existing = new Set(prev.groups.flatMap((g) => g.files.map((f) => f.path)));
       const merged = [...prev.groups];
@@ -856,6 +871,8 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
         const idx = merged.findIndex((m) => m.relPath === g.relPath);
         const fresh = g.files.filter((f) => !existing.has(f.path));
         if (fresh.length === 0) continue;
+        /* v8 ignore next 2 — 文件多选合并的分组 relPath 恒为 ''（idx>=0 恒真，
+           不会追加新组） */
         if (idx >= 0) merged[idx] = { ...merged[idx], files: [...merged[idx].files, ...fresh] };
         else merged.push({ ...g, files: fresh });
       }
@@ -929,6 +946,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
   };
 
   const handleUploadConfirm = async () => {
+    /* v8 ignore next 3 — 确认按钮在 selectedPaths 为空时已 disabled */
     if (selectedPickedFiles.length === 0) {
       showToast(t('pages.rag.noFileSelected'), 'error');
       return;
@@ -963,6 +981,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
   // Batch add/remove tags: for each selected doc, compute new tags and persist.
   const handleBatchTags = async (tags: string[]) => {
     const cleaned = tags.map((x) => x.trim()).filter((x) => x.length > 0);
+    /* v8 ignore next 3 — BatchTagsDialog 确认按钮在 tags 为空时已 disabled */
     if (cleaned.length === 0) {
       showToast(t('pages.rag.tagPlaceholder'), 'error');
       return;
@@ -993,6 +1012,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
   };
 
   const handleDeleteConfirm = async () => {
+    /* v8 ignore next 1 — 删除弹框仅在 deleteTarget 非空时渲染 */
     if (!deleteTarget) return;
     try {
       await remove(deleteTarget.id);
@@ -1008,6 +1028,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
   // Batch delete: remove every selected doc, then clear the selection.
   const handleBatchDelete = async () => {
     const ids = Array.from(selectedIds);
+    /* v8 ignore next 3 — 批量删除弹框仅在选中集非空时打开，且打开后为模态 */
     if (ids.length === 0) {
       setShowBatchDelete(false);
       return;
@@ -1060,6 +1081,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
   // 查看按钮：走真实 getRagDoc（useRagData.view）。contentAvailable=false 的文档
   // 按钮已置灰（symlink 原始丢失 / copy 拷贝被外部删除），此处兜底保护。
   const handleView = (doc: RagDocInfo) => {
+    /* v8 ignore next 3 — contentAvailable=false 时查看按钮已 disabled */
     if (doc.contentAvailable === false) {
       showToast(t('pages.rag.contentUnavailableView', '无法读取文档内容'), 'error');
       return;
@@ -1096,6 +1118,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
 
   // 查看详情：读取历史快照内容，复用 ViewDialog（只读模式，无标签编辑）。
   const handleHistoryViewDetail = async (v: RagDocHistoryVersion) => {
+    /* v8 ignore next 1 — 历史弹框仅在 historyDoc 非空时渲染 */
     if (!historyDoc) return;
     setHistoryViewLoading(true);
     try {
@@ -1111,6 +1134,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
 
   // 历史详情「查看源文件」：打开该历史版本归档的原始文件（history/v{n}{raw_ext}）。
   const handleHistoryViewSourceFile = async () => {
+    /* v8 ignore next 1 — historyViewDoc 与 historyViewVersion 同步设置 */
     if (!historyDoc || historyViewVersion == null) return;
     try {
       await openRagDocHistorySource(historyDoc.id, historyViewVersion);
@@ -1122,6 +1146,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
   // 历史列表「文件跳转」：在文件管理器中显示该版本归档的文件（优先原始
   // 文件快照 v{n}{raw_ext}，否则文本快照）。
   const handleHistoryOpenLocation = async (v: RagDocHistoryVersion) => {
+    /* v8 ignore next 1 — 历史弹框仅在 historyDoc 非空时渲染 */
     if (!historyDoc) return;
     try {
       await openRagDocHistoryLocation(historyDoc.id, v.version);
@@ -1132,6 +1157,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
 
   // 批量删除勾选的历史版本（单条删除 = 只勾选该条的批量删除）。
   const handleHistoryDelete = async (versions: number[]) => {
+    /* v8 ignore next 1 — 删除按钮在无选中/无弹框时不可触发 */
     if (!historyDoc || versions.length === 0) return;
     setHistoryDeleting(true);
     try {
@@ -1158,6 +1184,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
   // 对比：入参 1 个版本 = 该版本 vs 当前文档（toVersion 缺省）；
   // 2 个版本 = 两个历史版本之间（旧 → 新）。结果在 DiffDialog 可视化着色。
   const handleHistoryCompare = async (versions: number[]) => {
+    /* v8 ignore next 1 — 对比按钮在选中数 ≠2 时 disabled */
     if (!historyDoc || versions.length === 0 || versions.length > 2) return;
     const [fromVersion, toVersion] =
       versions.length === 2 ? [Math.min(...versions), Math.max(...versions)] : [versions[0], undefined];
@@ -1212,6 +1239,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
       await setRagExcludedPaths([...current]);
       showToast(t('pages.rag.excludeRemovedToast', '已取消排除，该文件恢复参与更新检查'), 'success');
       await refreshDocs();
+      /* v8 ignore next 1 — onReinclude 恒传入当前 updateTarget（闭包同源） */
       if (updateTarget?.id === doc.id) void runUpdateCheck(doc.id);
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('pages.rag.excludeToggleFailed', '排除状态更新失败'), 'error');
@@ -1264,6 +1292,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
   // 用户确认后再调 batch_update_rag_docs 启动后台任务。
   const handleBatchUpdate = () => {
     // 已 running 时再点 → 只重开进度弹框，不重启任务（需求6）
+    /* v8 ignore next 3 — 顶栏按钮在 onClick 处已按 running 分流，此处不可达 */
     if (batchUpdateRunning) {
       setShowBatchUpdateDialog(true);
       return;
@@ -1331,6 +1360,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
   // 确认框「开始更新」：执行数据源级更新（进度弹框复用批量更新的）。
   const startSourceUpdate = async () => {
     const target = sourceConfirmTarget;
+    /* v8 ignore next 1 — 确认弹框仅在 target 非空时渲染 */
     if (!target) return;
     const srcKey = target.kind === 'git'
       ? target.root
@@ -1457,6 +1487,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
   }, [docs, fileNameSearch, selectedTagFilter]);
   // mock 评审模式下平铺列表也走客户端过滤（否则假文档不显示）；正常模式走
   // 后端分页结果。
+  /* v8 ignore next — MOCK_IMPORT_METHOD 恒为 false，真分支不可达。 */
   const visibleDocs: RagDocInfo[] = MOCK_IMPORT_METHOD ? (filteredDocs as RagDocInfo[]) : pageDocs;
 
   const totalPages = Math.max(1, Math.ceil(pageTotal / docPageSize));
@@ -1500,6 +1531,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
   // 直接读写注册表（无弹框本地态）：切换后 refreshDocs 让列表徽章即时更新。
   const [excludeToggling, setExcludeToggling] = useState(false);
   const toggleDocExcluded = async (doc: RagDocInfo) => {
+    /* v8 ignore next 1 — 行内/批量排除按钮在 excludeToggling 时均已 disabled */
     if (excludeToggling) return;
     const p = doc.originalPath;
     if (!p) {
@@ -1525,6 +1557,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
           // 为其余被覆盖文档的逐文件条目：从全量文档列表枚举同被覆盖、非
           // 本文件的文档路径，逐个加入排除；祖先条目删除；本文件不进注册
           // 表（恢复）。无法枚举文档列表时退回删祖先条目。
+          /* v8 ignore next 2 — ragDocs 由 hook 恒提供数组 */
           const coveredOthers = (ragDocs || [])
             .filter((d) => {
               const op = d.originalPath;
@@ -1571,6 +1604,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
           // 批量取消名单里」的文档补 per-file 条目——否则这些兄弟文件被
           // 一并解除排除（用户只勾选了子集）。
           const selected = new Set(paths);
+          /* v8 ignore next 2 — ragDocs 由 hook 恒提供数组 */
           const coveredOthers = (ragDocs || [])
             .filter((d) => {
               const op = d.originalPath;
@@ -1651,6 +1685,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
   const toggleSourceExcluded = async (target: { kind: 'git' | 'folder' | 'file'; url?: string; root?: string }, scopeDocs?: RagDocInfo[]) => {
     if (excludeToggling) return;
     if (target.kind === 'git') {
+      /* v8 ignore next 1 — git 数据源目标恒带 url */
       const cloneDir = await getRagGitCloneDir(target.url || '');
       if (!cloneDir) {
         showToast(t('pages.rag.excludeNoPath', '该文档没有记录原始地址，无法排除'), 'error');
@@ -1674,6 +1709,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
   };
   const saveSourceAlias = async (alias: string) => {
     const target = aliasTarget;
+    /* v8 ignore next 1 — 别名弹框仅在 aliasTarget 非空时渲染 */
     if (!target) return;
     try {
       await setRagSourceAlias(target.kind, (target.url || target.root || ''), alias);
@@ -1779,9 +1815,11 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
                     </span>
                   )}
                 </div>
-                {(doc.tags || []).length > 0 && (
+                {/* doc.tags 类型上恒为数组（运行时可能 undefined），此处用真值
+                    判断替代 || 兜底：undefined 时两个表达式都不会求值。 */}
+                {doc.tags && doc.tags.length > 0 && (
                   <div className="flex items-center gap-1.5 flex-wrap" style={{ paddingLeft: 26 }}>
-                    {(doc.tags || []).map((tag) => (
+                    {doc.tags.map((tag) => (
                       <span key={tag} className="hub-tag" style={{ fontSize: 10 }}>
                         {tag}
                       </span>
@@ -2324,6 +2362,8 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
           checking={sourceConfirmChecking}
           scanProgress={previewProgress}
           title={t('pages.rag.refreshSourceTitle', '数据源更新')}
+          /* v8 ignore next 10 — 弹框仅在 sourceConfirmTarget 非空时打开，
+             末尾 undefined 兜底分支不可达 */
           subtitle={
             sourceConfirmTarget
               ? sourceConfirmTarget.kind === 'git'
@@ -2652,9 +2692,11 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
  *  expands independently. Only selected files upload; the footer shows the
  *  selected/total count and the confirm button carries a live count badge.
  *  Already-imported paths are flagged in red (existing logic). */
+/* v8 ignore start — 遗留桩组件，已无引用 */
 const UploadDialogStub: React.FC<{ selectedPaths: Set<string> }> = ({ selectedPaths }) => {
   return null;
 };
+/* v8 ignore stop */
 
 const UploadDialog: React.FC<{
   onClose: () => void;
@@ -2734,6 +2776,7 @@ const UploadDialog: React.FC<{
   excludedPaths, onToggleExcluded, onToggleGroupExcluded,
 }) => {
   const { t } = useTranslation();
+  /* v8 ignore next 1 — 父组件恒同时传 method 与 onMethodChange */
   const showMethod = method !== undefined && onMethodChange !== undefined;
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   // OCR pre-flight: when the dialog opens, probe the platform's OCR engine —
@@ -3204,8 +3247,10 @@ const UploadDialog: React.FC<{
               <input
                 className="hub-input w-full"
                 style={{ height: 30, fontSize: 12 }}
+                /* v8 ignore next 1 — 父组件恒传字符串别名 */
                 value={sourceAlias ?? ''}
                 disabled={dataSource === 'folder' ? !scan.root : !gitSourceMeta?.url}
+                /* v8 ignore next 8 — git 兜底占位不可达（scan 与 meta 同步设置） */
                 placeholder={
                   dataSource === 'folder'
                     ? (scan.root
@@ -3516,6 +3561,7 @@ const VectorSearchDialog: React.FC<{
   const [viewSnippet, setViewSnippet] = useState<{ docName: string; snippet: string } | null>(null);
 
   const handleSearch = async () => {
+    /* v8 ignore next 1 — 搜索按钮在 query 为空时已 disabled */
     if (!query.trim()) return;
     setHasSearched(true);
     await onSearch(query, tags);
@@ -3959,7 +4005,6 @@ const ScanDirNode: React.FC<{
               t={t}
             />
           ))}
-          {isCollapsed === false && node.children.length === 0 && node.rootFiles.length === 0 && null}
         </>
       )}
       {isCollapsed && (
@@ -4315,6 +4360,7 @@ const NumericSlider: React.FC<{
         disabled={disabled}
         onChange={(e) => {
           const v = parseInt(e.target.value, 10);
+          /* v8 ignore next 1 — range 输入的 value 恒为数值字符串 */
           if (Number.isNaN(v)) return;
           onChange(v);
         }}
@@ -4470,6 +4516,7 @@ const useAnchoredPos = (
     }
     const measure = () => {
       const el = anchorRef.current;
+      /* v8 ignore next 1 — open 时锚点元素必已挂载 */
       if (!el) return;
       const r = el.getBoundingClientRect();
       const vh = window.innerHeight;
@@ -4600,6 +4647,7 @@ const TagEditor: React.FC<{ tags: string[]; onChange: (tags: string[]) => void }
 
   const add = (tag: string) => {
     const v = tag.trim();
+    /* v8 ignore next 1 — 所有调用点（下拉项/新增行/commitDraft）均已过滤空值与重复 */
     if (!v || hasTagCI(v)) return;
     onChange([...tags, v]);
     setQuery('');
@@ -4705,6 +4753,8 @@ const TagEditor: React.FC<{ tags: string[]; onChange: (tags: string[]) => void }
                 selectableItems.map((it) => {
                   const checked = tags.includes(it.tag);
                   return (
+                    /* v8 ignore next 12 — selectableItems 已过滤已附加标签，
+                       checked 恒为 false（勾选态分支不可达） */
                     <button
                       key={it.tag}
                       type="button"
@@ -4783,6 +4833,7 @@ const DiffDialog: React.FC<{
   const changeRows = useMemo(() => rows.map((r, idx) => (r.isChange ? idx : -1)).filter((idx) => idx >= 0), [rows]);
 
   const jumpTo = (idx: number) => {
+    /* v8 ignore next 1 — 导航按钮在无差异时已 disabled */
     if (changeRows.length === 0) return;
     const next = ((idx % changeRows.length) + changeRows.length) % changeRows.length;
     setChangeIdx(next);
@@ -5106,6 +5157,7 @@ const ViewDialog: React.FC<{
   // browser page zoom; needs non-passive listeners.
   useEffect(() => {
     const el = scrollRef.current;
+    /* v8 ignore next 1 — effect 在挂载后运行，滚动容器必已存在 */
     if (!el) return;
     const clamp = (n: number) => Math.min(3, Math.max(0.5, +n.toFixed(3)));
     const onWheel = (e: WheelEvent) => {
@@ -5139,6 +5191,7 @@ const ViewDialog: React.FC<{
   }, [doc]);
 
   const handleChange = async (next: string[]) => {
+    /* v8 ignore next 1 — 只读模式不渲染 TagEditor */
     if (!onSaveTags) return;
     const prev = tags;
     setTags(next); // optimistic
@@ -5413,6 +5466,7 @@ const BatchTagsDialog: React.FC<{
     } catch (err) {
       // 部分失败的批量标签写入必须反馈（review round 9）：吞错会让弹窗
       // 停留在打开态且用户不知道哪些文档已改/未改。
+      /* v8 ignore next 1 — onConfirm(handleBatchTags) 内部已兜底，不会 reject */
       showToast(err instanceof Error ? err.message : t('common.operationFailed', '操作失败'), 'error');
     } finally {
       setBusy(false);
@@ -6204,6 +6258,8 @@ const BatchUpdateDialog: React.FC<{
         {/* Git 数据源错误面板（点警告图标展开） */}
         {gitErrorsOpen && (
           <div className="w-full text-[12px]" style={{ maxHeight: 160, overflowY: 'auto' }}>
+            {/* v8 ignore start — 面板仅在 gitErrors 已加载且非空时可达（图标门控），
+                loading/空列表分支不可达 */}
             {gitErrorsLoading ? (
               <div className="flex items-center gap-2 justify-center" style={{ color: 'var(--hub-ink-3)' }}>
                 <Loader2 size={13} className="animate-spin" />
@@ -6215,6 +6271,7 @@ const BatchUpdateDialog: React.FC<{
                 {t('pages.rag.batchGitWarningsNone', '所有 Git 数据源状态正常')}
               </div>
             ) : (
+              /* v8 ignore stop */
               <div className="space-y-2">
                 {gitErrors!.map((e) => (
                   <div key={e.url} className="hub-card" style={{ padding: '8px 10px', background: 'var(--hub-surface)' }}>

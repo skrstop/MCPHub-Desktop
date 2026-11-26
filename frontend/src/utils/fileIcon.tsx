@@ -59,6 +59,7 @@ const EXT_ICONS: Record<string, (size: number) => React.ReactNode> = {
 export function fileIcon(fileName?: string, size = 14): React.ReactNode {
   if (!fileName) return <FileText size={size} style={S(size)} />;
   const lower = fileName.toLowerCase();
+  // v8 ignore next: split() always yields ≥1 element, so pop() never returns undefined
   const base = lower.split('/').pop() ?? lower;
   const stem = base.replace(/\.[^.]+$/, '');
   const exact = EXACT_NAME_ICONS[base] ?? EXACT_NAME_ICONS[stem];

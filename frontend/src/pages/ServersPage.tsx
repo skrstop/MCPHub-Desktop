@@ -15,6 +15,8 @@ import { ApiResponse, ServerPage } from '@/types';
 import { useServerData } from '@/hooks/useServerData';
 import { useGroupData } from '@/hooks/useGroupData';
 import { useSettings } from '@/contexts/SettingsContext';
+import { useToolBaselines } from '@/hooks/useNewTools';
+import { useAuth } from '@/contexts/AuthContext';
 import SmartSearchDialog from '@/components/SmartSearchDialog';
 import SmartRoutingSettingsDialog from '@/components/SmartRoutingSettingsDialog';
 import { buildSmartSearchScopes } from '@/utils/smartSearchScope';
@@ -61,8 +63,15 @@ const ServersPage: React.FC = () => {
   // recomputing per render (every keystroke/poll) is O(full catalog).
   const costRevision = useMemo(() => serverCostRevision(allServers), [allServers]);
   const { serverCosts } = useCostData(costRevision);
-  const { smartRoutingConfig, updateSmartRoutingConfigBatch } = useSettings();
-  const { groups } = useGroupData();
+  const { smartRoutingConfig, updateSmartRoutingConfigBatch, nameSeparator, settingsLoaded } = useSettings();
+  const { auth } = useAuth();
+  useToolBaselines(
+    allServers,
+    nameSeparator,
+    auth.user?.username,
+    hasLoadedServers && settingsLoaded && !auth.loading,
+  );
+  const { groups } = useGroupData({ refreshOnMount: true });
 
   // Relevance-search scope options: all / groups / servers (smart routing on).
   // Disabled servers are excluded — the smart index skips them, so they would

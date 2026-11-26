@@ -393,7 +393,47 @@
       "title": "Paramètres du routage intelligent",
       "hint": "Paramètres de récupération hybride du routage intelligent (indépendants des paramètres RAG). Effectifs dès la prochaine recherche.",
       "thresholdHint": "Le seuil de score filtre les résultats de l'endpoint $smart ; la boîte de dialogue de recherche par pertinence affiche aussi les correspondances sous le seuil (avec leur score)."
-    }
+    },
+    "sectionAuth": "Authentification et sécurité",
+    "sectionAccess": "Accès et identifiants",
+    "sectionRuntime": "Exécution et avancé",
+    "tabConnection": "Base et connexion",
+    "tabAuth": "Auth et sécurité",
+    "tabAccess": "Accès et identifiants",
+    "tabRuntime": "Exécution et avancé",
+    "typeStdioHint": "Commande locale",
+    "typeStreamableHttpHint": "Distant recommandé",
+    "typeSseHint": "Flux SSE hérité",
+    "typeOpenapiHint": "Passerelle REST API",
+    "addEnvVar": "Ajouter une variable",
+    "addHeader": "Ajouter un en-tête",
+    "removeEnvVar": "Supprimer la variable {{index}}",
+    "removeHeader": "Supprimer l'en-tête {{index}}",
+    "optionalPlaceholder": "Optionnel",
+    "showSecret": "Afficher le secret",
+    "hideSecret": "Masquer le secret",
+    "sessionLifecycle": "Session et cycle de vie",
+    "configured": "Configuré",
+    "unsavedChangesConfirm": "Vous avez des modifications non enregistrées. Fermer sans enregistrer ?",
+    "validationNameRequired": "Le nom du serveur est requis.",
+    "validationCommandRequired": "La commande est requise pour les serveurs STDIO.",
+    "validationUrlRequired": "Une URL de serveur valide est requise.",
+    "validationOpenApiUrlRequired": "Une URL de spécification OpenAPI valide est requise.",
+    "validationOpenApiSchemaRequired": "Le schéma JSON OpenAPI est requis.",
+    "validationOpenApiSchemaInvalid": "Le schéma OpenAPI doit être un JSON valide.",
+    "validationPersonalOAuthRequired": "Personal OAuth requiert un Client ID, un point d'autorisation et un point de jeton.",
+    "validationCredentialSlotNameRequired": "Chaque champ d'identifiant requiert un nom.",
+    "validationCredentialSlotAllowedRequired": "Les champs d'identifiant URL requièrent au moins une valeur autorisée.",
+    "validationTimeoutRange": "Le délai d'attente doit être d'au moins 1 000 ms.",
+    "validationMaxTotalTimeoutMin": "Le délai maximal total doit être d'au moins 1 000 ms.",
+    "validationMaxBufferSizeMin": "La limite du tampon Stdio doit être un entier positif.",
+    "validationKeepAliveRange": "L'intervalle de vérification doit être d'au moins 5 000 ms.",
+    "validationIdleTimeoutMin": "Le délai d'arrêt d'inactivité doit être d'au moins 10 000 ms.",
+    "saving": "Enregistrement…",
+    "adding": "Ajout…",
+    "newToolsCount": "{{count}} nouveaux",
+    "newToolsSinceLastReview": "Nouveaux outils depuis votre dernière consultation : {{count}}",
+    "markToolsSeen": "Marquer comme vus"
   },
   "status": {
     "sleeping": "En veille",
@@ -513,7 +553,10 @@
     "rag": "Base de connaissances",
     "beta": "Beta",
     "skills": "Skills",
-    "decision": "Aide à la décision"
+    "decision": "Aide à la décision",
+    "capabilities": "Capacités",
+    "account": "Compte",
+    "breadcrumb": "Fil d'Ariane"
   },
   "pages": {
     "dashboard": {
@@ -1389,7 +1432,8 @@
     "fixJsonBeforeSwitching": "Veuillez corriger le format JSON avant de passer en mode formulaire",
     "item": "Élément {{index}}",
     "addItem": "Ajouter un élément {{key}}",
-    "enterKey": "Entrez {{key}}"
+    "enterKey": "Entrez {{key}}",
+    "new": "Nouveau"
   },
   "prompt": {
     "run": "Obtenir",
@@ -2374,5 +2418,9 @@
     "serverRouteDescription": "Se connecte à un seul serveur MCP — remplacez {serverName} par le nom du serveur.",
     "sseRouteDescription": "URL d’entrée pour les clients SSE hérités.",
     "smartApiRouteDescription": "Expose les méta-outils du Smart Routing sous forme de spécification OpenAPI pour les clients REST tels qu’OpenWebUI. Le suffixe optionnel entre parenthèses est un nom de serveur ou de groupe."
+  },
+  "header": {
+    "github": "Dépôt GitHub",
+    "documentation": "Documentation"
   }
 }

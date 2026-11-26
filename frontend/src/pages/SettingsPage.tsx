@@ -37,6 +37,7 @@ import RouteConfigSection from '@/components/settings/RouteConfigSection';
 import BearerKeysSection from '@/components/settings/BearerKeysSection';
 import OAuthServerSection from '@/components/settings/OAuthServerSection';
 import SmartRoutingSection from '@/components/settings/SmartRoutingSection';
+import DataCleanupSection from '@/components/settings/DataCleanupSection';
 import { searchSettingsSections, WEB_ONLY_SECTIONS, DESKTOP_ONLY_SECTIONS, type SettingsSectionId } from '@/components/settings/settingsRegistry';
 import { SearchHighlightContext } from '@/components/settings/SearchHighlight';
 
@@ -53,7 +54,7 @@ const SettingsPage: React.FC = () => {
   const navigate = useNavigate();
   const { showToast } = useToast();
   const { allServers: servers } = useServerContext(); // Use allServers for settings (not paginated)
-  const { groups } = useGroupData();
+  const { groups } = useGroupData({ refreshOnMount: true });
   const { auth, reloadAuth, exitGuestMode } = useAuth();
   const isAdmin = auth.user?.isAdmin === true;
   // 分区级权限预检（与各分区组件内 PermissionChecker 同源），供搜索可见性判定
@@ -168,6 +169,9 @@ const SettingsPage: React.FC = () => {
         setInstallConfig((prev) => {
           const merged = { ...savedInstallConfig };
           for (const k of touched) {
+            /* v8 ignore next 1 — touched 键只能来自 handleInstallConfigChange，
+             * 该处 setInstallConfig 以展开 prev 的方式写入，prev 恒包含 touched 键，
+             * `k in prev` 恒真（防御式判空）。 */
             if (k in prev) {
               (merged as Record<string, unknown>)[k] =
                 (prev as Record<string, unknown>)[k];
@@ -193,6 +197,7 @@ const SettingsPage: React.FC = () => {
     exportConfig: false,
     bearerKeys: false,
     toolPolicies: false,
+    dataCleanup: false,
   });
   // 搜索态下被用户手动折叠的命中分区（覆盖强制展开；查询变化时重置）
   const [searchCollapsed, setSearchCollapsed] = useState<Set<SettingsSectionId>>(
@@ -206,6 +211,8 @@ const SettingsPage: React.FC = () => {
     setSearchCollapsed(new Set());
   }, [settingsSearch]);
   const searchHits = useMemo(
+    /* v8 ignore next 1 — searchSettingsSections 恒以 section.fallbackTitle（字符串）调用
+     * translate，`fallback` 不会为空值，`?? ''` 右分支不可达（防御式判空）。 */
     () => searchSettingsSections(settingsSearch, (key, fallback) => t(key, { defaultValue: fallback ?? '' }) as string),
     [settingsSearch, t],
   );
@@ -247,6 +254,7 @@ const SettingsPage: React.FC = () => {
       | 'password'
       | 'exportConfig'
       | 'bearerKeys'
+      | 'dataCleanup'
   ) => {
     if (searchActive && searchHits.has(section)) {
       // 搜索态：命中分区默认强制展开，点击切换为用户手动折叠/展开
@@ -546,6 +554,15 @@ const SettingsPage: React.FC = () => {
         expanded={sectionExpanded('exportConfig', sectionsVisible.exportConfig)}
         onToggle={() => toggleSection('exportConfig')}
         exportMCPSettings={exportMCPSettings}
+      />
+      )}
+
+
+      {sectionShown('dataCleanup') && (
+      <DataCleanupSection
+        loading={loading}
+        expanded={sectionExpanded('dataCleanup', sectionsVisible.dataCleanup)}
+        onToggle={() => toggleSection('dataCleanup')}
       />
       )}
 

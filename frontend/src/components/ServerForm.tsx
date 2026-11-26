@@ -23,6 +23,10 @@ interface ServerFormProps {
    * explicitly.
    */
   mode?: 'create' | 'edit';
+  /** Upstream #1547: parent-driven submitting state; disables footer buttons. */
+  isSubmitting?: boolean;
+  /** Upstream #1547: clear the parent-held form error when the user resubmits. */
+  onClearFormError?: () => void;
 }
 
 const ServerForm = ({
@@ -32,6 +36,8 @@ const ServerForm = ({
   modalTitle,
   formError = null,
   mode,
+  isSubmitting: externalSubmitting = false,
+  onClearFormError,
 }: ServerFormProps) => {
   const { t } = useTranslation();
   const { auth } = useAuth();
@@ -297,7 +303,9 @@ const ServerForm = ({
   // Submit handler for server configuration
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (externalSubmitting) return;
     setError(null);
+    onClearFormError?.();
 
     try {
       const payload = buildServerPayload({
@@ -1584,15 +1592,23 @@ const ServerForm = ({
           <button
             type="button"
             onClick={onCancel}
+            disabled={externalSubmitting}
             className="hub-btn mr-2"
           >
             {t('server.cancel')}
           </button>
           <button
             type="submit"
-            className="hub-btn primary"
+            disabled={externalSubmitting}
+            className={`hub-btn primary ${externalSubmitting ? 'is-loading' : ''}`}
           >
-            {isEdit ? t('server.save') : t('server.add')}
+            {externalSubmitting
+              ? isEdit
+                ? t('server.saving')
+                : t('server.adding')
+              : isEdit
+                ? t('server.save')
+                : t('server.add')}
           </button>
         </div>
       </form>

@@ -43,6 +43,8 @@ interface ToolCardProps {
   ) => void;
   /** Server-level $smart pin (desktop extension). */
   pinned?: boolean;
+  /** Discovered since the user last acknowledged this server's tools (#1496). */
+  isNew?: boolean;
   onPinToggle?: (toolName: string, pinned: boolean) => void;
   cost?: number;
 }
@@ -56,7 +58,7 @@ function isEmptyValue(value: any): boolean {
   return false;
 }
 
-const ToolCard = ({ tool, server, readOnly = false, onToggle, onDescriptionUpdate, pinned, onPinToggle, cost }: ToolCardProps) => {
+const ToolCard = ({ tool, server, isNew = false, readOnly = false, onToggle, onDescriptionUpdate, pinned, onPinToggle, cost }: ToolCardProps) => {
   const { t } = useTranslation();
   const { showToast } = useToast();
   const { nameSeparator, smartRoutingConfig } = useSettingsData();
@@ -300,6 +302,7 @@ const ToolCard = ({ tool, server, readOnly = false, onToggle, onDescriptionUpdat
           <span className="hub-mono font-medium" style={{ fontSize: 13, color: 'var(--hub-ink)' }}>
             {toolDisplayName}
           </span>
+          {isNew && <span className="hub-tag accent">{t('tool.new')}</span>}
           {/* Smart Routing meta tools: highlighted so users see they belong to
               the $smart access point, not the server's own toolset. */}
           {SMART_META_TOOLS.includes(toolDisplayName) && (

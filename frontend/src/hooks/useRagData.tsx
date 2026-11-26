@@ -121,6 +121,8 @@ const useRagDataState = () => {
   useEffect(() => {
     if (!uploadTiming) return;
     const id = window.setInterval(() => {
+      // prev 为 null 的分支不可达：interval 仅在 uploadTiming 非空时存在
+      /* v8 ignore next */
       setUploadTiming((prev) => (prev ? { ...prev, tick: prev.tick + 1 } : prev));
     }, 1000);
     return () => window.clearInterval(id);
@@ -231,6 +233,8 @@ const useRagDataState = () => {
   useEffect(() => {
     if (!batchTiming) return;
     const id = window.setInterval(() => {
+      // prev 为 null 的分支不可达：interval 仅在 batchTiming 非空时存在
+      /* v8 ignore next */
       setBatchTiming((prev) => (prev ? { ...prev, tick: prev.tick + 1 } : prev));
     }, 1000);
     return () => window.clearInterval(id);
@@ -759,6 +763,8 @@ const useRagDataState = () => {
         for (let i = 0; i < files.length; i++) {
           if (!mounted.current || importCancelled) break;
           setUploadProgress({ current: i, total: files.length, name: files[i].name });
+          // prev 为 null 的分支不可达：循环前已 setUploadTiming 且循环内不清空
+          /* v8 ignore next */
           setUploadTiming((prev) =>
             prev ? { ...prev, fileStartedAt: Date.now(), fileSize: files[i].size ?? 0 } : prev,
           );
