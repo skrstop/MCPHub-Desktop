@@ -4,36 +4,95 @@
 > 多用户关闭时用户体系对外功能同步关闭（内部数据保留）；系统中没有 guest 用户，免登录就是 admin，只是不需要登录。
 > 上游基线：a4c3574（AGENTS.md §4.4 第四十轮）。
 
-## 0. 上游模型 vs 桌面现状（差距总览）
+## 目录
 
-| 能力 | 上游 | 桌面现状 | 差距 |
-|---|---|---|---|
-| 角色 | admin / user（免登录=不需要登录的 admin，无 guest 用户） | 相同 | ✅ |
-| 可逆封禁 #1588 | suspendedAt + sessionVersion | 已镜像（DB v46） | ✅ |
-| 权限模型 | 仅角色 + 数据归属，无权限树 | 桌面自建权限点树（超出上游） | 桌面超集，保留 |
-| 服务器归属/可见性 | owner + visibility(private/group/public) + 分享给用户/组 | 全局共享 | ❌ P1 |
-| 分组归属 | owner，非 admin 仅见自己的 | 全局共享 | ❌ P1 |
-| 用户级 Bearer Key #874/#1580 | kind=system/user、owner、过期时间、隔离 last-used | 全局 system key | ❌ P2 |
-| OAuth Client 归属 | owner，非 admin 只管自己的 | 全局 | ❌ P2 |
-| 用户凭据 Credential Binding | 按 username 隔离，/credentials=我的 | 桌面无此功能 | ❌ P3（评估是否适用桌面） |
-| Passkey 登录 #1500 | WebAuthn | 无 | ❌ P3（桌面价值低，暂缓） |
-| 服务器/分组分享给用户组 #1429 | share-candidates + sharedWithUsers/UserGroups | 无 | ❌ P1（依赖归属） |
-| 个人上游 OAuth #1503/#1546 | /servers/:name/oauth/personal | 无 | ❌ P3 |
-| 用户偏好 user_configs | username 唯一，routing/additionalConfig（上游也是占位） | 无 | ❌ P3 |
-| OAuth consent 记忆/撤销 #1461 | approvals 持久化 | 无 | ❌ P3 |
-| 活动日志记录操作者 | Activity.username | 桌面 activity_log 无操作者 | ❌ P2（小） |
-| 工具访问策略按用户/key 生效 #1399 | toolPolicies 五类选择器（username/keyId/groupId/serverId/tool） | 桌面有 ToolPolicyPanel，需核查是否支持 username/keyId 维度 | ⚠️ P2 核查 |
-| Bearer key scopes | allowedGroups/allowedServers/excluded*（#1470/#1413/#1406），OpenAPI 路由同样强制（#1510） | 无 | ❌ P2 |
-| key 哈希存储 | SHA-256（#1387） | 需核查桌面存储方式 | ⚠️ P2 核查 |
-| 登录/注册/Passkey 速率限制 | authAttemptRateLimiter 等 | 无 | ❌ P3 |
-| 密码策略 + 默认密码检测 | ≥8位字母数字特殊字符；admin123 检测提醒 | 需核查（登录响应已有 isUsingDefaultPassword 字段） | ⚠️ P3 核查 |
-| 保留用户名 | system/admin/guest/root 硬名单 + 动态资源引用扫描 | 仅 admin 改名锁 | ❌ P3 |
-| 用户删除级联清理 | 删 key/吊销 token/删 approval/passkey/移出分享/删凭据绑定 | 需核查 delete_user | ⚠️ P1 核查 |
-| 禁用用户（disabled） | 与封禁并列的布尔；登录/会话双拦截 | 桌面仅 suspended | ⚠️ 评估是否合并 |
-| 分组可见性/分享 | 与服务器同一套 owner/visibility/shared 模型 | 无 | ❌ P1（已含） |
-| 用户组 userGroups | User 上的字符串数组（非独立实体），admin 在用户表单维护 | 无 | ❌ P1 |
-| 管理员代管用户凭据 | /users/:u/credentials + 掩码预览 + 跨服务器复制 | 无 | ❌ P3 |
-| 自助改密 + /auth/user 返回 permissions | changePassword 验旧密码 | 桌面已有改密 | ✅ 基本对齐 |
+- [0. 功能总表（权威清单）](#0-功能总表全量核查后的权威清单)
+- [1. 总原则](#1-总原则)
+- [2. 阶段划分与进度](#2-阶段划分与进度)
+  - [P1 数据归属基座](#p1-数据归属基座上游-1429--dataservice-语义)
+  - [P2 密钥用户化 + 活动操作者](#p2-用户级-bearer-key--活动操作者)
+  - [P3 账户与生态](#p3-oauth-归属--用户偏好--安全加固--其余)
+  - [P4 UI/UX 镜像](#p4-uiux-镜像与用户体系无关可并行)
+- [3. 验收口径](#3-验收口径每批通用)
+- [4. 修改范围速查（按代码区域）](#4-修改范围速查按代码区域)
+- [5. 进度日志](#5-进度日志)
+- [6. 已修复的前置 bug](#6-已修复的前置-bug本轮2026-11-29)
+
+## 进度总览
+
+| 阶段 | 内容 | 状态 | 进度 | 预计涉及 |
+|---|---|---|---|---|
+| P1 | 数据归属基座（B1–B9） | ⬜ 未开始 | 0/9 | DB v48、data_scope.rs、servers/groups 命令、分享 UI |
+| P2 | 密钥用户化 + 活动操作者（C1–C8、D1） | ⬜ 未开始 | 0/9 | DB v49、bearer_key 全链路、toolPolicies、activity_log |
+| P3 | 账户与生态（A3–A6、C9–C11、D2–D3） | ⬜ 未开始 | 0/10 | users 表、oauth_clients、credential_bindings、user_configs |
+| P4 | UI/UX 镜像（4 项） | ⬜ 未开始 | 0/4 | SkillsPage、Server 表单、SettingsPage 布局 |
+
+> 状态图例：⬜ 未开始 ｜ 🔄 进行中 ｜ ✅ 已完成 ｜ ⏸️ 暂停
+
+## 0. 功能总表（全量核查后的权威清单）
+
+> 状态口径：✅ 已对齐 ｜ 🔧 待完善（已有基础）｜ ➕ 需新增 ｜ ⚖️ 待裁定 ｜ 🚫 裁定不镜像（记台账）
+
+### A. 身份与账户
+
+| # | 功能 | 上游行为 | 桌面现状 | 结论/批次 |
+|---|---|---|---|---|
+| A1 | 角色模型 | admin / user；免登录=不需要登录的 admin，无 guest 用户 | 相同 | ✅ |
+| A2 | 可逆封禁 #1588 | suspendedAt（单调递增）+ sessionVersion 即时失效 | 已镜像（DB v46） | ✅ |
+| A3 | 禁用用户 disabled | 与封禁并列的布尔；登录/会话双拦截 | 仅 suspended | 🔧 P3：不镜像冗余的 disabled，改为 **suspended 增强**——加可选 suspended_until（封禁截止时间，到点自动解封），UI 封禁时可选永久/7天/自定义（2026-11-30 确认） |
+| A4 | 密码策略 | ≥8 位，字母+数字+特殊字符（注册/改密/建号强制） | 无强度校验 | 🔧 P3 |
+| A5 | 默认密码检测 | admin123 登录时返回 isUsingDefaultPassword 提醒 | 登录响应已有该字段，需核查前端提醒链路 | 🔧 P3 核查 |
+| A6 | 保留用户名 | system/admin/guest/root 硬名单 + 注册时动态扫描资源引用防抢占 | 仅 admin 改名锁 | ➕ P3 |
+| A7 | 自助改密 | changePassword 验旧密码 | 已有 | ✅ |
+| A8 | Passkey 登录 #1500 | WebAuthn | 无 | 🚫 不镜像（桌面本机登录价值低，2026-11-30 确认） |
+| A9 | Better Auth SSO #1568 / forward-auth JWT | 外部 IdP 会话 | 无 | 🚫 桌面无 SSO 场景 |
+| A10 | 登录/注册速率限制 | authAttemptRateLimiter 等 | 无 | 🚫 桌面本机 IPC 无暴露面 |
+
+### B. 数据归属与可见性（核心）
+
+| # | 功能 | 上游行为 | 桌面现状 | 结论/批次 |
+|---|---|---|---|---|
+| B1 | 服务器归属 | owner（创建者），admin 全见 | 全局共享 | ➕ P1 |
+| B2 | 服务器可见性 #817/#1037 | private（默认）/group/public 三档 | 无 | ➕ P1（存量迁移 owner=admin、visibility=public） |
+| B3 | 服务器分享 | sharedWithUsers + sharedWithUserGroups（#1429） | 无 | ➕ P1 |
+| B4 | 分组归属+可见性+分享 | 与服务器完全同一套模型 | 全局共享 | ➕ P1 |
+| B5 | 用户组 userGroups | User 上的字符串数组（非独立实体），admin 在用户表单维护；分享/key scopes 引用组名 | 无 | ➕ P1 |
+| B6 | 归属过滤层 | DataService.filterData：admin 全见；user=owner OR public OR 被分享 | 无 | ➕ P1（data_scope.rs，零开关特判） |
+| B7 | 写路径归属守卫 | config.read/manage = isAdmin-or-owner | 仅权限点 | ➕ P1（权限点之外的第二道门） |
+| B8 | 用户删除级联清理 | 删 key/吊销 token+codes/删 approval/passkey/移出分享/删凭据绑定 | 需核查 delete_user | 🔧 P1 前置核查，缺则补 |
+| B9 | 最后管理员保护 | 不能禁用/降级/删除最后一个启用 admin；不能封禁/删除自己 | 已有 last-admin 守卫 | 🔧 P1 核查对齐（含「不能操作自己」） |
+
+### C. 密钥与调用面
+
+| # | 功能 | 上游行为 | 桌面现状 | 结论/批次 |
+|---|---|---|---|---|
+| C1 | 用户级 Bearer Key #874 | kind=system/user；user key 属 owner，非 admin 只管自己的 | 全局 system key | ➕ P2 |
+| C2 | key 过期时间 #1580 | expires_at，过期 fail-closed | 已有字段（is_expired） | 🔧 P2 核查鉴权链路接入 |
+| C3 | key 隔离 last-used #1580 | last_used_at/last_used_by 隔离记录 | bearer_key_usage 表 | 🔧 P2 核查 |
+| C4 | key scopes #1470/#1413 | allowedGroups/allowedServers/excluded*；组改名同步（#1406） | 无 | ➕ P2 |
+| C5 | scopes 全路由强制 #1510 | MCP 与 OpenAPI REST 路由同时生效；dashboard API 仅 system+all key | 需核查 | 🔧 P2 |
+| C6 | multiUser 关闭时个人 key | 对外鉴权一律拒绝（只认 system key），数据保留 | — | ➕ P2（本计划新增口径） |
+| C7 | key 哈希存储 #1387 | SHA-256，明文列迁移后清空 | 明文存储 | 🚫 桌面单机 SQLite 威胁面不同 |
+| C8 | 工具访问策略按用户/key #1399 | toolPolicies 五类选择器（username/keyId/groupId/serverId/tool），deny 优先，每次 tools/call 过滤 | 有 ToolPolicyPanel，需核查 username/keyId 维度 | 🔧 P2 核查补齐 |
+| C9 | OAuth Client 归属 | owner，非 admin 只管自己的 | 全局 | ➕ P3 |
+| C10 | OAuth consent 记忆/撤销 #1461 | approvals 持久化 + 撤销端点 | 无 | ➕ P3 |
+| C11 | 个人上游 OAuth #1503/#1546 | /servers/:name/oauth/personal | 无 | ➕ P3（已确认镜像，依赖 C9；2026-11-30） |
+
+### D. 记录与偏好
+
+| # | 功能 | 上游行为 | 桌面现状 | 结论/批次 |
+|---|---|---|---|---|
+| D1 | 活动日志操作者 | Activity.username（免登录记 admin） | activity_log 无操作者 | ➕ P2 |
+| D2 | 用户偏好 user_configs | username 唯一，routing/additionalConfig（上游也是占位） | 无 | ➕ P3（先落库+命令，接 UI 偏好） |
+| D3 | 用户凭据 Credential Binding | 按 username 隔离；/credentials=我的；admin 代管+掩码预览+跨服务器复制 | 无 | ➕ P3（已确认镜像，2026-11-30） |
+
+### E. 权限模型
+
+| # | 功能 | 上游行为 | 桌面现状 | 结论/批次 |
+|---|---|---|---|---|
+| E1 | 权限粒度 | 仅角色 + 数据归属（discover/invoke 走完整可见性模型） | 桌面自建权限点树 | ✅ 桌面超集，保留 |
+| E2 | 权限点 × 归属两层 | 先角色/归属，再数据过滤 | 权限点已通（本轮修复） | 🔧 P1 起按两层验证矩阵测试 |
+| E3 | 注册开关 | systemConfig.auth.allowRegistration（默认 false） | 桌面注册已禁用（固定 admin） | ✅（更严） |
 
 ## 1. 总原则
 
@@ -69,7 +128,7 @@
 5. **前端**：列表自然收窄（后端过滤）；无新增权限点（归属是数据层）。
 
 ### P2 用户级 Bearer Key + 活动操作者
-1. **DB v49**：bearer_keys 加 `kind`('system'|'user')、`owner`、`expires_at`、`last_used_at`、`last_used_by`、**scopes（allowedGroups/allowedServers/excludedGroups/excludedServers，#1470/#1413）**；核查并补齐 key 哈希存储（#1387）。
+1. **DB v49**：bearer_keys 加 `kind`('system'|'user')、`owner`、`expires_at`、`last_used_at`、`last_used_by`、**scopes（allowedGroups/allowedServers/excludedGroups/excludedServers，#1470/#1413）**。~~key 哈希存储~~（裁定不镜像：桌面单机 SQLite 威胁面不同，记录台账）。
 2. 命令：非 admin 只能 CRUD 自己的 user key；系统 key 仅 admin；HTTP 门禁逻辑保持「system+all 才能走 dashboard API」对齐上游；**scopes 在 MCP 与 OpenAPI REST 路由同时强制（#1510）**；组改名同步 key scopes（#1406）。
 3. 过期校验：HTTP 中间件 + 命令入口检查 expires_at。**multiUser 关闭时个人 key 一律拒绝鉴权**（对外只认 system key），key 数据保留不动。
 4. 活动日志：activity_log 加 `username`，写入点从 session 取操作者（免登录记 admin）；活动页详情显示操作者。
@@ -79,13 +138,18 @@
 ### P3 OAuth 归属 + 用户偏好 + 安全加固 + 其余
 1. OAuth clients 加 owner（非 admin 只管自己的）；consent 记忆/撤销（#1461）。
 2. user_configs 表（username 唯一）：先落库 + get/update 命令，前端接主题/语言等偏好（上游也是占位，桌面可先存 UI 偏好）。
-3. **安全加固**：登录/注册速率限制（对齐上游 authAttemptRateLimiter）；密码策略（≥8 位字母+数字+特殊字符）与默认密码检测提醒；保留用户名（system/admin/guest/root 硬名单 + 资源引用动态扫描）。
-4. **disabled 字段评估**：上游 disabled（布尔）与 suspended（时间戳）并列；桌面已有 suspended，评估是否需要补 disabled 或裁定合并（倾向合并，记录台账）。
-5. 评估项（可能不适用桌面，做裁剪决定）：
-   - Credential Binding（env 凭据按用户隔离）+ 管理员代管/掩码预览/跨服务器复制——桌面单机场景价值存疑
-   - Passkey 登录——桌面本机登录价值低
-   - 个人上游 OAuth（#1503/#1546）——依赖 OAuth client 体系
-6. Better Auth SSO（#1568）——桌面无 SSO 场景，裁定不镜像（记录到台账）。
+3. **安全加固**：密码策略（≥8 位字母+数字+特殊字符）与默认密码检测提醒；保留用户名（system/admin/guest/root 硬名单 + 资源引用动态扫描）。~~登录/注册速率限制~~（裁定不镜像：桌面本机 IPC 无暴露面，记录台账）。
+4. **suspended 增强（替代上游 disabled，已确认）**：不加冗余的 disabled 布尔；users 加 `suspended_until`（可空时间戳），verify_token_fresh/login 检查到点自动解封；UsersPage 封禁操作支持「永久/7天/自定义截止时间」；六语言。
+5. **用户凭据 Credential Binding（已确认镜像）**：DB 加 credential_bindings 表（username、server、name、value 加密存储）；命令 `/credentials`=我的 CRUD、admin 代管端点、掩码预览（只露尾4位）、跨服务器复制；multiUser 关闭时仅 admin 可用（数据保留）。
+6. **个人上游 OAuth（已确认镜像）**：服务器 OAuth 授权按用户隔离——每个用户绑定自己的上游账号授权（/servers/:name/oauth/personal 语义），调用时用本人授权；依赖第 1 条（OAuth client 归属）先行。
+7. Better Auth SSO（#1568）——桌面无 SSO 场景，裁定不镜像（记录到台账）。~~Passkey 登录~~（裁定不镜像：桌面本机登录价值低，记录台账）。
+
+### P4 UI/UX 镜像（与用户体系无关，可并行）
+> 2026-11-30 新增。均为对照上游样式/布局/功能的体验镜像，不涉及权限与归属。
+1. **技能发现与安装（skills.sh）**：对齐上游 hosted skills 的「发现」标签页——搜索（关键词/目录/GitHub 目录 URL/skills.sh 技能 URL）+ 预览（/skills/:id/file）+ 一键安装（上游 `hostedSkillController.ts`、`SkillsPage.tsx` discover tab）。桌面端技能页增加「发现」页签。
+2. **添加/修改服务器表单字段样式**：名字、注释、标签、仓库地址、文档地址、服务器类型的控件样式与布局对齐上游 `AddServerForm.tsx`/`EditServerForm.tsx`。
+3. **添加/修改服务器整体布局**：表单分区/分组方式对齐上游。
+4. **设置页布局**：对齐上游设置页的分区布局风格（桌面保持自有分区权限显隐逻辑不变，仅调布局）。
 
 ## 3. 验收口径（每批通用）
 - multiUser 关闭：行为与现状完全一致（回归：admin/免登录全功能可用）。

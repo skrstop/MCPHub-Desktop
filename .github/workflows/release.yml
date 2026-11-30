@@ -22,15 +22,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macOS Apple Silicon (arm64) — native on macos-14
-          - platform: macos-14
+          # macOS Apple Silicon (arm64) — native on macos-15
+          - platform: macos-15
             target: aarch64-apple-darwin
             runtime-arch: arm64
             bundles: app,dmg
             platform-tag: macos-arm64
 
-          # macOS Intel (x64) — cross-compile on ARM64 runner
-          - platform: macos-14
+          # macOS Intel (x64) — cross-compile on ARM64 runner (macos-15)
+          - platform: macos-15
             target: x86_64-apple-darwin
             runtime-arch: x64
             bundles: app,dmg
