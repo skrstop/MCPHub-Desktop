@@ -28,12 +28,15 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const conf = JSON.parse(readFileSync(join(root, 'src-tauri', 'tauri.conf.json'), 'utf-8'));
-const kinds = ['embedding', 'decision'];
+const kinds = [
+  { kind: 'embedding', src: join('runtimes', 'rag', 'model', 'embedding') },
+  { kind: 'decision', src: join('runtimes', 'decision', 'model') },
+];
 
 const bundled = [];
 const stubbed = [];
-for (const kind of kinds) {
-  const src = join(root, 'src-tauri', 'runtimes', 'rag', 'model', kind);
+for (const { kind, src: srcRel } of kinds) {
+  const src = join(root, 'src-tauri', srcRel);
   let fams = [];
   try {
     fams = readdirSync(src);
@@ -53,17 +56,19 @@ for (const kind of kinds) {
         console.warn(`[gen-model-resources] skip ${fam}/${size}: unreadable deploy.json`);
         continue;
       }
-      ((cfg.bundle ?? cfg.default) === true ? bundled : stubbed).push(`${kind}/${fam}/${size}`);
+      ((cfg.bundle ?? cfg.default) === true ? bundled : stubbed).push(`${srcRel}/${fam}/${size}`);
     }
   }
 }
 
-// Base resources minus the whole rag model dir, then re-add per-size globs.
-const base = (conf.bundle?.resources ?? []).filter((r) => r !== 'runtimes/rag');
+// Base resources minus the whole model dirs, then re-add per-size globs.
+const base = (conf.bundle?.resources ?? []).filter(
+  (r) => r !== 'runtimes/rag' && r !== 'runtimes/decision',
+);
 const resources = [
   ...base,
-  ...kinds.map((k) => `runtimes/rag/model/${k}/*/*/deploy.json`),
-  ...bundled.map((p) => `runtimes/rag/model/${p}/**/*`),
+  ...kinds.map(({ kind, src: srcRel }) => `${srcRel}/*/*/deploy.json`),
+  ...bundled.map((p) => `${p}/**/*`),
 ];
 
 writeFileSync(
