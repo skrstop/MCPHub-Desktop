@@ -19,8 +19,8 @@ const SMART_META_TOOLS = ['smart_route_search', 'smart_route_describe', 'smart_r
 interface GroupCardProps {
   group: Group;
   servers: Server[];
-  onEdit: (group: Group) => void;
-  onDelete: (groupId: string) => void;
+  onEdit?: (group: Group) => void;
+  onDelete?: (groupId: string) => void;
   cost?: GroupCost;
 }
 
@@ -226,6 +226,7 @@ const GroupCard = ({ group, servers, onEdit, onDelete, cost }: GroupCardProps) =
               </div>
             )}
           </div>
+          {onEdit && (
           <button
             onClick={() => onEdit(group)}
             className="hub-icon-btn sm"
@@ -233,6 +234,8 @@ const GroupCard = ({ group, servers, onEdit, onDelete, cost }: GroupCardProps) =
           >
             <Edit3 size={13} />
           </button>
+          )}
+          {onDelete && (
           <button
             onClick={() => setShowDeleteDialog(true)}
             className="hub-icon-btn sm"
@@ -241,6 +244,7 @@ const GroupCard = ({ group, servers, onEdit, onDelete, cost }: GroupCardProps) =
           >
             <Trash2 size={13} />
           </button>
+          )}
         </div>
       </div>
 
@@ -418,7 +422,7 @@ const GroupCard = ({ group, servers, onEdit, onDelete, cost }: GroupCardProps) =
         <button
           className="hub-btn ghost sm"
           style={{ color: 'var(--hub-ink-3)' }}
-          onClick={() => onEdit(group)}
+          onClick={() => onEdit?.(group)}
         >
           {t('groups.configureTools') || t('groups.edit')}
           <ChevronDown size={11} style={{ transform: 'rotate(-90deg)' }} />
@@ -435,7 +439,7 @@ const GroupCard = ({ group, servers, onEdit, onDelete, cost }: GroupCardProps) =
         isOpen={showDeleteDialog}
         onClose={() => setShowDeleteDialog(false)}
         onConfirm={() => {
-          onDelete(group.id);
+          onDelete?.(group.id);
           setShowDeleteDialog(false);
         }}
         serverName={group.name}

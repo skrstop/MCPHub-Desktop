@@ -76,6 +76,12 @@ Supports:
           setError(t('groupImport.missingName'));
           return null;
         }
+        // R39: a truthy-but-non-array `servers` (string/object) passed the
+        // name check and crashed renderServerList's `.map` in the preview.
+        if (group.servers !== undefined && !Array.isArray(group.servers)) {
+          setError(t('groupImport.invalidFormat'));
+          return null;
+        }
       }
 
       return parsed as ImportJsonFormat;
@@ -120,7 +126,10 @@ Supports:
           );
         }
 
-        if (successCount > 0) {
+        // R46: with a partial failure the dialog must stay open so the
+        // per-group error details are actually visible — closing destroyed
+        // them immediately (same fix as JSONImportForm R20).
+        if (successCount > 0 && failureCount === 0) {
           onSuccess();
         }
       } else {

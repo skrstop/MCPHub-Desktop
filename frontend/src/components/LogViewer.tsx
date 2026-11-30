@@ -4,6 +4,7 @@ import { Button } from './ui/Button';
 import { Badge } from './ui/Badge';
 import { useTranslation } from 'react-i18next';
 import { isTauri } from '../utils/tauriClient';
+import { usePermissionPoint } from '../utils/domainAccess';
 
 interface LogViewerProps {
   logs: LogEntry[];
@@ -13,6 +14,8 @@ interface LogViewerProps {
 }
 
 const LogViewer: React.FC<LogViewerProps> = ({ logs, isLoading = false, error = null, onClear }) => {
+  // 多用户体系：清空按钮仅 logs.manage 授权可见
+  const canClearLogs = usePermissionPoint('logs.manage');
   const { t } = useTranslation();
   const logContainerRef = useRef<HTMLDivElement>(null);
   const [autoScroll, setAutoScroll] = useState(true);
@@ -152,6 +155,7 @@ const LogViewer: React.FC<LogViewerProps> = ({ logs, isLoading = false, error = 
             />
             {t('logs.autoScroll')}
           </label>
+          {canClearLogs && (
           <Button
             variant="outline"
             size="sm"
@@ -161,6 +165,7 @@ const LogViewer: React.FC<LogViewerProps> = ({ logs, isLoading = false, error = 
           >
             {t('logs.clearLogs')}
           </Button>
+          )}
         </div>
       </div>
 

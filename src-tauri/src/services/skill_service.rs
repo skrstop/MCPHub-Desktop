@@ -1297,16 +1297,19 @@ pub async fn export_to_agents(
     let agents = list_agents().await?;
     let agent_by_id: HashMap<String, &SkillAgent> = agents.iter().map(|a| (a.id.clone(), a)).collect();
 
-    // Resolve dir_name per skill_id (status='ok' only).
+    // Resolve dir_name + source_agent per skill_id (status='ok' only).
     let mut dir_by_skill: HashMap<String, String> = HashMap::new();
+    let mut source_agent_by_skill: HashMap<String, Option<String>> = HashMap::new();
     for sid in &skill_ids {
-        if let Some(r) = sqlx::query("SELECT dir_name FROM skills WHERE id=? AND status='ok'")
+        if let Some(r) = sqlx::query("SELECT dir_name, source_agent FROM skills WHERE id=? AND status='ok'")
             .bind(sid)
             .fetch_optional(db::pool())
             .await?
         {
             let dn: String = r.try_get("dir_name")?;
+            let sa: Option<String> = r.try_get("source_agent").ok().flatten();
             dir_by_skill.insert(sid.clone(), dn);
+            source_agent_by_skill.insert(sid.clone(), sa);
         }
     }
 
@@ -1323,6 +1326,14 @@ pub async fn export_to_agents(
         }
         let target_lib = lib.join(dir_name); // library copy (symlink target / copy source)
         for aid in &agent_ids {
+            // R41: exporting to the skill's own source agent is a no-op — the
+            // skill IS there (it's where the import came from). REPLACEing the
+            // provenance record (method='copy', never file-cleaned) with a
+            // real install record would make delete_skill orphan the copy.
+            if source_agent_by_skill.get(sid).cloned().flatten().as_deref() == Some(aid.as_str()) {
+                results.push(ExportResultItem { skill_id: sid.clone(), agent_id: aid.clone(), success: true, message: Some("skill already present at its source agent".into()) });
+                continue;
+            }
             let Some(agent) = agent_by_id.get(aid) else { continue };
             let Some(agent_path) = resolve_agent_path(&agent.skills_path) else {
                 results.push(ExportResultItem { skill_id: sid.clone(), agent_id: aid.clone(), success: false, message: Some("agent path unresolvable".into()) });
@@ -1360,26 +1371,36 @@ pub async fn export_to_agents(
             } else if method == "symlink" {
                 #[cfg(not(windows))]
                 {
-                    match std::os::unix::fs::symlink(&target_lib, &link) {
-                        Ok(()) => CreateOutcome::Success,
-                        Err(e) => CreateOutcome::Failed(format!("symlink: {}", e)),
+                    // R41: a library copy deleted externally (before reconcile
+                    // runs) must not produce a dangling symlink marked ok.
+                    if !target_lib.exists() {
+                        CreateOutcome::Failed("library copy missing (run a rescan)".into())
+                    } else {
+                        match std::os::unix::fs::symlink(&target_lib, &link) {
+                            Ok(()) => CreateOutcome::Success,
+                            Err(e) => CreateOutcome::Failed(format!("symlink: {}", e)),
+                        }
                     }
                 }
                 #[cfg(windows)]
                 {
-                    match std::os::windows::fs::symlink_dir(&target_lib, &link) {
-                        Ok(()) => CreateOutcome::Success,
-                        Err(e) if is_privilege_error(&e) => {
-                            elevate.push(ElevatePlan {
-                                skill_id: sid.clone(),
-                                agent_id: aid.clone(),
-                                row_id: row_id.clone(),
-                                link: link.clone(),
-                                target: target_lib.clone(),
-                            });
-                            CreateOutcome::Deferred
+                    if !target_lib.exists() {
+                        CreateOutcome::Failed("library copy missing (run a rescan)".into())
+                    } else {
+                        match std::os::windows::fs::symlink_dir(&target_lib, &link) {
+                            Ok(()) => CreateOutcome::Success,
+                            Err(e) if is_privilege_error(&e) => {
+                                elevate.push(ElevatePlan {
+                                    skill_id: sid.clone(),
+                                    agent_id: aid.clone(),
+                                    row_id: row_id.clone(),
+                                    link: link.clone(),
+                                    target: target_lib.clone(),
+                                });
+                                CreateOutcome::Deferred
+                            }
+                            Err(e) => CreateOutcome::Failed(format!("symlink: {}", e)),
                         }
-                        Err(e) => CreateOutcome::Failed(format!("symlink: {}", e)),
                     }
                 }
             } else {

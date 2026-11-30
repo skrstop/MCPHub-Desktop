@@ -1,13 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import mermaid from 'mermaid';
 
-// Initialize once. `theme: 'dark'` matches the app's dark surfaces;
-// `securityLevel: 'loose'` allows click callbacks and full syntax (the RAG
-// docs are user-authored local content, not untrusted remote input).
+// Initialize once. `theme: 'dark'` matches the app's dark surfaces.
+// `securityLevel: 'strict'` keeps mermaid's built-in DOMPurify pass enabled:
+// RAG documents come from user uploads, folder scans AND git clones (i.e.
+// potentially third-party/attacker-controlled content), and `loose` skips
+// sanitization entirely — node labels with embedded HTML would reach the DOM
+// through the dangerouslySetInnerHTML below (R8 review finding).
 mermaid.initialize({
   startOnLoad: false,
   theme: 'dark',
-  securityLevel: 'loose',
+  securityLevel: 'strict',
   fontFamily: 'inherit',
 });
 
@@ -28,9 +31,9 @@ interface MermaidDiagramProps {
  *
  * Used by the Markdown component for ```mermaid fenced code blocks. The SVG
  * is injected via dangerouslySetInnerHTML - this is safe because Mermaid
- * generates the SVG from its own parser (no raw HTML pass-through under
- * `securityLevel: 'strict'`; we use 'loose' for click support but the input
- * is local RAG document content, not remote).
+ * generates the SVG from its own parser with `securityLevel: 'strict'`
+ * (R8: strict also sanitizes via DOMPurify; 'loose' would skip it and the
+ * input can carry remote RAG/git content — never revert to 'loose').
  */
 const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ chart, className }) => {
   const [svg, setSvg] = useState<string>('');

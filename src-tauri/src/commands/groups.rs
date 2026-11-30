@@ -30,7 +30,7 @@ pub async fn add_group(
     session: State<'_, SessionState>,
     payload: GroupPayload,
 ) -> Result<Group, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "groups.manage").await?;
     validate_group_name(&payload.name)?;
     group_service::create(&payload).await.map_err(|e| e.to_string())
 }
@@ -41,7 +41,7 @@ pub async fn update_group(
     id: String,
     payload: GroupPayload,
 ) -> Result<Group, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "groups.manage").await?;
     validate_group_name(&payload.name)?;
     group_service::update(&id, &payload).await.map_err(|e| e.to_string())
 }
@@ -51,7 +51,7 @@ pub async fn delete_group(
     session: State<'_, SessionState>,
     id: String,
 ) -> Result<(), String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "groups.manage").await?;
     group_service::delete(&id).await.map_err(|e| e.to_string())
 }
 

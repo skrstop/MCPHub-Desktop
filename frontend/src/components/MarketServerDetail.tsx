@@ -166,14 +166,16 @@ const MarketServerDetail: React.FC<MarketServerDetailProps> = ({
             <span className="text-sm font-normal text-gray-600 ml-4">
               {t('market.author')}: {server.author?.name || t('market.unknown')} •{' '}
               {t('market.license')}: {server.license} •
-              <a
-                href={server.repository.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-blue-500 hover:underline ml-1"
-              >
-                {t('market.repository')}
-              </a>
+              {server.repository?.url ? (
+                <a
+                  href={server.repository.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-blue-500 hover:underline ml-1"
+                >
+                  {t('market.repository')}
+                </a>
+              ) : null}
             </span>
           </h2>
         </div>

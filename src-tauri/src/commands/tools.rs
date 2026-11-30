@@ -43,11 +43,21 @@ pub async fn call_tool(
 ) -> Result<ToolCallResult, String> {
     // Executes arbitrary upstream tools; admin-gated in multi-user mode
     // (skipAuth short-circuits).
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "servers.call").await?;
     // #1299 parity: opt-in pre-call guard for high-risk arguments.
-    crate::services::tool_call_guard::assert_safe(&arguments)
-        .await
-        .map_err(|e| e)?;
+    // Code Mode exemption (R23, bridge parity): the `code` field holds
+    // sandboxed JS whose template literals false-positive the shell-injection
+    // heuristics; the sandbox's inner `tools.call` re-enters the guarded
+    // dispatch and is checked strictly there.
+    // R34: exemption additionally requires the BUILTIN server — an upstream
+    // server naming its tool `smart_code_execute` must NOT skip the guard.
+    if !(server_name == crate::rag::service::BUILTIN_SERVER_NAME
+        && crate::smart_routing::code_mode::is_code_mode_tool(&tool_name))
+    {
+        crate::services::tool_call_guard::assert_safe(&arguments)
+            .await
+            .map_err(|e| e)?;
+    }
     // Check if tool is enabled before calling
     let tools = pool::list_tools_for(&server_name).await.map_err(|e| e.to_string())?;
     let filtered = server_tool_config_service::apply_tool_filters(&server_name, tools)

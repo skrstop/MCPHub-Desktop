@@ -1,11 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Switch } from '@/components/ui/ToggleGroup';
 import { MultiSelect } from '@/components/ui/MultiSelect';
 import { SimpleSelect } from '@/components/ui/SimpleSelect';
-import { Copy, Edit, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Copy, Edit, Trash2, X } from 'lucide-react';
 import { useToast } from '@/contexts/ToastContext';
 import { copyText } from '@/components/ui/EndpointCopy';
+import {
+  BEARER_KEY_MAX_EXPIRES_IN_DAYS,
+  BEARER_KEY_MIN_EXPIRES_IN_DAYS,
+  formatBearerKeyLastUsed,
+  getBearerKeyExpiryState,
+  validateExpiresInDaysInput,
+} from '@/utils/bearerKeyExpiry';
 import type { BearerKey } from '@/types';
 
 
@@ -28,6 +35,7 @@ interface BearerKeyRowProps {
       allowedServers: string;
       excludedGroups: string;
       excludedServers: string;
+      expiresInDays?: number | null;
     },
   ) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
@@ -54,8 +62,38 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
   const [selectedServers, setSelectedServers] = useState<string[]>(keyData.allowedServers || []);
   const [excludedGroups, setExcludedGroups] = useState<string[]>(keyData.excludedGroups || []);
   const [excludedServers, setExcludedServers] = useState<string[]>(keyData.excludedServers || []);
+  // Origin #1580: edit-form expiry mode. 'keep' round-trips the stored value,
+  // 'set' resolves a day count from now, 'clear' removes the expiry.
+  const [expiryMode, setExpiryMode] = useState<'keep' | 'set' | 'clear'>('keep');
+  const [expiryDaysInput, setExpiryDaysInput] = useState('30');
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+
+  const expiryState = useMemo(() => getBearerKeyExpiryState(keyData), [keyData]);
+  const lastUsedDisplay = useMemo(
+    () => formatBearerKeyLastUsed(keyData.lastUsedAt, t),
+    [keyData.lastUsedAt, t],
+  );
+
+  const expiryLabel = useMemo(() => {
+    if (expiryState.expired) {
+      return t('settings.bearerKeyExpired');
+    }
+    if (expiryState.daysRemaining === null) {
+      return t('settings.bearerKeyExpirationNever');
+    }
+    if (expiryState.daysRemaining === 1) {
+      return t('settings.bearerKeyExpiresInOneDay');
+    }
+    return t('settings.bearerKeyExpiresInDays', { count: expiryState.daysRemaining });
+  }, [expiryState.daysRemaining, expiryState.expired, t]);
+
+  const expiryTooltip = keyData.expiresAt
+    ? new Date(keyData.expiresAt).toLocaleString()
+    : undefined;
+  const lastUsedTooltip = keyData.lastUsedAt
+    ? new Date(keyData.lastUsedAt).toLocaleString()
+    : undefined;
 
   useEffect(() => {
     if (!isEditing) {
@@ -66,6 +104,8 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
       setSelectedServers(keyData.allowedServers || []);
       setExcludedGroups(keyData.excludedGroups || []);
       setExcludedServers(keyData.excludedServers || []);
+      setExpiryMode('keep');
+      setExpiryDaysInput('30');
     }
   }, [keyData, isEditing]);
 
@@ -102,6 +142,17 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
 
     setSaving(true);
     try {
+      let expiresInDays: number | null | undefined = undefined;
+      if (expiryMode === 'clear') {
+        expiresInDays = null;
+      } else if (expiryMode === 'set') {
+        const parsedDays = validateExpiresInDaysInput(expiryDaysInput);
+        if (parsedDays === null || Number.isNaN(parsedDays)) {
+          showToast(t('settings.bearerKeyInvalidExpiresInDays'), 'error');
+          return;
+        }
+        expiresInDays = parsedDays;
+      }
       await onSave(keyData.id, {
         name,
         enabled,
@@ -110,6 +161,7 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
         allowedServers: selectedServers.join(', '),
         excludedGroups: excludedGroups.join(', '),
         excludedServers: excludedServers.join(', '),
+        ...(expiresInDays !== undefined ? { expiresInDays } : {}),
       });
       setIsEditing(false);
     } catch {
@@ -180,7 +232,7 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
 
   const editForm = isEditing ? (
       <tr>
-        <td colSpan={5} className="p-0 border-b border-gray-200 dark:border-gray-700">
+        <td colSpan={7} className="p-0 border-b border-gray-200 dark:border-gray-700">
           <div className="bg-gray-50 dark:bg-[var(--hub-item)] p-5">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 mb-4">
               <div className="md:col-span-3">
@@ -243,6 +295,50 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
                   ]}
                 />
               </div>}
+
+              {isAdmin && isSystemKey && (
+                <>
+                  <div className="w-44">
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      {t('settings.bearerKeyExpiration')}
+                    </label>
+                    <SimpleSelect
+                      className="w-full"
+                      ariaLabel={t('settings.bearerKeyExpiration') || 'Expiration'}
+                      value={expiryMode}
+                      onChange={(v) => setExpiryMode(v as typeof expiryMode)}
+                      disabled={loading || saving}
+                      options={[
+                        {
+                          value: 'keep',
+                          label: `${t('settings.bearerKeyExpirationKeep')} (${expiryLabel})`,
+                        },
+                        { value: 'set', label: t('settings.bearerKeyExpirationSet') },
+                        ...(keyData.expiresAt
+                          ? [{ value: 'clear', label: t('settings.bearerKeyExpirationClear') }]
+                          : []),
+                      ]}
+                    />
+                  </div>
+                  {expiryMode === 'set' && (
+                    <div className="w-32">
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        {t('settings.bearerKeyExpirationDaysLabel')}
+                      </label>
+                      <input
+                        type="number"
+                        min={BEARER_KEY_MIN_EXPIRES_IN_DAYS}
+                        max={BEARER_KEY_MAX_EXPIRES_IN_DAYS}
+                        step={1}
+                        className="block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
+                        value={expiryDaysInput}
+                        onChange={(e) => setExpiryDaysInput(e.target.value)}
+                        disabled={loading || saving}
+                      />
+                    </div>
+                  )}
+                </>
+              )}
 
               {/* Show single selector for groups or servers mode */}
               {isAdmin && isSystemKey && !isCustomMode && !isExcludeMode && accessType !== 'all' && (
@@ -393,6 +489,27 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
       </td>
       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
         {formatAccessTypeDisplay(keyData)}
+      </td>
+      <td className="px-6 py-4 whitespace-nowrap text-xs" title={expiryTooltip}>
+        {expiryState.expired ? (
+          <span className="inline-flex items-center gap-1 rounded-full bg-[var(--hub-err-soft,rgba(239,68,68,0.12))] px-2 py-0.5 text-[11px] font-medium text-[var(--hub-err)]">
+            <AlertTriangle size={11} aria-hidden="true" />
+            {t('settings.bearerKeyExpired')}
+          </span>
+        ) : expiryState.expiringSoon ? (
+          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+            <AlertTriangle size={11} aria-hidden="true" />
+            {expiryLabel}
+          </span>
+        ) : (
+          <span className="text-[11px] text-[var(--hub-ink-3)]">{expiryLabel}</span>
+        )}
+      </td>
+      <td
+        className="px-6 py-4 whitespace-nowrap text-xs text-[var(--hub-ink-2)]"
+        title={lastUsedTooltip}
+      >
+        {lastUsedDisplay}
       </td>
       <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
         <button

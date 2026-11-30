@@ -67,6 +67,7 @@ const RuntimeVersionManager: React.FC<Props> = ({ runtime }) => {
   // 监听后端推送的安装进度事件
   useEffect(() => {
     let unlisten: UnlistenFn | undefined;
+    let cancelled = false;
     listen<RuntimeProgress>('runtime://progress', (event) => {
       const payload = event.payload;
       // 仅处理当前组件对应的运行时
@@ -80,9 +81,13 @@ const RuntimeVersionManager: React.FC<Props> = ({ runtime }) => {
         });
       }
     }).then((un) => {
-      unlisten = un;
+      // R38: component unmounted before the promise resolved — unregister
+      // immediately instead of leaking the listener (ServerCard pattern).
+      if (cancelled) un();
+      else unlisten = un;
     });
     return () => {
+      cancelled = true;
       unlisten?.();
     };
   }, [runtime]);
@@ -90,12 +95,16 @@ const RuntimeVersionManager: React.FC<Props> = ({ runtime }) => {
   // 监听缓存清除事件，刷新版本列表
   useEffect(() => {
     let unlisten: UnlistenFn | undefined;
+    let cancelled = false;
     listen('cache://cleared', () => {
       fetchVersions();
     }).then((un) => {
-      unlisten = un;
+      // R38: same unmount-before-resolve guard as above.
+      if (cancelled) un();
+      else unlisten = un;
     });
     return () => {
+      cancelled = true;
       unlisten?.();
     };
   }, [fetchVersions]);

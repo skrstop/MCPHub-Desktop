@@ -121,7 +121,7 @@ describe('ToolResultCompressionSection', () => {
     fireEvent.change(minInput, { target: { value: '0' } });
     await user.click(screen.getByRole('button', { name: 'common.save' }));
     expect(toastMocks.showToast).toHaveBeenCalledWith(
-      'settings.toolResultCompressionMinTokens must be a positive number',
+      'settings.mustBePositiveNumber',
       'error',
     );
     expect(settingsMocks.updateToolResultCompressionConfigBatch).not.toHaveBeenCalled();
@@ -134,7 +134,7 @@ describe('ToolResultCompressionSection', () => {
     fireEvent.change(minInput, { target: { value: 'abc' } });
     await user.click(screen.getByRole('button', { name: 'common.save' }));
     expect(toastMocks.showToast).toHaveBeenCalledWith(
-      'settings.toolResultCompressionMinTokens must be a positive number',
+      'settings.mustBePositiveNumber',
       'error',
     );
     expect(settingsMocks.updateToolResultCompressionConfigBatch).not.toHaveBeenCalled();
@@ -147,7 +147,7 @@ describe('ToolResultCompressionSection', () => {
     fireEvent.change(maxInput, { target: { value: '-5' } });
     await user.click(screen.getByRole('button', { name: 'common.save' }));
     expect(toastMocks.showToast).toHaveBeenCalledWith(
-      'settings.toolResultCompressionMaxOutputTokens must be a positive number',
+      'settings.mustBePositiveNumber',
       'error',
     );
     expect(settingsMocks.updateToolResultCompressionConfigBatch).not.toHaveBeenCalled();
@@ -235,13 +235,13 @@ describe('ToolResultCompressionSection 补充分支', () => {
     fireEvent.change(numbers[0], { target: { value: '0' } });
     await user.click(screen.getAllByRole('button')[0]);
     await waitFor(() => {
-      expect(toastMocks.showToast).toHaveBeenCalledWith('Minimum tokens must be a positive number', 'error');
+      expect(toastMocks.showToast).toHaveBeenCalledWith('settings.mustBePositiveNumber', 'error');
     });
     fireEvent.change(numbers[0], { target: { value: '3000' } });
     fireEvent.change(numbers[1], { target: { value: '-1' } });
     await user.click(screen.getAllByRole('button')[0]);
     await waitFor(() => {
-      expect(toastMocks.showToast).toHaveBeenLastCalledWith('Output token budget must be a positive number', 'error');
+      expect(toastMocks.showToast).toHaveBeenLastCalledWith('settings.mustBePositiveNumber', 'error');
     });
   });
 });

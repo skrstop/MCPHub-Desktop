@@ -32,7 +32,7 @@ pub async fn list_cloud_servers(
 ) -> Result<serde_json::Value, String> {
     // Spends the stored MCPRouter API key on an authenticated external call —
     // admin-gated like every other consumer of shared credentials.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "market.cloud").await?;
     let (api_key, referer, title, base_url) = get_mcprouter_config().await?;
     if api_key.is_empty() {
         // Parity with get_cloud_server_tools: a request with an empty
@@ -75,7 +75,7 @@ pub async fn get_cloud_server_tools(
     session: tauri::State<'_, SessionState>,
     server: String,
 ) -> Result<serde_json::Value, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "market.cloud").await?;
     let (api_key, referer, title, base_url) = get_mcprouter_config().await?;
     if api_key.is_empty() {
         return Err("MCPROUTER_API_KEY_NOT_CONFIGURED".to_string());

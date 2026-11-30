@@ -430,7 +430,7 @@ pub fn run() {
                     tokio::time::sleep(std::time::Duration::from_secs(5 * 60)).await;
                     loop {
                         // run_cleanup_with_summary already logs to both stderr and database
-                        let _ = services::log_service::run_cleanup_with_summary().await;
+                        let summary = services::log_service::run_cleanup_with_summary().await;
                         // OAuth provider: drop expired codes/tokens opportunistically.
                         services::oauth_provider::cleanup_expired().await;
                         // Decision-support request history: retention days
@@ -454,6 +454,7 @@ pub fn run() {
                                 &format!("decision history cleanup failed: {e}"),
                             );
                         }
+                        services::log_service::record_cleanup_run("periodic", &summary).await;
                         // Cleanup interval is also configurable
                         // (dataCleanup.cleanupIntervalHours, Data Cleanup
                         // settings; default 6h). Re-read each cycle so a
@@ -547,6 +548,7 @@ pub fn run() {
             commands::users::add_user,
             commands::users::update_user,
             commands::users::delete_user,
+            commands::users::set_user_suspended,
             // Config commands
             commands::config::get_system_config,
             commands::config::update_system_config,
@@ -572,6 +574,7 @@ pub fn run() {
             commands::logs::get_tool_activities,
             commands::logs::clear_tool_activities,
             commands::logs::cleanup_old_logs,
+            commands::logs::get_last_cleanup_time,
             commands::logs::cleanup_activity_logs,
             // Bearer key commands
             commands::bearer_keys::list_bearer_keys,
@@ -717,7 +720,20 @@ pub fn run() {
             commands::rag::refresh_rag_source,
             commands::rag::preview_rag_source_update,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running MCPHub application");
+        .build(tauri::generate_context!())
+        .expect("error while building MCPHub application")
+        .run(|_app, event| {
+            // R40: cleanup MCP child processes on EVERY exit path — the tray
+            // quit handler only covers its own menu event; macOS Dock quit /
+            // relaunch() after an update / OS logout all bypass it and would
+            // orphan npx/uvx grandchildren (kill_on_drop only kills the
+            // direct child). RunEvent::Exit fires exactly once when the loop
+            // actually ends (ExitRequested can still be prevented).
+            if matches!(event, tauri::RunEvent::Exit) {
+                tauri::async_runtime::block_on(async {
+                    crate::mcp::pool::disconnect_all().await;
+                });
+            }
+        });
 }
 

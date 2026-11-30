@@ -212,9 +212,12 @@ describe('AuthContext', () => {
     let ctx!: ReturnType<typeof useAuth>;
     renderAuth((a) => (ctx = a));
     await waitFor(() => expect(screen.getByTestId('user').textContent).toBe('admin'));
+    // logout() now re-runs loadUser (to refresh the multiUser flag for the
+    // login page) — simulate the token being gone before it runs.
+    authServiceMocks.getToken.mockReturnValue(null);
     act(() => ctx.logout());
     expect(authServiceMocks.logout).toHaveBeenCalled();
-    expect(screen.getByTestId('authed').textContent).toBe('false');
+    await waitFor(() => expect(screen.getByTestId('authed').textContent).toBe('false'));
   });
 
   it('exitGuestMode 默认调用 apiPut 关闭 skipAuth', async () => {
@@ -230,7 +233,7 @@ describe('AuthContext', () => {
     expect(screen.getByTestId('authed').textContent).toBe('false');
   });
 
-  it('exitGuestMode 在 apiPut 抛错时仍继续登出', async () => {
+  it('exitGuestMode 在 apiPut 抛错时不登出并报错（R37：静默登出会让用户误以为已启用认证）', async () => {
     apiPut.mockRejectedValue(new Error('put fail'));
     const dbg = vi.spyOn(console, 'debug').mockImplementation(() => {});
     let ctx!: ReturnType<typeof useAuth>;
@@ -240,7 +243,9 @@ describe('AuthContext', () => {
       await ctx.exitGuestMode();
     });
     expect(dbg).toHaveBeenCalled();
-    expect(authServiceMocks.logout).toHaveBeenCalled();
+    // R37: server write failed — stay logged in as guest and surface the error.
+    expect(authServiceMocks.logout).not.toHaveBeenCalled();
+    expect(ctx.auth.error).toBeTruthy();
     dbg.mockRestore();
   });
 

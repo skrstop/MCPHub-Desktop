@@ -455,7 +455,7 @@ fn sqls(t: FtsTable) -> &'static FtsSql {
                     )
                     .leak(),
                     select_rowid: format!("SELECT rowid FROM {name} WHERE ref_id = ?1").leak(),
-                    search: format!("SELECT ref_id FROM {name} WHERE {name} MATCH ?1 ORDER BY rank LIMIT ?2")
+                    search: format!("SELECT ref_id FROM {name} WHERE {name} MATCH ?1 ORDER BY rank")
                         .leak(),
                     count: format!("SELECT COUNT(*) FROM {name}").leak(),
                     clear: format!("DELETE FROM {name}").leak(),
@@ -615,11 +615,15 @@ pub(crate) async fn search_ref_ids_weighted_on(
     let sql = sqls(table).search;
     // ref_id → (命中数, 首次出现序)。首次出现序 = 各 token 查询的 rank 序依次
     // 合并的顺序，作为 count 相同时的确定性 tiebreak。
+    // R47: NO per-token LIMIT — a token matching more rows than `limit`
+    // (e.g. "error" in app_log) would have its excess rows vanish entirely
+    // (not ranked lower: gone), breaking deep pagination and under-counting
+    // multi-token hits. The candidate set is bounded by the source table's
+    // retention instead; the final truncate below still caps the output.
     let mut merged: std::collections::HashMap<String, (i64, u32)> = std::collections::HashMap::new();
     for expr in &exprs {
         let ids: Vec<String> = sqlx::query_scalar(sql)
             .bind(expr)
-            .bind(limit)
             .fetch_all(pool)
             .await?;
         for (seq, id) in ids.into_iter().enumerate() {
@@ -762,7 +766,7 @@ impl FtsTable {
             // rebuild_all 每次启动都会把 create/update 写入的标签从索引抹掉
             //（Round 10 复核发现）。非敏感列，可安全索引。
             FtsTable::Servers => &["name", "description", "tags"],
-            FtsTable::Groups => &["name", "description"],
+            FtsTable::Groups => &["name", "description", "instructions"],
             FtsTable::RagDocs => &["name"],
             FtsTable::Skills => &["dir_name", "name", "description"],
             FtsTable::Prompts => &["name", "title", "description"],

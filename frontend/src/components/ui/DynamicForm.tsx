@@ -17,7 +17,7 @@ interface DynamicFormProps {
   onSubmit: (values: Record<string, any>) => void;
   onCancel: () => void;
   loading?: boolean;
-  storageKey?: string; // Optional key for localStorage persistence
+  storageKey?: string; // Optional key for sessionStorage persistence (R21: form values may be credentials — cleared when the app closes)
   title?: string; // Optional title to display instead of default parameters title
 }
 
@@ -79,7 +79,7 @@ const DynamicForm: React.FC<DynamicFormProps> = ({
     return convertToJsonSchema(schema);
   }, [schema]);
 
-  // Initialize form values with defaults or from localStorage
+  // Initialize form values with defaults or from sessionStorage
   useEffect(() => {
     const initializeValues = (schema: JsonSchema, path: string = ''): Record<string, any> => {
       const values: Record<string, any> = {};
@@ -114,10 +114,10 @@ const DynamicForm: React.FC<DynamicFormProps> = ({
 
     let initialValues = initializeValues(jsonSchema);
 
-    // Try to load saved form data from localStorage
+    // Try to load saved form data from sessionStorage
     if (storageKey) {
       try {
-        const savedData = localStorage.getItem(storageKey);
+        const savedData = sessionStorage.getItem(storageKey);
         if (savedData) {
           const parsedData = JSON.parse(savedData);
           // Merge saved data with initial values, preserving structure
@@ -147,12 +147,12 @@ const DynamicForm: React.FC<DynamicFormProps> = ({
       const parsedJson = JSON.parse(text);
       setFormValues(parsedJson);
 
-      // Save to localStorage if storageKey is provided
+      // Save to sessionStorage if storageKey is provided
       if (storageKey) {
         try {
-          localStorage.setItem(storageKey, JSON.stringify(parsedJson));
+          sessionStorage.setItem(storageKey, JSON.stringify(parsedJson));
         } catch (error) {
-          console.warn('Failed to save form data to localStorage:', error);
+          console.warn('Failed to save form data to sessionStorage:', error);
         }
       }
     } catch (error) {
@@ -207,12 +207,12 @@ const DynamicForm: React.FC<DynamicFormProps> = ({
 
       current[lastKey] = value;
 
-      // Save to localStorage if storageKey is provided
+      // Save to sessionStorage if storageKey is provided
       if (storageKey) {
         try {
-          localStorage.setItem(storageKey, JSON.stringify(newValues));
+          sessionStorage.setItem(storageKey, JSON.stringify(newValues));
         } catch (error) {
-          console.warn('Failed to save form data to localStorage:', error);
+          console.warn('Failed to save form data to sessionStorage:', error);
         }
       }
 

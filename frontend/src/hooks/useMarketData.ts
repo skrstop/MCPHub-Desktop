@@ -32,6 +32,11 @@ export const useMarketData = (externalServersPerPage?: number) => {
   const serversPerPageRef = useRef(serversPerPage);
   const [totalPages, setTotalPages] = useState(1);
 
+  // R38: request epoch — a slow earlier list response must not overwrite a
+  // newer search/filter/fetch (pagination already uses refs; this closes the
+  // response-reordering gap).
+  const listEpochRef = useRef(0);
+
   // Apply pagination to data
   const applyPagination = useCallback(
     (data: MarketServer[], page: number, itemsPerPage = serversPerPageRef.current) => {
@@ -54,6 +59,7 @@ export const useMarketData = (externalServersPerPage?: number) => {
 
   // Fetch all market servers
   const fetchMarketServers = useCallback(async () => {
+    const epoch = ++listEpochRef.current;
     try {
       setLoading(true);
       const data: ApiResponse<MarketServer[]> = await apiGet('/market/servers');
@@ -71,7 +77,7 @@ export const useMarketData = (externalServersPerPage?: number) => {
       console.error('Error fetching market servers', { err });
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (epoch === listEpochRef.current) setLoading(false);
     }
   }, [t, applyPagination]);
 
@@ -143,6 +149,7 @@ export const useMarketData = (externalServersPerPage?: number) => {
   // Search servers by query
   const searchServers = useCallback(
     async (query: string) => {
+      const epoch = ++listEpochRef.current;
       try {
         setLoading(true);
         setSearchQuery(query);
@@ -157,6 +164,7 @@ export const useMarketData = (externalServersPerPage?: number) => {
           `/market/servers/search?query=${encodeURIComponent(query)}`,
         );
 
+        if (epoch !== listEpochRef.current) return;
         if (data && data.success && Array.isArray(data.data)) {
           setAllServers(data.data);
           setCurrentPage(1);
@@ -169,7 +177,7 @@ export const useMarketData = (externalServersPerPage?: number) => {
         console.error('Error searching market servers', { query, err });
         setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setLoading(false);
+        if (epoch === listEpochRef.current) setLoading(false);
       }
     },
     [t, allServers, applyPagination, fetchMarketServers],
@@ -178,6 +186,7 @@ export const useMarketData = (externalServersPerPage?: number) => {
   // Filter servers by category
   const filterByCategory = useCallback(
     async (category: string) => {
+      const epoch = ++listEpochRef.current;
       try {
         setLoading(true);
         setSelectedCategory(category);
@@ -192,6 +201,7 @@ export const useMarketData = (externalServersPerPage?: number) => {
           `/market/categories/${encodeURIComponent(category)}`,
         );
 
+        if (epoch !== listEpochRef.current) return;
         if (data && data.success && Array.isArray(data.data)) {
           setAllServers(data.data);
           setCurrentPage(1);
@@ -204,7 +214,7 @@ export const useMarketData = (externalServersPerPage?: number) => {
         console.error('Error filtering market servers by category', { category, err });
         setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setLoading(false);
+        if (epoch === listEpochRef.current) setLoading(false);
       }
     },
     [t, fetchMarketServers, applyPagination],
@@ -213,6 +223,7 @@ export const useMarketData = (externalServersPerPage?: number) => {
   // Filter servers by tag
   const filterByTag = useCallback(
     async (tag: string) => {
+      const epoch = ++listEpochRef.current;
       try {
         setLoading(true);
         setSelectedTag(tag);
@@ -227,6 +238,7 @@ export const useMarketData = (externalServersPerPage?: number) => {
           `/market/tags/${encodeURIComponent(tag)}`,
         );
 
+        if (epoch !== listEpochRef.current) return;
         if (data && data.success && Array.isArray(data.data)) {
           setAllServers(data.data);
           setCurrentPage(1);
@@ -239,7 +251,7 @@ export const useMarketData = (externalServersPerPage?: number) => {
         console.error('Error filtering market servers by tag', { tag, err });
         setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setLoading(false);
+        if (epoch === listEpochRef.current) setLoading(false);
       }
     },
     [t, fetchMarketServers, applyPagination],

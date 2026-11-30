@@ -40,16 +40,20 @@ pub async fn smart_routing_status() -> Result<SmartRoutingStatus, String> {
         Vec::new()
     };
     // Context footprint of the meta tools on the root scope: mirror what a
-    // client connecting to /mcp/$smart receives in tools/list.
+    // client connecting to /mcp/$smart receives in tools/list — including the
+    // Code Mode entry points (smart_code_execute[_read]) so the estimate
+    // tracks the actual listing as toggles change.
     let meta_tools_context_tokens = if settings.enabled {
         let (scope_description, servers_list, _) =
             crate::smart_routing::meta::compute_scope("").await;
-        let tools = crate::smart_routing::meta::build_meta_tools(
+        let mut tools = crate::smart_routing::meta::build_meta_tools(
             &scope_description,
             &servers_list,
             settings.progressive_disclosure,
             None,
         );
+        let cm = settings.code_mode.unwrap_or_default().normalized();
+        tools.extend(crate::smart_routing::code_mode::build_listing_tools(&cm));
         let chars: usize = tools
             .iter()
             .map(|t| serde_json::to_string(t).map(|s| s.len()).unwrap_or(0))
@@ -77,7 +81,7 @@ pub async fn smart_routing_status() -> Result<SmartRoutingStatus, String> {
 pub async fn smart_routing_reindex_participants(
     session: tauri::State<'_, crate::commands::auth::SessionState>,
 ) -> Result<(usize, usize), String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "settings.smartRouting").await?;
     crate::smart_routing::index::reindex_participants()
         .await
         .map_err(|e| e.to_string())
@@ -87,7 +91,7 @@ pub async fn smart_routing_reindex_participants(
 pub async fn smart_routing_reindex(session: tauri::State<'_, crate::commands::auth::SessionState>) -> Result<usize, String> {
     // Triggers a full embedding re-index and can spin up the shared mv model
     // runtime — admin-only (review round 8, 2026-10-04).
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "settings.smartRouting").await?;
     crate::smart_routing::index::reindex_all()
         .await
         .map_err(|e| e.to_string())
@@ -208,7 +212,7 @@ pub async fn smart_routing_search(
     session: tauri::State<'_, crate::commands::auth::SessionState>,
     payload: SmartSearchPayload,
 ) -> Result<Vec<crate::smart_routing::search::SmartSearchResult>, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "servers.call").await?;
     let query = normalize_search_query(&payload.query)?;
     let allowed_servers = match payload.scope.as_deref() {
         None => None,

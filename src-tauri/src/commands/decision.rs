@@ -26,7 +26,7 @@ pub async fn decision_status(
     session: State<'_, crate::commands::auth::SessionState>,
     app: AppHandle,
 ) -> Result<DecisionStatus, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "decision.view").await?;
     let enabled = crate::services::decision_service::is_enabled();
     // Effective model (includes the decide path's ready-fallback): the status
     // row must say what will actually run.
@@ -90,7 +90,7 @@ pub async fn decision_set_enabled(
     app: AppHandle,
     enabled: bool,
 ) -> Result<(), String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "decision.manage").await?;
     crate::services::decision_service::set_enabled(&app, enabled)
         .await
         .map_err(|e| e.to_string())
@@ -102,7 +102,7 @@ pub async fn decision_list_models(
     session: State<'_, crate::commands::auth::SessionState>,
     app: AppHandle,
 ) -> Result<Vec<RagModelInfo>, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "decision.view").await?;
     crate::mv::models::list_models_kind(&app, ModelKind::Decision).map_err(|e| e.to_string())
 }
 
@@ -114,7 +114,7 @@ pub async fn decision_select_model(
     app: AppHandle,
     model: String,
 ) -> Result<(), String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "decision.manage").await?;
     crate::mv::models::ensure_model_ready_kind(&app, ModelKind::Decision, &model)
         .map_err(|e| e.to_string())?;
     crate::mv::models::set_decision_model(&model)
@@ -137,7 +137,7 @@ pub async fn decision_download_model(
     model: String,
     source: Option<String>,
 ) -> Result<(), String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "decision.manage").await?;
     tauri::async_runtime::spawn_blocking(move || {
         crate::mv::models::download_model_kind(&app, ModelKind::Decision, &model, source.as_deref())
             .map_err(|e| e.to_string())
@@ -156,7 +156,7 @@ pub async fn decision_download_status(
     session: State<'_, crate::commands::auth::SessionState>,
     model: String,
 ) -> Result<Option<crate::mv::models::RagModelDownloadProgress>, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "decision.view").await?;
     Ok(crate::mv::models::download_status_kind(
         ModelKind::Decision,
         &model,
@@ -169,7 +169,7 @@ pub async fn decision_download_cancel(
     session: State<'_, crate::commands::auth::SessionState>,
     model: String,
 ) -> Result<bool, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "decision.manage").await?;
     Ok(crate::mv::models::cancel_download_kind(ModelKind::Decision, &model))
 }
 
@@ -180,7 +180,7 @@ pub async fn decision_decide(
     app: AppHandle,
     request: DecisionRequest,
 ) -> Result<DecisionOutput, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "decision.view").await?;
     crate::services::decision_service::decide_and_record(&app, request, "ui")
         .await
         .map_err(|e| e.to_string())
@@ -193,7 +193,7 @@ pub async fn decision_history_list(
     limit: Option<i64>,
     offset: Option<i64>,
 ) -> Result<Vec<crate::services::decision_service::DecisionHistoryEntry>, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "decision.view").await?;
     crate::services::decision_service::list_history(limit.unwrap_or(50), offset.unwrap_or(0))
         .await
         .map_err(|e| e.to_string())
@@ -205,7 +205,7 @@ pub async fn decision_history_get(
     session: State<'_, crate::commands::auth::SessionState>,
     id: String,
 ) -> Result<Option<crate::services::decision_service::DecisionHistoryEntry>, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "decision.view").await?;
     crate::services::decision_service::get_history(&id)
         .await
         .map_err(|e| e.to_string())
@@ -216,7 +216,7 @@ pub async fn decision_history_get(
 pub async fn decision_history_clear(
     session: State<'_, crate::commands::auth::SessionState>,
 ) -> Result<u64, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "decision.manage").await?;
     crate::services::decision_service::clear_history()
         .await
         .map_err(|e| e.to_string())
@@ -227,7 +227,7 @@ pub async fn decision_history_clear(
 pub async fn decision_history_count(
     session: State<'_, crate::commands::auth::SessionState>,
 ) -> Result<i64, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "decision.view").await?;
     crate::services::decision_service::count_history()
         .await
         .map_err(|e| e.to_string())

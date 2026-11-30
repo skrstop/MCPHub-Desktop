@@ -472,6 +472,7 @@ mod tests {
             allowed_servers: Vec::new(),
             excluded_groups: vec![old.clone(), "keep-b".to_string()],
             excluded_servers: vec!["srv".to_string()],
+            expires_in_days: None,
         };
         let key = crate::services::bearer_key_service::create(&p).await.unwrap();
         // A second key that must stay untouched.

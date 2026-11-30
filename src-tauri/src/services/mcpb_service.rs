@@ -178,19 +178,18 @@ fn resolve_server_extract_dir(base: &Path, server_name: &str) -> Result<PathBuf>
     Ok(target)
 }
 
-/// Origin `cleanupOldMcpbServer`: remove `server-{name}`* directories from
-/// the upload root. Failures are warned and do NOT block installation.
+/// Origin `cleanupOldMcpbServer` parity intent: remove the
+/// `server-{name}` directory from the upload root. Failures are warned and
+/// do NOT block installation. Desktop hardening over the origin
+/// `server-{name}*` glob: `-` is a legal character INSIDE a server name
+/// (`fs-extra` → `server-fs-extra`), so no suffix boundary can distinguish
+/// a sibling bundle's directory — only the exact directory is removed
+/// (installing `fs` must not delete `server-fs-extra`).
 fn cleanup_old_mcpb_server(upload_dir: &Path, server_name: &str) {
-    let prefix = format!("server-{server_name}");
-    let Ok(entries) = std::fs::read_dir(upload_dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with(&prefix) && entry.path().is_dir() {
-            if let Err(e) = std::fs::remove_dir_all(entry.path()) {
-                log::warn!("Failed to cleanup old MCPB server directory {:?}: {e}", entry.path());
-            }
+    let target = upload_dir.join(format!("server-{server_name}"));
+    if target.is_dir() {
+        if let Err(e) = std::fs::remove_dir_all(&target) {
+            log::warn!("Failed to cleanup old MCPB server directory {:?}: {e}", target);
         }
     }
 }
@@ -276,18 +275,28 @@ fn process_mcpb_in(upload_root: &Path, mcpb_path: &Path) -> Result<McpbUploadRes
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let temp_extract_dir = upload_root.join(format!("temp-extracted-{now_ms}"));
-    // Nanosecond suffix guards against a same-millisecond collision.
-    let temp_extract_dir = if temp_extract_dir.exists() {
-        upload_root.join(format!("temp-extracted-{now_ms}-{}", std::process::id()))
-    } else {
-        temp_extract_dir
+    // R44: atomic exclusive create — the old exists()-check + pid fallback
+    // had a TOCTOU window (two concurrent uploads in the same process share
+    // the pid, so a same-millisecond collision interleaved extractions).
+    let temp_extract_dir = {
+        let mut attempt = 0u64;
+        loop {
+            let candidate = upload_root.join(format!(
+                "temp-extracted-{now_ms}-{attempt}-{}",
+                std::process::id()
+            ));
+            match std::fs::create_dir(&candidate) {
+                Ok(()) => break candidate,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    attempt += 1;
+                    continue;
+                }
+                Err(e) => return Err(anyhow!("failed to create temp extract directory: {e}")),
+            }
+        }
     };
 
     let result = (|| -> Result<McpbUploadResult> {
-        std::fs::create_dir_all(&temp_extract_dir)
-            .map_err(|e| anyhow!("failed to create temp extract directory: {e}"))?;
-
         let manifest_content = extract_mcpb_archive(mcpb_path, &temp_extract_dir)?;
         let manifest: Value = serde_json::from_str(&manifest_content)
             .map_err(|e| anyhow!("Invalid manifest JSON: {e}"))?;
@@ -346,6 +355,25 @@ pub async fn upload_mcpb(app: &AppHandle) -> Result<Option<McpbUploadResult>> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    /// R4 regression: prefix cleanup must not delete a sibling bundle whose
+    /// name merely extends this one (`fs` vs `fs-extra`) — exact match only.
+    #[test]
+    fn cleanup_respects_name_boundary() {
+        let base = temp_base("cleanup-boundary");
+        std::fs::create_dir_all(base.join("server-fs")).unwrap();
+        std::fs::create_dir_all(base.join("server-fs-extra")).unwrap();
+        std::fs::create_dir_all(base.join("server-fs.old")).unwrap();
+        std::fs::create_dir_all(base.join("server-other")).unwrap();
+
+        cleanup_old_mcpb_server(&base, "fs");
+
+        assert!(!base.join("server-fs").exists(), "exact dir must be removed");
+        assert!(base.join("server-fs-extra").exists(), "sibling extension must survive");
+        assert!(base.join("server-fs.old").exists(), "sibling dotted name must survive");
+        assert!(base.join("server-other").exists(), "unrelated dir must survive");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     fn temp_base(tag: &str) -> PathBuf {
         let nanos = SystemTime::now()

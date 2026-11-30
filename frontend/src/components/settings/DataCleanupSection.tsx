@@ -59,6 +59,18 @@ const formatSize = (bytes: number) => {
   return `${bytes} B`;
 };
 
+/** 标题旁的最近清理时间：优先手动，其次定时；都没有 → 从未执行。 */
+const formatLastCleanup = (
+  runs: { periodic?: { finishedAt: string } | null; manual?: { finishedAt: string } | null } | null,
+): string => {
+  const latest = runs?.manual?.finishedAt || runs?.periodic?.finishedAt;
+  if (!latest) return '-';
+  const d = new Date(latest);
+  if (Number.isNaN(d.getTime())) return '-';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+};
+
 /** 数据清理分区：日志/决策历史保留天数、清理间隔、RAG 历史留存 + 立即清理。 */
 const DataCleanupSection: React.FC<DataCleanupSectionProps> = ({
   loading,
@@ -77,6 +89,28 @@ const DataCleanupSection: React.FC<DataCleanupSectionProps> = ({
   const [tempOauth, setTempOauth] = useState<OAuthLifetimeConfig>(OAUTH_DEFAULTS);
   const [saving, setSaving] = useState(false);
   const [cleaning, setCleaning] = useState(false);
+  // 最近一次清理执行时间（periodic=定时任务 / manual=手动「立即清理」）。
+  const [lastCleanup, setLastCleanup] = useState<{
+    periodic?: { finishedAt: string; summary?: string } | null;
+    manual?: { finishedAt: string; summary?: string } | null;
+  } | null>(null);
+
+  const loadLastCleanup = () => {
+    apiGet<{ success: boolean; data?: { periodic: { finishedAt: string } | null; manual: { finishedAt: string } | null } }>(
+      '/logs/last-cleanup',
+    )
+      .then((data) => {
+        if (data?.success && data.data) setLastCleanup(data.data);
+      })
+      .catch(() => {
+        /* 显示为「从未执行」即可 */
+      });
+  };
+
+  useEffect(() => {
+    if (loading) return;
+    loadLastCleanup();
+  }, [loading]);
 
   useEffect(() => {
     if (loading) return;
@@ -185,6 +219,7 @@ const DataCleanupSection: React.FC<DataCleanupSectionProps> = ({
       const result = await apiPost<{ success: boolean; data?: CleanupResult }>('/logs/cleanup');
       if (!result.success || !result.data) throw new Error('cleanup failed');
       const d = result.data;
+      loadLastCleanup();
       showToast(
         t('settings.dataCleanup.cleanupDone', {
           appLog: d.appLogDeleted,
@@ -236,7 +271,7 @@ const DataCleanupSection: React.FC<DataCleanupSectionProps> = ({
           value={value}
           onChange={(e) => onChange(Number(e.target.value))}
           disabled={saving}
-          className="w-32 py-2 px-3 border border-gray-300 rounded-md form-input"
+          className="w-64 py-2 px-3 border border-gray-300 rounded-md form-input"
         />
         <span className="text-sm text-gray-500">{t(unitKey)}</span>
       </div>
@@ -255,6 +290,11 @@ const DataCleanupSection: React.FC<DataCleanupSectionProps> = ({
             <h2 className="font-medium text-[var(--hub-ink)]">
               <SectionTitle text={t('settings.dataCleanup.title')} />
             </h2>
+            <span className="text-xs text-[var(--hub-ink-3)]">
+              {t('settings.dataCleanup.lastCleanup', {
+                time: formatLastCleanup(lastCleanup),
+              })}
+            </span>
           </div>
           <span className="text-[var(--hub-ink-3)]">{expanded ? '−' : '+'}</span>
         </div>
@@ -264,14 +304,6 @@ const DataCleanupSection: React.FC<DataCleanupSectionProps> = ({
             <p className="text-sm text-gray-500">
               {t('settings.dataCleanup.description')}
             </p>
-            {numberField(
-              'data-cleanup-interval',
-              'settings.dataCleanup.cleanupIntervalHours',
-              'settings.dataCleanup.cleanupIntervalHoursDescription',
-              temp.cleanupIntervalHours,
-              (v) => setTemp((prev) => ({ ...prev, cleanupIntervalHours: v })),
-              168,
-            )}
             {numberField(
               'data-cleanup-interval',
               'settings.dataCleanup.cleanupIntervalHours',
@@ -301,6 +333,9 @@ const DataCleanupSection: React.FC<DataCleanupSectionProps> = ({
               'settings.dataCleanup.decisionHistoryRetentionDaysDescription',
               temp.decisionHistoryRetentionDays,
               (v) => setTemp((prev) => ({ ...prev, decisionHistoryRetentionDays: v })),
+              // R31: match the backend clamp ([1, 3650]) — the default 365
+              // silently blocked 366–3650-day retention the backend supports.
+              3650,
             )}
             {numberField(
               'data-cleanup-rag-retention',

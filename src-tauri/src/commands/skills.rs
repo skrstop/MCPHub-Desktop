@@ -14,29 +14,26 @@ use tauri::{AppHandle, State};
 /// Skills commands mutate agent config dirs (export installs skill content
 /// into AI agents' config paths) and accept arbitrary filesystem paths —
 /// admin-gated in multi-user mode, matching the rag.rs precedent.
-async fn require_admin(session: &State<'_, SessionState>) -> Result<(), String> {
-    crate::commands::config::require_admin(session).await
-}
 /// List configured AI agents and their skills install paths.
 #[tauri::command]
 pub async fn list_skill_agents(session: State<'_, SessionState>) -> Result<Vec<SkillAgent>, String> {
     // Returns every agent's skills_path (home-directory layout) — gated like
     // the other skills enumeration commands in multi-user mode.
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "skills.view").await?;
     skill_service::list_agents().await.map_err(|e| e.to_string())
 }
 
 /// Persist the full agent list (add/edit/delete).
 #[tauri::command]
 pub async fn save_skill_agents(session: State<'_, SessionState>, agents: Vec<SkillAgent>) -> Result<(), String> {
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "skills.manage").await?;
     skill_service::save_agents(agents).await.map_err(|e| e.to_string())
 }
 
 /// Create a new custom (user-added) agent. Refuses built-in names.
 #[tauri::command]
 pub async fn create_skill_agent(session: State<'_, SessionState>, name: String, skills_path: String) -> Result<SkillAgent, String> {
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "skills.manage").await?;
     skill_service::create_custom_agent(&name, &skills_path)
         .await
         .map_err(|e| e.to_string())
@@ -45,7 +42,7 @@ pub async fn create_skill_agent(session: State<'_, SessionState>, name: String, 
 /// Delete a custom agent by id. Refuses to delete built-in agents.
 #[tauri::command]
 pub async fn delete_skill_agent(session: State<'_, SessionState>, id: String) -> Result<(), String> {
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "skills.manage").await?;
     skill_service::delete_custom_agent(&id).await.map_err(|e| e.to_string())
 }
 
@@ -58,7 +55,7 @@ pub async fn scan_skills_for_import(
 ) -> Result<Vec<ScannedSkill>, String> {
     // Enumerates agent skill dirs' contents incl. full paths — same gate as
     // scan_folder_for_skills (arbitrary-path enumeration).
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "skills.view").await?;
     skill_service::scan_for_import(&app).await.map_err(|e| e.to_string())
 }
 
@@ -66,7 +63,7 @@ pub async fn scan_skills_for_import(
 /// each with its status='ok' exports).
 #[tauri::command]
 pub async fn list_skills(app: AppHandle, session: State<'_, SessionState>) -> Result<Vec<Skill>, String> {
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "skills.view").await?;
     skill_service::list_library(&app).await.map_err(|e| e.to_string())
 }
 
@@ -81,7 +78,7 @@ pub async fn search_skills(
     page_size: u32,
     session: State<'_, SessionState>,
 ) -> Result<SkillPage, String> {
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "skills.view").await?;
     skill_service::search_library_paged(&app, &search_key, page, page_size)
         .await
         .map_err(|e| e.to_string())
@@ -91,7 +88,7 @@ pub async fn search_skills(
 /// library copy is gone (frontend always calls with an id from the list).
 #[tauri::command]
 pub async fn get_skill(app: AppHandle, id: String, session: State<'_, SessionState>) -> Result<Skill, String> {
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "skills.view").await?;
     skill_service::get_skill(&app, &id)
         .await
         .map_err(|e| e.to_string())?
@@ -102,7 +99,7 @@ pub async fn get_skill(app: AppHandle, id: String, session: State<'_, SessionSta
 /// State machine: pending insert → copy → ok on success (see skill_service).
 #[tauri::command]
 pub async fn import_skills(session: State<'_, SessionState>, app: AppHandle, items: Vec<ImportItem>) -> Result<ImportSummary, String> {
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "skills.manage").await?;
     skill_service::import_skills(&app, items).await.map_err(|e| e.to_string())
 }
 
@@ -112,7 +109,7 @@ pub async fn import_skills(session: State<'_, SessionState>, app: AppHandle, ite
 #[tauri::command]
 pub async fn scan_folder_for_skills(session: State<'_, SessionState>, app: AppHandle, path: String) -> Result<Vec<ScannedSkill>, String> {
     // Arbitrary-path enumeration — gated like the write commands.
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "skills.view").await?;
     skill_service::scan_folder_for_skills(&app, &path).await.map_err(|e| e.to_string())
 }
 
@@ -127,7 +124,7 @@ pub async fn export_skills_to_agents(
     agent_ids: Vec<String>,
     method: String,
 ) -> Result<Vec<ExportResultItem>, String> {
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "skills.manage").await?;
     skill_service::export_to_agents(&app, skill_ids, agent_ids, method)
         .await
         .map_err(|e| e.to_string())
@@ -136,7 +133,7 @@ pub async fn export_skills_to_agents(
 /// Uninstall a skill from a single agent (removes the install + export row).
 #[tauri::command]
 pub async fn uninstall_skill(session: State<'_, SessionState>, skill_id: String, agent_id: String) -> Result<bool, String> {
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "skills.manage").await?;
     skill_service::uninstall_skill(&skill_id, &agent_id)
         .await
         .map_err(|e| e.to_string())
@@ -152,7 +149,7 @@ pub async fn delete_skill(
     id: String,
     cleanup_agent_ids: Vec<String>,
 ) -> Result<(), String> {
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "skills.manage").await?;
     skill_service::delete_skill(&app, &id, cleanup_agent_ids)
         .await
         .map_err(|e| e.to_string())
@@ -162,7 +159,7 @@ pub async fn delete_skill(
 #[tauri::command]
 pub async fn open_path_in_explorer(session: State<'_, SessionState>, path: String) -> Result<(), String> {
     // Arbitrary-path open — gated.
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "skills.manage").await?;
     skill_service::open_path_in_explorer(&path)
         .await
         .map_err(|e| e.to_string())
@@ -176,7 +173,7 @@ pub async fn open_skill_library_dir(
     id: String,
 ) -> Result<(), String> {
     // OS file-manager launch — same gate as open_path_in_explorer.
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "skills.manage").await?;
     skill_service::open_skill_library(&app, &id)
         .await
         .map_err(|e| e.to_string())
@@ -189,7 +186,7 @@ pub async fn pick_directory(
     app: AppHandle,
 ) -> Result<Option<String>, String> {
     // Native dialog side effect — gated with the write commands it feeds.
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "skills.view").await?;
     skill_service::pick_directory(&app)
         .await
         .map_err(|e| e.to_string())

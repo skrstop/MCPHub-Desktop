@@ -5,9 +5,11 @@ use uuid::Uuid;
 
 pub async fn list_all() -> Result<Vec<BearerKey>> {
     let rows = sqlx::query(
-        "SELECT id, name, token, enabled, access_type, allowed_groups, allowed_servers, \
-         excluded_groups, excluded_servers, created_at \
-         FROM bearer_keys ORDER BY created_at DESC",
+        "SELECT k.id, k.name, k.token, k.enabled, k.access_type, k.allowed_groups, k.allowed_servers, \
+         k.excluded_groups, k.excluded_servers, k.created_at, k.expires_at, u.last_used_at \
+         FROM bearer_keys k \
+         LEFT JOIN bearer_key_usage u ON u.key_id = k.id \
+         ORDER BY k.created_at DESC",
     )
     .fetch_all(db::pool())
     .await?;
@@ -30,6 +32,8 @@ pub async fn list_all() -> Result<Vec<BearerKey>> {
                 excluded_groups: serde_json::from_str(&ex_groups_json).unwrap_or_default(),
                 excluded_servers: serde_json::from_str(&ex_servers_json).unwrap_or_default(),
                 created_at: r.try_get("created_at")?,
+                expires_at: r.try_get("expires_at")?,
+                last_used_at: r.try_get("last_used_at")?,
             })
         })
         .collect()
@@ -96,10 +100,20 @@ pub async fn create(payload: &BearerKeyPayload) -> Result<BearerKey> {
     let servers_json = serde_json::to_string(&payload.allowed_servers)?;
     let ex_groups_json = serde_json::to_string(&payload.excluded_groups)?;
     let ex_servers_json = serde_json::to_string(&payload.excluded_servers)?;
+    // Origin #1580: absent field = no expiry on create; explicit null also
+    // means no expiry; a day count resolves to now + days (validated).
+    let expires_at = match payload.expires_in_days {
+        None | Some(None) => None,
+        Some(Some(days)) => Some(crate::models::bearer_key::resolve_expires_at(
+            days,
+            chrono::Utc::now(),
+        )
+        .map_err(anyhow::Error::msg)?),
+    };
 
     sqlx::query(
-        "INSERT INTO bearer_keys (id, name, token, enabled, access_type, allowed_groups, allowed_servers, excluded_groups, excluded_servers) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO bearer_keys (id, name, token, enabled, access_type, allowed_groups, allowed_servers, excluded_groups, excluded_servers, expires_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&payload.name)
@@ -110,6 +124,7 @@ pub async fn create(payload: &BearerKeyPayload) -> Result<BearerKey> {
     .bind(&servers_json)
     .bind(&ex_groups_json)
     .bind(&ex_servers_json)
+    .bind(&expires_at)
     .execute(db::pool())
     .await?;
 
@@ -129,6 +144,8 @@ pub async fn create(payload: &BearerKeyPayload) -> Result<BearerKey> {
         excluded_groups: payload.excluded_groups.clone(),
         excluded_servers: payload.excluded_servers.clone(),
         created_at: row.try_get("created_at")?,
+        expires_at,
+        last_used_at: None,
     })
 }
 
@@ -158,10 +175,31 @@ pub async fn update(id: &str, payload: &BearerKeyPayload) -> Result<Option<Beare
     let servers_json = serde_json::to_string(&payload.allowed_servers)?;
     let ex_groups_json = serde_json::to_string(&excluded_groups)?;
     let ex_servers_json = serde_json::to_string(&excluded_servers)?;
+    // Origin #1580: absent field keeps the stored expiry (the edit form
+    // round-trips without an expiry editor state change); explicit null
+    // clears; a day count re-resolves from now. The three states must bind
+    // DISTINCT values — a plain `expires_at = ?` with the absent case
+    // resolved from the stored row (COALESCE cannot distinguish "explicit
+    // NULL = clear" from "absent = keep", both bind SQL NULL).
+    let expires_at: Option<String> = match payload.expires_in_days {
+        Some(None) => None,
+        Some(Some(days)) => Some(crate::models::bearer_key::resolve_expires_at(
+            days,
+            chrono::Utc::now(),
+        )
+        .map_err(anyhow::Error::msg)?),
+        None => {
+            sqlx::query_scalar("SELECT expires_at FROM bearer_keys WHERE id = ?")
+                .bind(id)
+                .fetch_optional(db::pool())
+                .await?
+                .flatten()
+        }
+    };
 
     let affected = sqlx::query(
         "UPDATE bearer_keys SET name = ?, enabled = ?, access_type = ?, allowed_groups = ?, allowed_servers = ?, \
-         excluded_groups = ?, excluded_servers = ? \
+         excluded_groups = ?, excluded_servers = ?, expires_at = ? \
          WHERE id = ?",
     )
     .bind(&payload.name)
@@ -171,6 +209,7 @@ pub async fn update(id: &str, payload: &BearerKeyPayload) -> Result<Option<Beare
     .bind(&servers_json)
     .bind(&ex_groups_json)
     .bind(&ex_servers_json)
+    .bind(&expires_at)
     .bind(id)
     .execute(db::pool())
     .await?
@@ -182,7 +221,7 @@ pub async fn update(id: &str, payload: &BearerKeyPayload) -> Result<Option<Beare
 
     let row = sqlx::query(
         "SELECT id, name, token, enabled, access_type, allowed_groups, allowed_servers, \
-         excluded_groups, excluded_servers, created_at \
+         excluded_groups, excluded_servers, created_at, expires_at, NULL AS last_used_at \
          FROM bearer_keys WHERE id = ?",
     )
     .bind(id)
@@ -208,17 +247,97 @@ pub async fn update(id: &str, payload: &BearerKeyPayload) -> Result<Option<Beare
                 excluded_groups: serde_json::from_str(&ex_groups_json).unwrap_or_default(),
                 excluded_servers: serde_json::from_str(&ex_servers_json).unwrap_or_default(),
                 created_at: r.try_get("created_at")?,
+                expires_at: r.try_get("expires_at")?,
+                last_used_at: None,
             }))
         }
     }
 }
 
+/// Best-effort last-used recording (origin #1580 `recordLastUsed` parity).
+/// Upserts into the isolated `bearer_key_usage` table; a missing key row
+/// (deleted between auth and write) is silently ignored.
+pub async fn record_last_used(key_id: &str, now: chrono::DateTime<chrono::Utc>) -> Result<()> {
+    let ts = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    sqlx::query(
+        "INSERT INTO bearer_key_usage (key_id, last_used_at) VALUES (?, ?) \
+         ON CONFLICT(key_id) DO UPDATE SET last_used_at = excluded.last_used_at",
+    )
+    .bind(key_id)
+    .bind(&ts)
+    .execute(db::pool())
+    .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod expiry_tests {
+    use crate::models::bearer_key::{is_expired, resolve_expires_at, BearerKey};
+
+    fn key_with_expiry(raw: Option<&str>) -> BearerKey {
+        BearerKey {
+            id: "k".into(),
+            name: "k".into(),
+            token: "t".into(),
+            enabled: true,
+            access_type: "all".into(),
+            allowed_groups: Vec::new(),
+            allowed_servers: Vec::new(),
+            excluded_groups: Vec::new(),
+            excluded_servers: Vec::new(),
+            created_at: String::new(),
+            expires_at: raw.map(|s| s.to_string()),
+            last_used_at: None,
+        }
+    }
+
+    #[test]
+    fn no_expiry_never_expires() {
+        assert!(!is_expired(&key_with_expiry(None), chrono::Utc::now()));
+    }
+
+    #[test]
+    fn past_expiry_is_expired() {
+        let key = key_with_expiry(Some("2020-01-01T00:00:00.000Z"));
+        assert!(is_expired(&key, chrono::Utc::now()));
+    }
+
+    #[test]
+    fn future_expiry_is_active() {
+        let key = key_with_expiry(Some("9999-01-01T00:00:00.000Z"));
+        assert!(!is_expired(&key, chrono::Utc::now()));
+    }
+
+    #[test]
+    fn corrupted_expiry_fails_closed() {
+        let key = key_with_expiry(Some("not-a-timestamp"));
+        assert!(is_expired(&key, chrono::Utc::now()));
+    }
+
+    #[test]
+    fn resolve_rejects_out_of_range_days() {
+        assert!(resolve_expires_at(0, chrono::Utc::now()).is_err());
+        assert!(resolve_expires_at(3651, chrono::Utc::now()).is_err());
+        assert!(resolve_expires_at(30, chrono::Utc::now()).is_ok());
+    }
+}
+
 pub async fn delete(id: &str) -> Result<bool> {
+    // R49: cascade the v45 usage row too (no FK — code-level cascade is the
+    // repo convention); otherwise every deleted key leaves an orphan row.
+    let mut tx = db::pool().begin().await?;
     let affected = sqlx::query("DELETE FROM bearer_keys WHERE id = ?")
         .bind(id)
-        .execute(db::pool())
+        .execute(&mut *tx)
         .await?
         .rows_affected();
+    if affected > 0 {
+        sqlx::query("DELETE FROM bearer_key_usage WHERE key_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
     Ok(affected > 0)
 }
 
@@ -235,6 +354,7 @@ mod tests {
             allowed_servers: Vec::new(),
             excluded_groups: Vec::new(),
             excluded_servers: Vec::new(),
+            expires_in_days: None,
         }
     }
 
@@ -264,6 +384,43 @@ mod tests {
         let row = listed.iter().find(|k| k.id == created.id).unwrap();
         assert_eq!(row.excluded_groups, vec!["g1"]);
         assert_eq!(row.excluded_servers, vec!["srv-a"]);
+        delete(&created.id).await.unwrap();
+    }
+
+    /// Origin #1580 update three-state semantics: absent keeps the stored
+    /// expiry, explicit null clears it, a day count re-resolves. Regression
+    /// for the COALESCE bug where "clear" and "keep" both bound SQL NULL.
+    #[tokio::test]
+    async fn update_expiry_three_states() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+
+        // Create with a 30-day expiry.
+        let mut p = payload(&format!("exp-{suffix}"), "all");
+        p.expires_in_days = Some(Some(30));
+        let created = create(&p).await.unwrap();
+        assert!(created.expires_at.is_some());
+
+        // Absent field: keep the stored expiry.
+        p.expires_in_days = None;
+        let kept = update(&created.id, &p).await.unwrap().unwrap();
+        assert!(kept.expires_at.is_some(), "absent must keep stored expiry");
+
+        // Explicit null: clear the expiry.
+        p.expires_in_days = Some(None);
+        let cleared = update(&created.id, &p).await.unwrap().unwrap();
+        assert!(cleared.expires_at.is_none(), "explicit null must clear");
+
+        // Day count: set a new expiry.
+        p.expires_in_days = Some(Some(7));
+        let set = update(&created.id, &p).await.unwrap().unwrap();
+        assert!(set.expires_at.is_some());
+
+        // Absent again: keep the newly set expiry.
+        p.expires_in_days = None;
+        let kept2 = update(&created.id, &p).await.unwrap().unwrap();
+        assert_eq!(kept2.expires_at, set.expires_at);
+
         delete(&created.id).await.unwrap();
     }
 

@@ -1,7 +1,7 @@
 [package]
 name = "mcphub"
 default-run = "mcphub"
-version = "26.11.19"
+version = "26.11.25"
 description = "MCPHub Desktop - A unified hub for MCP servers"
 authors = ["MCPHub Contributors"]
 license = "ISC"
@@ -41,6 +41,10 @@ tauri-plugin-single-instance = "2"
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }
+# Code Mode (origin #1572 desktop port): QuickJS-NG sandbox, same engine
+# kernel as origin's QuickJS-WASM runner. No `parallel` (one Runtime per run
+# on spawn_blocking); no `bindgen` (bundled C source builds everywhere).
+rquickjs = { version = "0.14", features = ["futures"] }
 
 # Serialization
 serde = { version = "1", features = ["derive"] }
@@ -116,7 +120,6 @@ axum = { version = "0.8", features = ["json"] }
 tower = "0.5"
 tokio-util = "0.7"
 percent-encoding = "2"
-tower-http = { version = "0.7", features = ["cors"] }
 
 # Async trait
 async-trait = "0.1"

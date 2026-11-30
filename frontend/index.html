@@ -20,6 +20,19 @@
       font-family: system-ui, -apple-system, sans-serif;
       transition: opacity 0.3s ease-out;
     }
+    /* Dark-theme users otherwise see a light flash for the whole splash
+       window (ThemeContext only adds `.dark` after React mounts). The inline
+       script below flips the background synchronously before first paint. */
+    #splash-loader.dark {
+      background: #111827;
+    }
+    #splash-loader.dark .spinner {
+      border-color: #374151;
+      border-top-color: #3b82f6;
+    }
+    #splash-loader.dark .label {
+      color: #9ca3af;
+    }
     #splash-loader.fade-out {
       opacity: 0;
       pointer-events: none;
@@ -50,6 +63,19 @@
     <div class="spinner"></div>
     <div class="label" id="splash-label"></div>
   </div>
+  <script>
+    // Synchronous dark-theme detection (before first paint): ThemeContext
+    // only adds `.dark` to <html> after React mounts, so the splash needs to
+    // flip itself here or dark users see a light flash (R11 review).
+    (function() {
+      try {
+        var t = localStorage.getItem('theme');
+        var dark = t === 'dark' || ((t === null || t === 'system') &&
+          window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        if (dark) document.getElementById('splash-loader').classList.add('dark');
+      } catch (e) { /* storage unavailable — keep light splash */ }
+    })();
+  </script>
   <div id="root"></div>
   <!-- Inline i18n for splash screen (before React/i18n loads) -->
   <script>

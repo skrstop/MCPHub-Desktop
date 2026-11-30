@@ -58,6 +58,14 @@ pub async fn get_public_config() -> Result<serde_json::Value, String> {
         .cloned()
         .unwrap_or_else(|| serde_json::json!({}));
 
+    // Multi-user mode (login page shows a username field). Only meaningful
+    // when skipAuth is off; the frontend disables the toggle in guest mode.
+    let multi_user = config
+        .get("routing")
+        .and_then(|r| r.get("multiUser"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
     // Branding: optional custom dashboard name (#1411 parity). Empty/missing
     // falls back to the frontend default title.
     let dashboard_name = config
@@ -67,6 +75,7 @@ pub async fn get_public_config() -> Result<serde_json::Value, String> {
 
     Ok(serde_json::json!({
         "skipAuth": skip_auth,
+        "multiUser": multi_user,
         "permissions": permissions,
         "dashboardName": dashboard_name
     }))
@@ -93,12 +102,47 @@ pub(crate) async fn require_admin(session: &SessionState) -> Result<(), String> 
     Ok(())
 }
 
+/// Fine-grained permission-point check (multi-user mode, tree checkbox model).
+/// - skipAuth (single-user desktop default): allow everything.
+/// - admin role: allow everything (implicit full access).
+/// - other roles: the user's `permissions` list must contain the point key
+///   OR any child key under it (`point.*`) — selecting a parent node in the
+///   tree grants the whole subtree; selecting a leaf grants just that feature.
+///   e.g. holding "servers.manage" passes require_access("servers.manage")
+///   and require_access("servers") (parent read commands).
+/// User/bearer-key/OAuth/runtime management stay admin-only (require_admin).
+pub(crate) async fn require_access(session: &SessionState, point: &str) -> Result<(), String> {
+    if crate::commands::auth::is_skip_auth_enabled().await {
+        return Ok(());
+    }
+    let token_str = {
+        let guard = session.0.lock().await;
+        guard.as_ref().ok_or("Not authenticated")?.token.clone()
+    };
+    let claims = auth_util::verify_token_fresh(&token_str).await.map_err(|e| e.to_string())?;
+    if claims.role == "admin" {
+        return Ok(());
+    }
+    let user = crate::services::user_service::find_by_username(&claims.username)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("Not authenticated")?;
+    let granted = match user.permissions.as_ref() {
+        Some(list) => list.iter().any(|k| k == point || k.starts_with(&format!("{point}."))),
+        None => false,
+    };
+    if !granted {
+        return Err("Permission denied".to_string());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn get_system_config(session: State<'_, SessionState>) -> Result<serde_json::Value, String> {
     // Admin-gated: returns the same payload as get_settings (contains
     // smartRouting.llmProviderApiKey-class secrets); without this gate a
     // non-admin session could read it directly.
-    require_admin(&session).await?;
+    require_access(&session, "settings").await?;
     config_service::get().await.map_err(|e| e.to_string())
 }
 
@@ -106,7 +150,26 @@ pub async fn get_system_config(session: State<'_, SessionState>) -> Result<serde
 pub async fn update_system_config(session: State<'_, SessionState>, config: serde_json::Value) -> Result<serde_json::Value, String> {
     // Admin-gated: without this gate any caller could write routing.skipAuth
     // (disabling authentication) or permissions — a privilege escalation.
-    require_admin(&session).await?;
+    require_access(&session, "settings").await?;
+    // The two auth switches stay admin-only even for users holding a
+    // settings.* grant: toggling skipAuth/multiUser reshapes the whole
+    // authentication model (privilege escalation vector).
+    if config.get("routing").map(|r| {
+        r.get("skipAuth").is_some() || r.get("multiUser").is_some()
+    }) == Some(true)
+    {
+        let token_str = {
+            let guard = session.0.lock().await;
+            guard.as_ref().map(|t| t.token.clone())
+        };
+        let is_admin = match token_str.as_deref() {
+            Some(t) => auth_util::verify_token_fresh(t).await.map(|c| c.role == "admin").unwrap_or(false),
+            None => false,
+        };
+        if !is_admin {
+            return Err("Admin access required to change authentication switches".to_string());
+        }
+    }
     // #1399: validate toolPolicies before persisting (origin serverController
     // updateSystemConfig — invalid rules answer 400 with the message).
     if let Some(tp) = config.get("toolPolicies") {
@@ -235,7 +298,7 @@ pub async fn update_system_config(session: State<'_, SessionState>, config: serd
 /// smartRouting.llmProviderApiKey. In skipAuth mode require_admin short-circuits.
 #[tauri::command]
 pub async fn get_settings(session: State<'_, SessionState>) -> Result<serde_json::Value, String> {
-    require_admin(&session).await?;
+    require_access(&session, "settings").await?;
     let system_config = config_service::get().await.map_err(|e| e.to_string())?;
     let bearer_keys = bearer_key_service::list_all().await.map_err(|e| e.to_string())?;
     Ok(serde_json::json!({
@@ -253,7 +316,7 @@ pub async fn import_settings(
     session: State<'_, SessionState>,
     json: String,
 ) -> Result<settings_import::ImportSummary, String> {
-    require_admin(&session).await?;
+    require_access(&session, "settings").await?;
     settings_import::import_from_json(&json)
         .await
         .map_err(|e| e.to_string())
@@ -345,7 +408,7 @@ pub async fn get_server_config_for_copy(session: tauri::State<'_, SessionState>,
     // inline credentials (--header "Authorization: …"); the export path
     // redacts them for the same reason. skipAuth default keeps the copy
     // button working for the single-user desktop (round 14 review).
-    require_admin(&session).await?;
+    require_access(&session, "settings").await?;
     let server = server_service::get_by_name(&server_name)
         .await
         .map_err(|e| e.to_string())?
@@ -471,7 +534,7 @@ fn redact_secret_leaves(v: serde_json::Value) -> serde_json::Value {
 /// Requires admin access. Sensitive values (API keys, tokens) are redacted.
 #[tauri::command]
 pub async fn export_settings(session: State<'_, SessionState>) -> Result<String, String> {
-    require_admin(&session).await?;
+    require_access(&session, "settings").await?;
 
     use crate::services::{group_service, server_service};
     use std::collections::HashMap;

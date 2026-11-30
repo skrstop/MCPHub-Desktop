@@ -43,15 +43,31 @@ pub fn collect_definitions(root_schema: &Value) -> Map<String, Value> {
 ///   (a recursive schema) becomes an empty schema, which accepts any value.
 pub fn to_openapi_schema(schema: &Value, definitions: &Map<String, Value>) -> Value {
     let mut resolving = Vec::new();
-    walk(schema, definitions, &mut resolving)
+    walk(schema, definitions, &mut resolving, 0)
 }
 
-fn walk(schema: &Value, definitions: &Map<String, Value>, resolving: &mut Vec<String>) -> Value {
+/// R25: depth cap for `walk`. The `resolving` set only catches CYCLES; an
+/// acyclic $ref chain (A→B→C→…, each def one level deep) recurses once per
+/// link with no bound — a malicious server-supplied input_schema with tens of
+/// thousands of chained defs would overflow the stack. Same ceiling as
+/// `from_openapi_schema` (FROM_OPENAPI_MAX_DEPTH); beyond it we emit an empty
+/// schema (accepts anything), matching the recursive-ref fallback.
+const TO_OPENAPI_MAX_DEPTH: usize = 128;
+
+fn walk(
+    schema: &Value,
+    definitions: &Map<String, Value>,
+    resolving: &mut Vec<String>,
+    depth: usize,
+) -> Value {
+    if depth > TO_OPENAPI_MAX_DEPTH {
+        return Value::Object(Map::new());
+    }
     if let Value::Array(items) = schema {
         return Value::Array(
             items
                 .iter()
-                .map(|item| walk(item, definitions, resolving))
+                .map(|item| walk(item, definitions, resolving, depth + 1))
                 .collect(),
         );
     }
@@ -66,7 +82,7 @@ fn walk(schema: &Value, definitions: &Map<String, Value>, resolving: &mut Vec<St
         .filter(|(k, _)| k.as_str() != "$ref" && k.as_str() != "$defs" && k.as_str() != "definitions")
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
-    let node = convert_children(&Value::Object(rest), definitions, resolving);
+    let node = convert_children(&Value::Object(rest), definitions, resolving, depth + 1);
 
     if let Some(Value::String(r#ref)) = r#ref {
         if let Some(name) = definition_name(&r#ref) {
@@ -76,7 +92,7 @@ fn walk(schema: &Value, definitions: &Map<String, Value>, resolving: &mut Vec<St
                     Value::Object(Map::new())
                 } else {
                     resolving.push(name.to_string());
-                    let out = walk(target, definitions, resolving);
+                    let out = walk(target, definitions, resolving, depth + 1);
                     resolving.pop();
                     out
                 };
@@ -111,7 +127,12 @@ fn merge_shallow(a: &Value, b: &Value) -> Value {
     Value::Object(out)
 }
 
-fn convert_children(node: &Value, definitions: &Map<String, Value>, resolving: &mut Vec<String>) -> Value {
+fn convert_children(
+    node: &Value,
+    definitions: &Map<String, Value>,
+    resolving: &mut Vec<String>,
+    depth: usize,
+) -> Value {
     let obj = match node.as_object() {
         Some(o) => o,
         None => return node.clone(),
@@ -123,11 +144,11 @@ fn convert_children(node: &Value, definitions: &Map<String, Value>, resolving: &
                 .as_object()
                 .unwrap()
                 .iter()
-                .map(|(name, prop)| (name.clone(), walk(prop, definitions, resolving)))
+                .map(|(name, prop)| (name.clone(), walk(prop, definitions, resolving, depth + 1)))
                 .collect();
             converted.insert(key.clone(), Value::Object(props));
         } else if ["items", "additionalProperties", "not"].contains(&key.as_str()) {
-            converted.insert(key.clone(), walk(value, definitions, resolving));
+            converted.insert(key.clone(), walk(value, definitions, resolving, depth + 1));
         } else if ["allOf", "anyOf", "oneOf"].contains(&key.as_str()) && value.is_array() {
             converted.insert(
                 key.clone(),
@@ -136,7 +157,7 @@ fn convert_children(node: &Value, definitions: &Map<String, Value>, resolving: &
                         .as_array()
                         .unwrap()
                         .iter()
-                        .map(|item| walk(item, definitions, resolving))
+                        .map(|item| walk(item, definitions, resolving, depth + 1))
                         .collect(),
                 ),
             );
@@ -909,5 +930,38 @@ mod tests {
         }
         assert_eq!(depth, FROM_OPENAPI_MAX_DEPTH + 16);
         assert_eq!(node, &json!({"type": "string", "nullable": true}));
+    }
+}
+
+#[cfg(test)]
+mod r25_depth_tests {
+    use super::*;
+
+    #[test]
+    fn to_openapi_schema_acyclic_ref_chain_is_depth_capped() {
+        // R25: an acyclic $ref chain longer than TO_OPENAPI_MAX_DEPTH must
+        // not overflow the stack — walk stops at the cap and emits an empty
+        // (accept-anything) schema for the tail.
+        let mut defs = Map::new();
+        let chain_len = TO_OPENAPI_MAX_DEPTH + 64;
+        for i in 0..chain_len {
+            let next = format!("#/definitions/D{}", i + 1);
+            defs.insert(
+                format!("D{}", i),
+                serde_json::Value::Object(
+                    serde_json::json!({ "$ref": next }).as_object().unwrap().clone(),
+                ),
+            );
+        }
+        defs.insert(
+            format!("D{}", chain_len),
+            serde_json::Value::Object(
+                serde_json::json!({ "type": "string" }).as_object().unwrap().clone(),
+            ),
+        );
+        let schema = serde_json::json!({ "$ref": "#/definitions/D0" });
+        // Must return (no stack overflow / abort).
+        let out = to_openapi_schema(&schema, &defs);
+        assert!(out.is_object());
     }
 }

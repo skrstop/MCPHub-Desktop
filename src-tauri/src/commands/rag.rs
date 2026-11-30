@@ -19,7 +19,7 @@ pub async fn rag_toggle(
     session: State<'_, SessionState>,
 app: AppHandle, enabled: bool) -> Result<RagStatus, String> {
     // RAG write: upload accepts arbitrary paths (read->index->search exfil channel) — admin-gated in multi-user mode.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.manage").await?;
     service::toggle(&app, enabled).await.map_err(|e| e.to_string())
 }
 
@@ -40,7 +40,7 @@ pub fn get_ocr_status() -> crate::rag::extract::ocr::OcrStatus {
 pub async fn list_rag_docs(session: State<'_, SessionState>, app: AppHandle) -> Result<Vec<RagDocInfo>, String> {
     // Doc names/original_paths leak the index inventory — gate like
     // rag_doc_search_paged (same data, already gated).
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
     service::list_docs(&app).await.map_err(|e| e.to_string())
 }
 
@@ -51,7 +51,7 @@ pub async fn get_rag_doc(
     id: String,
 ) -> Result<Option<RagDoc>, String> {
     // Doc content is a read-exfil channel (upload accepts arbitrary paths) — admin-gated in multi-user mode.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
         service::get_doc(&app, &id).await.map_err(|e| e.to_string())
 }
 
@@ -68,7 +68,7 @@ pub async fn get_rag_doc_paged(
     offset_bytes: u64,
     limit_bytes: u64,
 ) -> Result<Option<RagDoc>, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
         service::get_doc_paged(&app, &id, offset_bytes, limit_bytes)
         .await
         .map_err(|e| e.to_string())
@@ -81,7 +81,7 @@ pub async fn get_rag_chunks(
     session: State<'_, SessionState>,
     id: String,
 ) -> Result<Vec<crate::models::rag::RagChunk>, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
         service::get_doc_chunks(&id).await.map_err(|e| e.to_string())
 }
 
@@ -95,7 +95,7 @@ pub async fn get_rag_chunks_paged(
     offset: u32,
     page_size: u32,
 ) -> Result<RagChunkPage, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
         service::get_doc_chunks_paged(&id, offset, page_size)
         .await
         .map_err(|e| e.to_string())
@@ -108,7 +108,12 @@ pub async fn get_rag_chunks_paged(
 /// thread; the dialog itself is dispatched to the main thread by the plugin).
 #[tauri::command]
 pub async fn pick_rag_files(app: AppHandle) -> Result<Vec<RagPickedFile>, String> {
-    Ok(service::pick_files(&app))
+    // R48: the native modal can stay open indefinitely — run it on a
+    // blocking thread so it doesn't pin an async-runtime worker (same
+    // pattern as mcpb_service/skill_service/config.rs pickers).
+    tauri::async_runtime::spawn_blocking(move || service::pick_files(&app))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Open the OS folder picker, scan the folder, and return import candidates
@@ -119,7 +124,10 @@ pub async fn pick_rag_files(app: AppHandle) -> Result<Vec<RagPickedFile>, String
 /// filtering as `pick_rag_files`. No file bytes cross the IPC boundary.
 #[tauri::command]
 pub async fn pick_rag_folder(app: AppHandle, recursive: bool) -> Result<RagFolderScan, String> {
-    Ok(service::pick_folder(&app, recursive))
+    // R48: same spawn_blocking rationale as pick_rag_files.
+    tauri::async_runtime::spawn_blocking(move || service::pick_folder(&app, recursive))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Git data source: clone (shallow, into the OS temp dir) + scan the clone
@@ -143,7 +151,7 @@ pub async fn pick_rag_git_repo(
     // later admin-gated refreshes will consume. Ungated, any non-admin
     // session could overwrite the admin's stored credential for the same
     // repo (credential downgrade / auth breakage on subsequent refreshes).
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
     let scan = git_pick_inner(&app, &url, branch.as_deref(), username.as_deref(), password.as_deref(), depth.unwrap_or(1))
         .await
         .map_err(|e| e.to_string())?;
@@ -158,7 +166,7 @@ pub async fn cancel_rag_git_pick(session: State<'_, SessionState>, url: String) 
     // Aborting a clone is a write to shared clone state (temp-dir cleanup can
     // race the admin's subsequent upload mapping) — admin-gate to match
     // pick_rag_git_repo/refresh_rag_source.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
     Ok(crate::rag::git::signal_abort_canonical(&url).await)
 }
 
@@ -228,7 +236,7 @@ pub async fn upload_rag_doc(
     // Arbitrary-path read channel: the file is ingested into the index and
     // readable back via rag_search — admin-gated in multi-user mode
     // (skipAuth short-circuits, so the default desktop flow is unaffected).
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.manage").await?;
     // Git source: the scan/selection happened in the OS temp clone. Before
     // uploading, persist the repo into app-data (idempotent) and rewrite the
     // file path prefix temp->persistent so the doc's original_path (md5
@@ -273,7 +281,7 @@ pub async fn begin_rag_import_session(
     session: State<'_, SessionState>,
 ) -> Result<(), String> {
     // RAG write: upload accepts arbitrary paths (read->index->search exfil channel) — admin-gated in multi-user mode.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.manage").await?;
     service::begin_import_session();
     Ok(())
 }
@@ -283,7 +291,7 @@ pub async fn end_rag_import_session(
     session: State<'_, SessionState>,
 ) -> Result<(), String> {
     // RAG write: upload accepts arbitrary paths (read->index->search exfil channel) — admin-gated in multi-user mode.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.manage").await?;
     service::end_import_session();
     Ok(())
 }
@@ -306,7 +314,7 @@ pub async fn update_rag_doc(
     file_path: Option<String>,
 ) -> Result<u32, String> {
     // RAG write: upload accepts arbitrary paths (read->index->search exfil channel) — admin-gated in multi-user mode.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.manage").await?;
     if mode == "original" {
         service::update_doc_from_original(&app, &id)
             .await
@@ -333,7 +341,7 @@ pub async fn check_rag_update(
 ) -> Result<RagUpdateCheck, String> {
     // Read of source-path state (original_path existence / md5) — gated like
     // list_rag_docs (review round 8, 2026-10-04).
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
     service::check_rag_update(&app, &id)
         .await
         .map_err(|e| e.to_string())
@@ -347,7 +355,7 @@ pub async fn preview_batch_update(
     session: State<'_, SessionState>,
     app: AppHandle,
 ) -> Result<BatchPreview, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
     service::preview_batch_update(&app)
         .await
         .map_err(|e| e.to_string())
@@ -361,7 +369,7 @@ pub async fn get_git_source_errors(
     session: State<'_, SessionState>,
     app: AppHandle,
 ) -> Result<Vec<crate::models::rag::GitSourceError>, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
     Ok(service::get_git_source_errors(&app).await)
 }
 
@@ -375,7 +383,7 @@ pub async fn batch_update_rag_docs(
     session: State<'_, SessionState>,
 app: AppHandle) -> Result<(), String> {
     // RAG write: upload accepts arbitrary paths (read->index->search exfil channel) — admin-gated in multi-user mode.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.manage").await?;
     service::batch_update_rag_docs(app);
     Ok(())
 }
@@ -401,7 +409,7 @@ pub async fn refresh_rag_source(
     // docs and re-indexes. Ungated, any non-admin session could trigger an
     // authenticated pull of a private repo and read the indexed content back
     // via search/get (the exfil channel the upload gating exists to block).
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.manage").await?;
     service::refresh_source_update(
         &app,
         service::SourceUpdateTarget {
@@ -428,7 +436,7 @@ pub async fn preview_rag_source_update(
 ) -> Result<BatchPreview, String> {
     // Same gate as refresh_rag_source: the git path force-refreshes with
     // stored credentials before counting.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
     service::preview_source_update(
         &app,
         service::SourceUpdateTarget {
@@ -446,7 +454,7 @@ pub async fn delete_rag_doc(
     session: State<'_, SessionState>,
 app: AppHandle, id: String) -> Result<(), String> {
     // RAG write: upload accepts arbitrary paths (read->index->search exfil channel) — admin-gated in multi-user mode.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.manage").await?;
     service::delete_doc(&app, &id).await.map_err(|e| e.to_string())
 }
 
@@ -459,7 +467,7 @@ pub async fn rag_search_command(
     // Search results carry chunk TEXT — the same read-exfil channel the
     // get_rag_doc/upload gates protect. Ungated here defeated all of them in
     // multi-user mode (any non-admin could read every indexed doc).
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
     service::search(query, tags).await.map_err(|e| e.to_string())
 }
 
@@ -473,7 +481,7 @@ pub async fn rag_tag_search(
 ) -> Result<Vec<RagTagStat>, String> {
     // Tag inventory leaks what's indexed — align with the other rag reads
     // (review round 9).
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
     service::list_tags(search_key).await.map_err(|e| e.to_string())
 }
 
@@ -487,7 +495,7 @@ pub async fn rag_tag_search_paged(
     page: u32,
     page_size: u32,
 ) -> Result<RagTagPage, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
     service::list_tags_paged(search_key, page, page_size)
         .await
         .map_err(|e| e.to_string())
@@ -506,7 +514,7 @@ pub async fn rag_doc_search_paged(
     page: u32,
     page_size: u32,
 ) -> Result<crate::models::rag::RagDocPage, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
         service::search_docs_paged(&app, search_key, tags, page, page_size)
         .await
         .map_err(|e| e.to_string())
@@ -517,7 +525,7 @@ pub async fn set_rag_tags(
     session: State<'_, SessionState>,
 app: AppHandle, id: String, tags: Vec<String>) -> Result<(), String> {
     // RAG write: upload accepts arbitrary paths (read->index->search exfil channel) — admin-gated in multi-user mode.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.manage").await?;
     service::set_doc_tags(&app, &id, tags).await.map_err(|e| e.to_string())
 }
 
@@ -528,7 +536,7 @@ app: AppHandle, id: String, tags: Vec<String>) -> Result<(), String> {
 pub async fn list_rag_excluded_paths(session: State<'_, SessionState>) -> Result<Vec<String>, String> {
     // Leaks admin-configured absolute filesystem paths — admin-gated in
     // multi-user mode (same face as get_rag_git_clone_dir; review round 9).
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
     Ok(service::list_excluded_paths().await)
 }
 
@@ -541,7 +549,7 @@ pub async fn set_rag_excluded_paths(
     session: State<'_, SessionState>,
 paths: Vec<String>) -> Result<Vec<String>, String> {
     // RAG write: upload accepts arbitrary paths (read->index->search exfil channel) — admin-gated in multi-user mode.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.manage").await?;
     service::set_excluded_paths(paths).await.map_err(|e| e.to_string())
 }
 
@@ -556,7 +564,7 @@ pub async fn get_rag_git_clone_dir(
     url: String,
 ) -> Result<String, String> {
     // Leaks the persistent clone's absolute path — admin-only (review round 8).
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
     let dir = crate::rag::git::persistent_repo_dir_for_url(&app, &url)
         .await
         .ok_or_else(|| "git source has no persistent clone yet".to_string())?;
@@ -575,7 +583,7 @@ pub async fn set_rag_source_alias(
     alias: String,
 ) -> Result<(), String> {
     // RAG write: upload accepts arbitrary paths (read->index->search exfil channel) — admin-gated in multi-user mode.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.manage").await?;
     service::set_source_alias(kind, identity, alias)
         .await
         .map_err(|e| e.to_string())
@@ -629,7 +637,7 @@ pub async fn save_rag_settings(
     session: State<'_, SessionState>,
 app: AppHandle, settings: RagSettings) -> Result<(), String> {
     // RAG write: upload accepts arbitrary paths (read->index->search exfil channel) — admin-gated in multi-user mode.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.manage").await?;
     // Persist + re-arm the auto-update timer so interval/toggle changes take
     // effect immediately (the running loop wakes on the generation bump).
     service::save_settings_and_rearm(&app, settings)
@@ -646,7 +654,7 @@ pub async fn open_rag_file_location(
 ) -> Result<(), String> {
     // Arbitrary-path open (opens the recorded original_path) — gated like
     // skills' open_path_in_explorer (review round 8, 2026-10-04).
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
     service::open_file_location(&app, &id, target)
         .await
         .map_err(|e| e.to_string())
@@ -661,7 +669,7 @@ pub async fn open_rag_doc_source_file(
     id: String,
 ) -> Result<(), String> {
     // Same arbitrary-path open surface as open_rag_file_location.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
     service::open_doc_source(&app, &id).await.map_err(|e| e.to_string())
 }
 
@@ -675,7 +683,7 @@ pub async fn open_rag_doc_history_source(
     version: u32,
 ) -> Result<(), String> {
     // Same arbitrary-path open surface as open_rag_doc_source_file.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
     service::open_doc_history_source(&app, &doc_id, version)
         .await
         .map_err(|e| e.to_string())
@@ -691,7 +699,7 @@ pub async fn open_rag_doc_history_location(
     version: u32,
 ) -> Result<(), String> {
     // Same arbitrary-path reveal surface as open_rag_file_location.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
     service::open_doc_history_location(&app, &doc_id, version)
         .await
         .map_err(|e| e.to_string())
@@ -708,7 +716,7 @@ pub async fn rag_reindex_all(
     session: State<'_, SessionState>,
 app: AppHandle) -> Result<usize, String> {
     // RAG write: upload accepts arbitrary paths (read->index->search exfil channel) — admin-gated in multi-user mode.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.manage").await?;
     service::reindex_all(&app).await.map_err(|e| e.to_string())
 }
 
@@ -737,7 +745,7 @@ pub async fn rag_select_model(
 ) -> Result<crate::models::rag::RagStatus, String> {
     // Admin-gated: persists a GLOBAL config key (config_json.rag.model) and
     // restarts the RAG runtime for every user.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.manage").await?;
     service::select_model(&app, &size).await.map_err(|e| e.to_string())
 }
 
@@ -756,7 +764,7 @@ pub async fn rag_download_model(
     source: Option<String>,
 ) -> Result<(), String> {
     // Admin-gated: triggers an external network download into the app data dir.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.manage").await?;
     service::download_model(&app, &size, source.as_deref()).map_err(|e| e.to_string())
 }
 
@@ -778,7 +786,7 @@ pub async fn rag_model_download_cancel(
     session: State<'_, SessionState>,
     size: String,
 ) -> Result<bool, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.manage").await?;
     Ok(service::cancel_model_download(&size))
 }
 
@@ -792,7 +800,7 @@ pub async fn rag_open_model_dir(
     size: String,
 ) -> Result<String, String> {
     // Reveals a directory on disk — admin-gated like the other model commands.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
     let dir = crate::mv::models::resolve_model_paths(&app, &size)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "model directory not found".to_string())?;
@@ -813,7 +821,7 @@ pub async fn list_rag_doc_history(
     doc_id: String,
 ) -> Result<Vec<RagDocHistoryVersion>, String> {
     // History content is a read-exfil channel like get_rag_doc — admin-gated.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
     service::list_doc_history(&app, &doc_id).await.map_err(|e| e.to_string())
 }
 
@@ -825,7 +833,7 @@ pub async fn get_rag_doc_history(
     doc_id: String,
     version: u32,
 ) -> Result<RagDoc, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
     service::read_doc_history(&app, &doc_id, version).await.map_err(|e| e.to_string())
 }
 
@@ -837,7 +845,7 @@ pub async fn delete_rag_doc_history(
     doc_id: String,
     versions: Vec<u32>,
 ) -> Result<u32, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.manage").await?;
     service::delete_doc_history(&app, &doc_id, &versions).await.map_err(|e| e.to_string())
 }
 
@@ -850,7 +858,7 @@ pub async fn diff_rag_doc_history(
     from_version: u32,
     to_version: Option<u32>,
 ) -> Result<String, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "rag.view").await?;
     service::diff_doc_history(&app, &doc_id, from_version, to_version)
         .await
         .map_err(|e| e.to_string())

@@ -224,11 +224,19 @@ export const installAppUpdate = async (
     resolveFinished = resolve;
   });
 
-  await invoke('install_update_cancelable', {
-    installId,
-    rid: update.rid,
-    onEvent: channel,
-  });
+  try {
+    await invoke('install_update_cancelable', {
+      installId,
+      rid: update.rid,
+      onEvent: channel,
+    });
+  } catch (e) {
+    // Invoke-level rejection (admin gate / invalid rid / missing command):
+    // the terminal event will never arrive, so the listener must be removed
+    // here or every failed attempt leaks one (R16 review).
+    unlisten?.();
+    throw e;
+  }
   const ok = await finished;
   unlisten?.();
   if (!ok) {
@@ -266,8 +274,12 @@ export const checkLatestVersion = async (): Promise<string | null> => {
  */
 export const compareVersions = (current: string, latest: string): number => {
   if (current === 'dev') return 1;
-  const currentParts = current.split('.').map(Number);
-  const latestParts = latest.split('.').map(Number);
+  // R40: strip non-numeric suffixes per part ("3-beta" → 3) — Number() on a
+  // suffixed part yields NaN, and NaN comparisons are always false, so a
+  // prerelease tag made the Linux fallback report "already latest" forever.
+  const parsePart = (part: string | undefined): number => parseInt(part ?? '0', 10) || 0;
+  const currentParts = current.split('.').map(parsePart);
+  const latestParts = latest.split('.').map(parsePart);
 
   for (let i = 0; i < 3; i++) {
     const currentPart = currentParts[i] || 0;

@@ -228,6 +228,32 @@ pub async fn write_activity(
     error_message: Option<&str>,
     source_ip: Option<&str>,
 ) -> Result<()> {
+    write_activity_ctx(ActivityCtx::default(), server, tool, duration_ms, status, input, output, error_message, source_ip).await
+}
+
+/// R43: audit context for activity records. The activity_log table has
+/// group_name/key_id/key_name columns and the query/stats/filter APIs expose
+/// them, but nothing ever wrote them — group/keyName filtering always
+/// returned 0 rows and the bearer-key audit dimension was dead.
+#[derive(Default, Clone, Copy)]
+pub struct ActivityCtx<'a> {
+    pub group_name: Option<&'a str>,
+    pub key_id: Option<&'a str>,
+    pub key_name: Option<&'a str>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn write_activity_ctx(
+    ctx: ActivityCtx<'_>,
+    server: &str,
+    tool: &str,
+    duration_ms: Option<i64>,
+    status: &str,
+    input: Option<serde_json::Value>,
+    output: Option<serde_json::Value>,
+    error_message: Option<&str>,
+    source_ip: Option<&str>,
+) -> Result<()> {
     // Check storeToolPayload config — default to true (store everything)
     let store_payload = config_service::get()
         .await
@@ -268,8 +294,8 @@ pub async fn write_activity(
         (None, None)
     };
     sqlx::query(
-        "INSERT INTO activity_log (id, server, tool, duration_ms, status, input, output, error_message, source_ip) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO activity_log (id, server, tool, duration_ms, status, input, output, error_message, source_ip, group_name, key_id, key_name) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(server)
@@ -292,6 +318,9 @@ pub async fn write_activity(
         }
     }))
     .bind(source_ip)
+    .bind(ctx.group_name)
+    .bind(ctx.key_id)
+    .bind(ctx.key_name)
     .execute(db::pool())
     .await?;
     Ok(())
@@ -647,7 +676,7 @@ async fn get_db_size() -> u64 {
 }
 
 /// Format bytes to human readable string (KB/MB/GB).
-fn format_size(bytes: u64) -> String {
+pub fn format_size(bytes: u64) -> String {
     if bytes >= 1024 * 1024 * 1024 {
         format!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
     } else if bytes >= 1024 * 1024 {
@@ -780,6 +809,42 @@ pub async fn cleanup_old_logs() -> Result<(i64, i64, bool, u64, u64)> {
     Ok((app_deleted, activity_deleted, vacuum_done, size_before, size_after))
 }
 
+/// Record a completed cleanup run (periodic or manual). `summary` is a short
+/// human-readable line (what was deleted, DB size delta). Best-effort: a
+/// failed record must never break the cleanup itself.
+pub async fn record_cleanup_run(kind: &str, summary: &str) {
+    let now = chrono::Utc::now().to_rfc3339();
+    let r = sqlx::query(
+        "INSERT INTO cleanup_runs (kind, finished_at, summary) VALUES (?1, ?2, ?3)
+         ON CONFLICT(kind) DO UPDATE SET finished_at = excluded.finished_at, summary = excluded.summary",
+    )
+    .bind(kind)
+    .bind(&now)
+    .bind(summary)
+    .execute(db::pool())
+    .await;
+    if let Err(e) = r {
+        log::warn!("[log_cleanup] record_cleanup_run({kind}) failed: {e}");
+    }
+}
+
+/// Last cleanup run per kind: { periodic?: {finishedAt, summary}, manual?: … }.
+/// Missing kinds are simply absent (never ran in this DB).
+pub async fn get_last_cleanup_runs() -> Result<serde_json::Value> {
+    let rows: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT kind, finished_at, summary FROM cleanup_runs")
+            .fetch_all(db::pool())
+            .await?;
+    let mut out = serde_json::Map::new();
+    for (kind, finished_at, summary) in rows {
+        out.insert(
+            kind,
+            serde_json::json!({ "finishedAt": finished_at, "summary": summary }),
+        );
+    }
+    Ok(serde_json::Value::Object(out))
+}
+
 /// Run log cleanup and return a summary message.
 /// Logs the result to both stderr and database.
 pub async fn run_cleanup_with_summary() -> String {
@@ -805,5 +870,27 @@ pub async fn run_cleanup_with_summary() -> String {
             crate::services::app_logger::log_to_db("warn", &format!("[log_cleanup] {}", msg));
             msg
         }
+    }
+}
+
+#[cfg(test)]
+mod cleanup_runs_tests {
+    use super::*;
+
+    /// record_cleanup_run upserts per kind; get_last_cleanup_runs returns
+    /// both kinds with their latest timestamps.
+    #[tokio::test]
+    async fn cleanup_runs_record_and_read_roundtrip() {
+        crate::db::ensure_test_pool().await;
+        record_cleanup_run("periodic", "periodic run").await;
+        record_cleanup_run("manual", "manual run").await;
+        // Same kind again → upsert, not a second row.
+        record_cleanup_run("manual", "manual run 2").await;
+
+        let runs = get_last_cleanup_runs().await.unwrap();
+        let manual = runs.get("manual").unwrap();
+        assert_eq!(manual["summary"], "manual run 2");
+        assert!(manual["finishedAt"].as_str().unwrap().len() > 0);
+        assert_eq!(runs.get("periodic").unwrap()["summary"], "periodic run");
     }
 }

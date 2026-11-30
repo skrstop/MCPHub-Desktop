@@ -37,7 +37,6 @@ use std::{
     sync::{Arc, OnceLock},
 };
 use tokio::{net::TcpListener, sync::Mutex};
-use tower_http::cors::CorsLayer;
 use tauri::Emitter;
 
 fn build_resource_metadata_url(headers: &HeaderMap) -> Option<String> {
@@ -519,6 +518,8 @@ pub(crate) async fn check_bearer_auth_at(
                     excluded_groups: Vec::new(),
                     excluded_servers: Vec::new(),
                     created_at: String::new(),
+                    expires_at: None,
+                    last_used_at: None,
                 }));
             }
             Ok(None) => {}
@@ -534,11 +535,57 @@ pub(crate) async fn check_bearer_auth_at(
         }
     }
 
-    // Track 2 — bearer key.
+    // Track 2 — bearer key. Expired keys fail auth (origin #1580: the
+    // enabled filter drops expired keys, so a match on an expired key is a
+    // 401, not a silent pass).
     match bearer_key_service::find_by_token(token).await {
-        Ok(Some(key)) if key.enabled => Ok(Some(key)),
+        Ok(Some(key)) if key.enabled && !crate::models::bearer_key::is_expired(&key, chrono::Utc::now()) => {
+            schedule_bearer_key_usage(&key.id);
+            Ok(Some(key))
+        }
         _ => Err(build_oauth_401_at(headers, path, "invalid")),
     }
+}
+
+/// 1-minute throttle for last-used writes (origin #1580
+/// `BEARER_KEY_LAST_USED_THROTTLE_MS` parity): concurrent requests must not
+/// stampede the usage table, and a failed write backs off for 15s instead of
+/// retrying on every request.
+const BEARER_KEY_LAST_USED_THROTTLE_MS: i64 = 60_000;
+const BEARER_KEY_LAST_USED_FAILURE_BACKOFF_MS: i64 = 15_000;
+
+fn schedule_bearer_key_usage(key_id: &str) {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static STATE: std::sync::OnceLock<Mutex<HashMap<String, (i64, i64)>>> = std::sync::OnceLock::new();
+    let state = STATE.get_or_init(|| Mutex::new(HashMap::new()));
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let mut map = match state.lock() {
+        Ok(m) => m,
+        Err(_) => return,
+    };
+    let entry = map.entry(key_id.to_string()).or_insert((0, 0));
+    let (last_recorded, backoff_until) = *entry;
+    if now_ms - last_recorded < BEARER_KEY_LAST_USED_THROTTLE_MS || now_ms < backoff_until {
+        return;
+    }
+    // Reserve the throttle slot before spawning so concurrent requests do
+    // not stampede writes.
+    entry.0 = now_ms;
+    let key_id = key_id.to_string();
+    tokio::spawn(async move {
+        if let Err(e) = bearer_key_service::record_last_used(&key_id, chrono::Utc::now()).await {
+            log::warn!("[http] failed to record lastUsedAt for bearer key id={key_id}: {e}");
+            if let Some(m) = STATE.get() {
+                if let Ok(mut map) = m.lock() {
+                    if let Some(entry) = map.get_mut(&key_id) {
+                        entry.1 = chrono::Utc::now().timestamp_millis()
+                            + BEARER_KEY_LAST_USED_FAILURE_BACKOFF_MS;
+                    }
+                }
+            }
+        }
+    });
 }
 
 /// Extract server names from a list of JsonValue (can be strings or objects with "name" field)
@@ -899,8 +946,15 @@ async fn call_server_tool(
     };
     let args = req.arguments.unwrap_or(json!({}));
     // #1299 parity: opt-in pre-call guard for high-risk arguments.
-    if let Err(msg) = crate::services::tool_call_guard::assert_safe(&args).await {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response();
+    // Code Mode exemption (R23, bridge parity — see commands/tools.rs).
+    // R34: exemption additionally requires the BUILTIN server — an upstream
+    // server naming its tool `smart_code_execute` must NOT skip the guard.
+    if !(server_name == crate::rag::service::BUILTIN_SERVER_NAME
+        && crate::smart_routing::code_mode::is_code_mode_tool(&req.tool))
+    {
+        if let Err(msg) = crate::services::tool_call_guard::assert_safe(&args).await {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response();
+        }
     }
     let rest_call_start = std::time::Instant::now();
     match crate::mcp::time::timeout_tool_call(pool::call_tool(&server_name, &req.tool, args.clone())).await {
@@ -909,7 +963,12 @@ async fn call_server_tool(
             // the /rest call handlers were the only unlogged executors.
             let duration_ms = rest_call_start.elapsed().as_millis() as i64;
             let status = if result.is_error { "error" } else { "success" };
-            let _ = log_service::write_activity(
+            let _ = log_service::write_activity_ctx(
+                log_service::ActivityCtx {
+                    key_id: bearer_key.as_ref().map(|k| k.id.as_str()),
+                    key_name: bearer_key.as_ref().map(|k| k.name.as_str()),
+                    ..Default::default()
+                },
                 &server_name,
                 &req.tool,
                 Some(duration_ms),
@@ -935,8 +994,15 @@ async fn call_server_tool(
             Json(body).into_response()
         }
         Err(e) => {
-            let msg = e.to_string();
-            let _ = log_service::write_activity(
+            // R28: scrub credential-bearing URLs from transport error text
+            // before it lands in activity_log + the client response.
+            let msg = crate::rag::git::scrub_credentials(&e.to_string());
+            let _ = log_service::write_activity_ctx(
+                log_service::ActivityCtx {
+                    key_id: bearer_key.as_ref().map(|k| k.id.as_str()),
+                    key_name: bearer_key.as_ref().map(|k| k.name.as_str()),
+                    ..Default::default()
+                },
                 &server_name,
                 &req.tool,
                 Some(rest_call_start.elapsed().as_millis() as i64),
@@ -1086,7 +1152,28 @@ async fn call_group_tool(
     }
     let server_name = match target_server {
         Some(s) => s,
-        None => return (StatusCode::NOT_FOUND, Json(json!({ "error": format!("Tool '{}' not found in group '{}'", tool_name, group_name) }))).into_response(),
+        // origin #1569 parity: a never-woken on-demand server has an empty
+        // pool tool cache, so the loop above cannot match its tools. When the
+        // group resolves to a single accessible member that is a wake
+        // candidate, target it — pool::call_tool cold-starts the process.
+        None => {
+            let filters: Vec<ServerFilter> = extract_server_filters(&group.servers)
+                .into_iter()
+                .filter(|sf| allowed_opt.as_ref().map_or(true, |a| a.contains(&sf.name)))
+                .collect();
+            if filters.len() == 1 {
+                match resolve_on_demand_candidate(&filters, tool_name, &name_separator().await)
+                    .await
+                {
+                    Some((s, _)) => s,
+                    None => {
+                        return (StatusCode::NOT_FOUND, Json(json!({ "error": format!("Tool '{}' not found in group '{}'", tool_name, group_name) }))).into_response()
+                    }
+                }
+            } else {
+                return (StatusCode::NOT_FOUND, Json(json!({ "error": format!("Tool '{}' not found in group '{}'", tool_name, group_name) }))).into_response();
+            }
+        }
     };
     // #1399: unified tool access policy — the group route resolves the
     // policy's groupId so group-scoped rules apply (deny → 403).
@@ -1160,7 +1247,12 @@ async fn call_group_tool(
     match crate::mcp::time::timeout_tool_call(pool::call_tool(&server_name, tool_name, args.clone())).await {
         Ok(result) => {
             let status = if result.is_error { "error" } else { "success" };
-            let _ = log_service::write_activity(
+            let _ = log_service::write_activity_ctx(
+                log_service::ActivityCtx {
+                    group_name: Some(group_name.as_str()),
+                    key_id: bearer_key.as_ref().map(|k| k.id.as_str()),
+                    key_name: bearer_key.as_ref().map(|k| k.name.as_str()),
+                },
                 &server_name,
                 tool_name,
                 Some(group_call_start.elapsed().as_millis() as i64),
@@ -1184,8 +1276,15 @@ async fn call_group_tool(
             Json(body).into_response()
         }
         Err(e) => {
-            let msg = e.to_string();
-            let _ = log_service::write_activity(
+            // R28: scrub credential-bearing URLs from transport error text
+            // before it lands in activity_log + the client response.
+            let msg = crate::rag::git::scrub_credentials(&e.to_string());
+            let _ = log_service::write_activity_ctx(
+                log_service::ActivityCtx {
+                    group_name: Some(group_name.as_str()),
+                    key_id: bearer_key.as_ref().map(|k| k.id.as_str()),
+                    key_name: bearer_key.as_ref().map(|k| k.name.as_str()),
+                },
                 &server_name,
                 tool_name,
                 Some(group_call_start.elapsed().as_millis() as i64),
@@ -1240,6 +1339,142 @@ pub(crate) struct ServerFilter {
     /// Expose this member's tools without the `{server}{sep}` prefix
     /// (origin #1391). Only ever true for group-scope filters.
     pub(crate) preserve_tool_names: bool,
+}
+
+/// origin #1569 parity: wake candidate = enabled stdio on-demand server that
+/// is currently disconnected with an empty pool tool cache (never woken, so
+/// cache-only resolution cannot see its tools).
+pub(crate) async fn on_demand_wake_candidate(sf: &ServerFilter) -> bool {
+    if sf.name == crate::rag::service::BUILTIN_SERVER_NAME {
+        return false;
+    }
+    let cfg = match crate::services::server_service::get_by_name(&sf.name).await {
+        Ok(Some(cfg)) => cfg,
+        _ => return false,
+    };
+    if !cfg.enabled || cfg.server_type != crate::models::server::ServerType::Stdio {
+        return false;
+    }
+    if !cfg.start_on_demand.unwrap_or(false) {
+        return false;
+    }
+    match crate::mcp::pool::get_entry_info(&sf.name).await {
+        Some((status, tools)) => !status.connected && tools.is_empty(),
+        // No pool entry → the call path could not cold-start it either.
+        None => false,
+    }
+}
+
+/// origin #1569 parity: resolve an unambiguous on-demand wake target from an
+/// empty-cache miss. Single-server scopes resolve directly; multi-server
+/// scopes require exactly one `{server}{sep}` prefix match (bare names stay
+/// ambiguous and are never woken). Returns `(server_name, original_tool_name)`.
+/// Pure prefix-selection for the wake fallback: returns (filter index,
+/// stripped original tool name) for every `{name}{sep}` prefix hit with a
+/// non-empty remainder that passes the member allow-list, LONGEST prefix
+/// first (origin #1569 + bridge resolve_target discipline: `web` must not
+/// shadow `web-search`).
+fn select_prefix_candidates(
+    filters: &[ServerFilter],
+    tool_name: &str,
+    name_sep: &str,
+) -> Vec<(usize, String)> {
+    let mut hits: Vec<(usize, String)> = Vec::new();
+    for (idx, sf) in filters.iter().enumerate() {
+        let prefix = format!("{}{}", sf.name, name_sep);
+        let Some(orig) = tool_name.strip_prefix(&prefix) else {
+            continue;
+        };
+        if orig.is_empty() {
+            continue;
+        }
+        if let Some(allowed) = &sf.tools {
+            if !allowed.iter().any(|t| t == orig) {
+                continue;
+            }
+        }
+        hits.push((idx, orig.to_string()));
+    }
+    hits.sort_by(|a, b| {
+        let la = filters[a.0].name.len() + name_sep.len();
+        let lb = filters[b.0].name.len() + name_sep.len();
+        lb.cmp(&la)
+    });
+    hits
+}
+
+pub(crate) async fn resolve_on_demand_candidate(
+    filters: &[ServerFilter],
+    tool_name: &str,
+    name_sep: &str,
+) -> Option<(String, String)> {
+    // R29: negative-result TTL cache. The miss path costs one DB query per
+    // prefix candidate, and a client spamming nonexistent tool names (even
+    // authenticated) would otherwise turn every 404 into N queries. A miss
+    // is remembered for 30s; a config change that makes the tool resolvable
+    // is delayed by at most that TTL.
+    const WAKE_MISS_TTL_SECS: u64 = 30;
+    static WAKE_MISS_CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
+    > = std::sync::OnceLock::new();
+    let cache_key = format!(
+        "{}|{}|{}",
+        tool_name,
+        name_sep,
+        filters.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(",")
+    );
+    let now = std::time::Instant::now();
+    {
+        let map = WAKE_MISS_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+        if let Ok(m) = map.lock() {
+            if let Some(t) = m.get(&cache_key) {
+                if now.duration_since(*t).as_secs() < WAKE_MISS_TTL_SECS {
+                    return None;
+                }
+            }
+        }
+    }
+    let result = resolve_on_demand_candidate_inner(filters, tool_name, name_sep).await;
+    if result.is_none() {
+        let map = WAKE_MISS_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+        if let Ok(mut m) = map.lock() {
+            m.retain(|_, t| now.duration_since(*t).as_secs() < WAKE_MISS_TTL_SECS * 4);
+            m.insert(cache_key, now);
+        }
+    }
+    result
+}
+
+async fn resolve_on_demand_candidate_inner(
+    filters: &[ServerFilter],
+    tool_name: &str,
+    name_sep: &str,
+) -> Option<(String, String)> {
+    if filters.len() == 1 {
+        let sf = &filters[0];
+        if on_demand_wake_candidate(sf).await {
+            if let Some(allowed) = &sf.tools {
+                if !allowed.iter().any(|t| t == tool_name) {
+                    return None;
+                }
+            }
+            return Some((sf.name.clone(), tool_name.to_string()));
+        }
+        return None;
+    }
+    // Longest-prefix-first: collect candidates in order, wake-gate them, and
+    // accept only when exactly ONE candidate survives (ambiguous → no wake).
+    let mut wake_hits: Vec<(String, String)> = Vec::new();
+    for (idx, orig) in select_prefix_candidates(filters, tool_name, name_sep) {
+        if on_demand_wake_candidate(&filters[idx]).await {
+            wake_hits.push((filters[idx].name.clone(), orig));
+        }
+    }
+    if wake_hits.len() == 1 {
+        wake_hits.pop()
+    } else {
+        None
+    }
 }
 
 /// Extract server filters from group servers config
@@ -1625,7 +1860,50 @@ struct RegisterBody {
 }
 
 /// RFC 7591 dynamic registration (Claude requires this).
-async fn oauth_register(body: Option<Json<RegisterBody>>) -> Response {
+async fn oauth_register(headers: axum::http::HeaderMap, body: Option<Json<RegisterBody>>) -> Response {
+    // Unauthenticated endpoint (RFC 7591 allows it) — bound table growth with
+    // a per-IP sliding-minute quota; a scripted flood would otherwise insert
+    // unbounded client rows (R13 review; the consent nonce table is bounded,
+    // this one was not).
+    const REGISTER_RATE_LIMIT_PER_MIN: usize = 10;
+    static REGISTER_RATE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, Vec<std::time::Instant>>>,
+    > = std::sync::OnceLock::new();
+    {
+        let ip = client_ip_of(&headers).unwrap_or_else(|| "unknown".to_string());
+        let map = REGISTER_RATE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+        let now = std::time::Instant::now();
+        let allowed = match map.lock() {
+            Ok(mut m) => {
+                // R29: global sweep — the per-IP keys themselves were never
+                // evicted (only the revisited IP's window was), so every
+                // scanned LAN/public IP left a permanent entry. Drop IPs
+                // whose whole window has expired once the table grows.
+                if m.len() > 64 {
+                    m.retain(|_, w| {
+                        w.retain(|t| now.duration_since(*t).as_secs() < 60);
+                        !w.is_empty()
+                    });
+                }
+                let window = m.entry(ip).or_default();
+                window.retain(|t| now.duration_since(*t).as_secs() < 60);
+                if window.len() >= REGISTER_RATE_LIMIT_PER_MIN {
+                    false
+                } else {
+                    window.push(now);
+                    true
+                }
+            }
+            Err(_) => true, // poisoned lock: fail open (registration is low-risk)
+        };
+        if !allowed {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({"error": "rate_limited", "error_description": "too many registration attempts, retry later"})),
+            )
+                .into_response();
+        }
+    }
     let cfg = oauth_provider::provider_config().await;
     if !cfg.enabled {
         return provider_disabled_response();
@@ -1810,6 +2088,10 @@ button{{margin-top:20px;padding:10px 22px;border:0;border-radius:8px;font-size:1
     axum::http::Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+        // R42: the consent page embeds a one-time nonce — never cache it;
+        // nosniff as defense in depth (the only text/html response).
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .body(Body::from(html))
         .unwrap()
         .into_response()
@@ -2363,11 +2645,11 @@ fn openapi_spec_response(
     );
     // YAML output is not generated (no serializer dependency); .yaml paths
     // serve the same JSON document, which every OpenAPI client accepts.
-    (
-        [(axum::http::header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")],
-        Json(spec),
-    )
-        .into_response()
+    // R42: no ACAO header — R13 removed CorsLayer::permissive() precisely to
+    // close the cross-origin server/tool enumeration face; this leftover
+    // `ACAO: *` (predates R13) reopened it for simple GETs. OpenAPI
+    // consumers (OpenWebUI etc.) fetch server-side and don't need CORS.
+    Json(spec).into_response()
 }
 
 async fn openapi_full_spec(
@@ -2868,8 +3150,14 @@ async fn execute_openapi_impl(
     }
     let start = std::time::Instant::now();
     // #1299 parity: opt-in pre-call guard for high-risk arguments.
-    if let Err(msg) = crate::services::tool_call_guard::assert_safe(&args).await {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response();
+    // Code Mode exemption (R23, bridge parity — see commands/tools.rs).
+    // R34: exemption additionally requires the BUILTIN server.
+    if !(server_name == crate::rag::service::BUILTIN_SERVER_NAME
+        && crate::smart_routing::code_mode::is_code_mode_tool(&actual_name))
+    {
+        if let Err(msg) = crate::services::tool_call_guard::assert_safe(&args).await {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response();
+        }
     }
     let result = crate::mcp::time::timeout_tool_call(pool::call_tool(&server_name, &actual_name, args.clone())).await;
     let duration_ms = start.elapsed().as_millis() as i64;
@@ -2878,7 +3166,12 @@ async fn execute_openapi_impl(
             let status = if r.is_error { "error" } else { "success" };
             log::info!("[OpenAPI] Tool '{}' call {} on server '{}' ({}ms)", actual_name, status, server_name, duration_ms);
             let output = serde_json::to_value(&r).ok();
-            let _ = log_service::write_activity(
+            let _ = log_service::write_activity_ctx(
+                log_service::ActivityCtx {
+                    key_id: bearer_key.as_ref().map(|k| k.id.as_str()),
+                    key_name: bearer_key.as_ref().map(|k| k.name.as_str()),
+                    ..Default::default()
+                },
                 &server_name,
                 &actual_name,
                 Some(duration_ms),
@@ -3088,12 +3381,13 @@ fn rmcp_service(
     // Align with the leniency middleware's parse cap: the SDK default is
     // 4MiB, which would make 4–8MB POSTs fully buffer + (re)parse in the
     // middleware only to be rejected 413 by the SDK afterwards. Take the
-    // SAME snapshot the leniency middleware uses, with the same 8MB floor —
-    // the previous .max(64MB) silently ignored any configured limit between
-    // 8MB and 64MB on the highest-traffic surface.
+    // SAME snapshot the leniency middleware uses — exactly the router's
+    // DefaultBodyLimit, with NO extra floor: an 8MB floor silently overrode
+    // the configured (default 1MB) jsonBodyLimit and let unauthenticated
+    // /mcp POSTs buffer 8× more than the operator asked for (R13 review).
+    // All three caps (router extractor, leniency to_bytes, SDK) now agree.
     config.max_request_body_bytes =
-        std::sync::atomic::AtomicUsize::load(&BODY_LIMIT_SNAPSHOT, std::sync::atomic::Ordering::Relaxed)
-            .max(8 * 1024 * 1024);
+        std::sync::atomic::AtomicUsize::load(&BODY_LIMIT_SNAPSHOT, std::sync::atomic::Ordering::Relaxed);
     config.cancellation_token = sdk_cancel;
     rmcp::transport::streamable_http_server::tower::StreamableHttpService::new(
         || Ok(super::rmcp_bridge::HubBridge::new()),
@@ -3236,9 +3530,11 @@ async fn mcp_leniency_middleware(
             .map(parse_body_limit);
         let router_limit =
             std::sync::atomic::AtomicUsize::load(&BODY_LIMIT_SNAPSHOT, std::sync::atomic::Ordering::Relaxed);
-        parsed
-            .unwrap_or(8 * 1024 * 1024)
-            .clamp(8 * 1024 * 1024, (64 * 1024 * 1024).max(router_limit))
+        // Exactly the router limit (no floor): a body the leniency read
+        // rejects is one the router would have 413'd anyway, so the direct
+        // 413 here stays accurate — and the configured limit is honored
+        // instead of being silently raised to 8MB (R13 review).
+        parsed.unwrap_or(router_limit).min(router_limit)
     };
     let bytes = match axum::body::to_bytes(body, parse_cap).await {
         Ok(b) => b,
@@ -3887,7 +4183,14 @@ fn build_router(body_limit_bytes: usize, sdk_cancel: tokio_util::sync::Cancellat
         // budget (up to 64MB) on unauthenticated requests.
         .layer(axum::middleware::from_fn(mcp_bearer_middleware))
         .layer(axum::extract::DefaultBodyLimit::max(body_limit_bytes))
-        .layer(CorsLayer::permissive())
+        // No CORS layer (R13): `CorsLayer::permissive()` let ANY web page
+        // drive this server cross-origin (ACAO: *) — with bearer auth and
+        // the OAuth server both off (the default), a malicious tab could
+        // enumerate servers, execute MCP tools and hit admin routes on the
+        // victim's machine, and READ the responses. The webview never
+        // fetches this server cross-origin (it uses Tauri invoke), and
+        // non-browser MCP clients ignore CORS entirely — so emitting no
+        // ACAO headers costs nothing and closes the browser attack surface.
 }
 
 /// rmcp owns the `/mcp` DELETE (session termination) internally, so the
@@ -5193,6 +5496,7 @@ mod bearer_exclude_tests {
             allowed_servers: Vec::new(),
             excluded_groups: Vec::new(),
             excluded_servers: Vec::new(),
+            expires_in_days: None,
         }
     }
 
@@ -5389,5 +5693,57 @@ mod bearer_exclude_tests {
         bearer_key_service::delete(&exclude_key.id).await.unwrap();
         bearer_key_service::delete(&all_key.id).await.unwrap();
         crate::services::group_service::delete(&group.id).await.unwrap();
+    }
+}
+
+#[cfg(test)]
+mod on_demand_wake_tests {
+    use super::{select_prefix_candidates, ServerFilter};
+
+    fn sf(name: &str, tools: Option<Vec<&str>>) -> ServerFilter {
+        ServerFilter {
+            name: name.to_string(),
+            tools: tools.map(|v| v.iter().map(|s| s.to_string()).collect()),
+            prompts: None,
+            resources: None,
+            preserve_tool_names: false,
+        }
+    }
+
+    #[test]
+    fn longest_prefix_wins_over_shadowing_short_prefix() {
+        // `web` must not shadow `web-search`: tool `web-search-tool` with
+        // separator `-` strips under both prefixes; the LONGEST one wins.
+        let filters = vec![sf("web", None), sf("web-search", None)];
+        let hits = select_prefix_candidates(&filters, "web-search-tool", "-");
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].0, 1, "web-search (longer prefix) must sort first");
+        assert_eq!(hits[0].1, "tool");
+        assert_eq!(hits[1].0, 0);
+        assert_eq!(hits[1].1, "search-tool");
+    }
+
+    #[test]
+    fn empty_remainder_is_not_a_hit() {
+        let filters = vec![sf("web", None)];
+        assert!(select_prefix_candidates(&filters, "web-", "-").is_empty());
+        assert!(select_prefix_candidates(&filters, "web", "-").is_empty());
+    }
+
+    #[test]
+    fn allow_list_filters_candidates() {
+        // Listed tool passes; non-listed tool is excluded.
+        let filters = vec![sf("web", Some(vec!["search"]))];
+        assert_eq!(
+            select_prefix_candidates(&filters, "web-search", "-"),
+            vec![(0, "search".to_string())]
+        );
+        assert!(select_prefix_candidates(&filters, "web-other", "-").is_empty());
+    }
+
+    #[test]
+    fn no_prefix_match_returns_empty() {
+        let filters = vec![sf("alpha", None), sf("beta", None)];
+        assert!(select_prefix_candidates(&filters, "gamma_tool", "-").is_empty());
     }
 }

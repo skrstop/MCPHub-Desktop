@@ -36,6 +36,10 @@ struct RawServerConfig {
     headers: Option<HashMap<String, String>>,
     description: Option<String>,
     tags: Option<Vec<String>>,
+    #[serde(rename = "repositoryUrl", alias = "repository_url")]
+    repository_url: Option<String>,
+    #[serde(rename = "documentationUrl", alias = "documentation_url")]
+    documentation_url: Option<String>,
     disabled: Option<bool>,
     options: Option<serde_json::Value>,
     openapi: Option<serde_json::Value>,
@@ -104,10 +108,15 @@ pub async fn import_from_json(json: &str) -> Result<ImportSummary> {
     let settings: McpSettings = serde_json::from_str(json)?;
     let mut summary = ImportSummary::default();
 
-    if settings.groups.is_some() {
+    if let Some(groups) = settings.groups {
+        let count = groups.as_object().map(|o| o.len()).unwrap_or(1);
         log::warn!(
-            "[import] source JSON contains a `groups` section; group import is not supported — group definitions were skipped (group-scoped bearer-key scoping may need manual recreation)"
+            "[import] source JSON contains a `groups` section; group import is not supported — {} group definition(s) were skipped (group-scoped bearer-key scoping may need manual recreation)",
+            count
         );
+        // R39: surface the skip in the summary so UIs can warn the user
+        // (previously this only reached the log layer).
+        summary.groups_skipped = count;
     }
 
     // Import servers
@@ -154,11 +163,38 @@ pub async fn import_from_json(json: &str) -> Result<ImportSummary> {
                             None
                         }
                     }),
+                // Metadata links (origin #1495): lenient on import — an
+                // invalid stored URL drops the field with a warning instead
+                // of failing the whole server (readStoredMetadataUrl parity).
+                repository_url: raw
+                    .repository_url
+                    .as_deref()
+                    .and_then(|value| {
+                        match crate::models::server::normalize_metadata_url("repositoryUrl", Some(value)) {
+                            Ok(url) => url,
+                            Err(e) => {
+                                log::warn!("[import] server '{}': invalid repositoryUrl ({}), dropped", name, e);
+                                None
+                            }
+                        }
+                    }),
+                documentation_url: raw
+                    .documentation_url
+                    .as_deref()
+                    .and_then(|value| {
+                        match crate::models::server::normalize_metadata_url("documentationUrl", Some(value)) {
+                            Ok(url) => url,
+                            Err(e) => {
+                                log::warn!("[import] server '{}': invalid documentationUrl ({}), dropped", name, e);
+                                None
+                            }
+                        }
+                    }),
                 command: raw.command,
-                args: raw.args,
-                env: raw.env,
+                args: strip_redacted_args(raw.args, &name, &mut summary),
+                env: strip_redacted_entries(raw.env, &name, "env", &mut summary),
                 url: raw.url,
-                headers: raw.headers,
+                headers: strip_redacted_entries(raw.headers, &name, "header", &mut summary),
                 // Connection-relevant round-trip fields: importing an export
                 // produced by this app must not silently drop these (the
                 // export face emits them since the same-day export fix).
@@ -190,11 +226,27 @@ pub async fn import_from_json(json: &str) -> Result<ImportSummary> {
                 keep_alive_interval: raw.keep_alive_interval,
                 protocol_negotiation: raw.protocol_negotiation,
                 passthrough_headers: raw.passthrough_headers,
-                oauth: raw.oauth.and_then(|v| match serde_json::from_value(v) {
-                    Ok(v) => Some(v),
-                    Err(e) => {
-                        log::warn!("[import] server '{}': invalid oauth ({}), dropped", name, e);
-                        None
+                oauth: raw.oauth.and_then(|v| {
+                    // R39: an export file's oauth block carries redacted
+                    // secrets — importing it verbatim would store the
+                    // placeholder as the real credential.
+                    if serde_json::to_string(&v)
+                        .map(|s| s.contains(EXPORT_REDACTED_MARKER))
+                        .unwrap_or(false)
+                    {
+                        log::warn!(
+                            "[import] server '{}': oauth block contains redacted export values, dropped (re-authorize the server)",
+                            name
+                        );
+                        summary.redacted_values_skipped += 1;
+                        return None;
+                    }
+                    match serde_json::from_value(v) {
+                        Ok(v) => Some(v),
+                        Err(e) => {
+                            log::warn!("[import] server '{}': invalid oauth ({}), dropped", name, e);
+                            None
+                        }
                     }
                 }),
                 per_session_client: raw.per_session_client,
@@ -225,6 +277,7 @@ pub async fn import_from_json(json: &str) -> Result<ImportSummary> {
                     } else {
                         Some(UserRole::User)
                     },
+                    permissions: None,
                 };
                 match user_service::create(&payload).await {
                     Ok(_) => summary.users_imported += 1,
@@ -253,6 +306,82 @@ pub struct ImportSummary {
     pub servers_skipped: usize,
     pub users_imported: usize,
     pub users_skipped: usize,
+    /// R39: group definitions present in the source JSON but not importable
+    /// (group import is unsupported) — surfaced so UIs can warn the user.
+    pub groups_skipped: usize,
+    /// R39: env/header/arg/oauth values that were `***REDACTED***` export
+    /// placeholders and were therefore dropped instead of being written as
+    /// literal garbage credentials.
+    pub redacted_values_skipped: usize,
+}
+
+/// R39: the export face replaces secrets with this literal; importing it
+/// verbatim would silently break auth (the placeholder IS the stored value).
+pub const EXPORT_REDACTED_MARKER: &str = "***REDACTED***";
+
+fn strip_redacted_entries(
+    map: Option<HashMap<String, String>>,
+    server: &str,
+    kind: &str,
+    summary: &mut ImportSummary,
+) -> Option<HashMap<String, String>> {
+    let mut map = map?;
+    let before = map.len();
+    map.retain(|_, v| v != EXPORT_REDACTED_MARKER);
+    let dropped = before - map.len();
+    if dropped > 0 {
+        log::warn!(
+            "[import] server '{}': {} redacted {} value(s) from an export file dropped (re-enter the real value)",
+            server,
+            dropped,
+            kind
+        );
+        summary.redacted_values_skipped += dropped;
+    }
+    if map.is_empty() {
+        return None;
+    }
+    Some(map)
+}
+
+fn strip_redacted_args(
+    args: Option<Vec<String>>,
+    server: &str,
+    summary: &mut ImportSummary,
+) -> Option<Vec<String>> {
+    let mut args = args?;
+    let before = args.len();
+    // R41: a redacted BARE value (no '=' / no '--' prefix) is the VALUE of the
+    // preceding flag ("--key ***REDACTED***") — dropping only the value would
+    // leave the flag to swallow the next positional arg. Drop the flag too.
+    let mut cleaned: Vec<String> = Vec::with_capacity(args.len());
+    for a in args.drain(..) {
+        if a.contains(EXPORT_REDACTED_MARKER) {
+            if a == EXPORT_REDACTED_MARKER {
+                if let Some(prev) = cleaned.last() {
+                    if prev.starts_with('-') && !prev.contains('=') {
+                        cleaned.pop();
+                        summary.redacted_values_skipped += 1; // the flag
+                    }
+                }
+            }
+            summary.redacted_values_skipped += 1;
+            continue;
+        }
+        cleaned.push(a);
+    }
+    let dropped = before - cleaned.len();
+    if dropped > 0 {
+        log::warn!(
+            "[import] server '{}': {} redacted arg value(s) from an export file dropped (re-enter the real value)",
+            server,
+            dropped
+        );
+    }
+    if cleaned.is_empty() {
+        return None;
+    }
+    Some(cleaned)
 }
 
 #[cfg(test)]
@@ -361,5 +490,53 @@ mod tests {
         let json2 = r#"{"mcpServers": {"srv2": {"url": "https://x/mcp"}}}"#;
         let s2: McpSettings = serde_json::from_str(json2).expect("parse");
         assert!(s2.mcp_servers.unwrap().remove("srv2").unwrap().oauth.is_none());
+    }
+}
+
+#[cfg(test)]
+mod r39_redaction_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn redacted_export_values_are_dropped_not_stored() {
+        crate::db::ensure_test_pool().await;
+        let json = r#"{
+            "mcpServers": {
+                "srv": {
+                    "command": "npx",
+                    "args": ["-y", "pkg", "--key=***REDACTED***", "--secret", "***REDACTED***"],
+                    "env": { "API_KEY": "***REDACTED***", "OK": "1" },
+                    "headers": { "Authorization": "***REDACTED***" }
+                }
+            }
+        }"#;
+        let summary = import_from_json(json).await.expect("import ok");
+        // env + header + inline arg + flag-value pair (flag and value both counted)
+        assert_eq!(summary.redacted_values_skipped, 5);
+        // The server itself still imports (minus the redacted fields).
+        assert_eq!(summary.servers_imported, 1);
+        let cfg = crate::services::server_service::get_by_name("srv")
+            .await
+            .expect("db")
+            .expect("server exists");
+        let env = cfg.env.clone().unwrap_or_default();
+        assert!(!env.contains_key("API_KEY"), "redacted env dropped");
+        assert_eq!(env.get("OK").map(|s| s.as_str()), Some("1"));
+        assert!(cfg.headers.is_none(), "all-redacted headers dropped");
+        let args = cfg.args.unwrap_or_default();
+        // The bare redacted value's flag ("--secret") is dropped WITH it, so
+        // the flag can't swallow the next positional arg at spawn time.
+        assert_eq!(args, vec!["-y".to_string(), "pkg".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn groups_section_is_counted_in_summary() {
+        let json = r#"{
+            "mcpServers": {},
+            "groups": { "g1": { "servers": [] }, "g2": { "servers": [] } },
+            "users": []
+        }"#;
+        let summary = import_from_json(json).await.expect("import ok");
+        assert_eq!(summary.groups_skipped, 2);
     }
 }

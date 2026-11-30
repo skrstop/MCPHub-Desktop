@@ -30,6 +30,10 @@ pub struct SmartRoutingSettings {
     /// list = only those four. None = default (title, annotations).
     #[serde(rename = "toolDefinitionFields")]
     pub tool_definition_fields: Option<Vec<String>>,
+    /// Origin #1572 Code Mode (Phase 1): opt-in JS sandbox on $smart routes.
+    /// None = all defaults (disabled).
+    #[serde(default)]
+    pub code_mode: Option<crate::smart_routing::code_mode::CodeModeSettings>,
 }
 
 impl Default for SmartRoutingSettings {
@@ -43,6 +47,7 @@ impl Default for SmartRoutingSettings {
             score_threshold: 0.5,
             full_schema_top_n: None,
             tool_definition_fields: None,
+            code_mode: None,
         }
     }
 }
@@ -55,6 +60,12 @@ impl SmartRoutingSettings {
         self.score_threshold = self.score_threshold.clamp(0.0, 1.0);
         if let Some(n) = self.full_schema_top_n {
             self.full_schema_top_n = Some(n.min(200));
+        }
+        // Code Mode limits: normalize on read (defense in depth — consumers
+        // also normalize, but the read path is the single choke point).
+        if let Some(cm) = &mut self.code_mode {
+            let normalized = cm.clone().normalized();
+            *cm = normalized;
         }
         // Unknown field names are dropped (origin validates against the same
         // whitelist); an empty list is meaningful ("only the core four").
@@ -119,10 +130,61 @@ pub async fn get_settings() -> SmartRoutingSettings {
                             .filter_map(|f| f.as_str().map(|s| s.to_string()))
                             .collect()
                     });
+                // A broken SIBLING field must not silently disable an enabled
+                // Code Mode: salvage it independently (broken codeMode itself
+                // → None → defaults, same as the main parse path).
+                s.code_mode = v.get("codeMode").cloned().and_then(|c| {
+                    serde_json::from_value::<crate::smart_routing::code_mode::CodeModeSettings>(c)
+                        .ok()
+                        .map(|m| m.normalized())
+                });
                 s
             }
         },
     };
     s.clamp();
     s
+}
+
+#[cfg(test)]
+mod salvage_tests {
+    use super::*;
+    use crate::smart_routing::code_mode::CodeModeSettings;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn salvage_preserves_code_mode_when_sibling_broken() {
+        crate::db::ensure_test_pool().await;
+        // Write a smartRouting node whose maxResults is a STRING (breaks the
+        // main parse) while codeMode is a valid enabled object.
+        crate::services::config_service::update(&json!({
+            "smartRouting": {
+                "maxResults": "not-a-number",
+                "codeMode": {"enabled": true, "timeoutMs": 45000}
+            }
+        }))
+        .await
+        .unwrap();
+        let s = get_settings().await;
+        let cm = s.code_mode.expect("codeMode must survive sibling salvage");
+        assert!(cm.enabled);
+        assert_eq!(cm.timeout_ms, 45_000);
+        // Cleanup: restore defaults for other tests.
+        crate::services::config_service::update(&json!({
+            "smartRouting": {"maxResults": 20, "codeMode": {"enabled": false}}
+        }))
+        .await
+        .unwrap();
+    }
+
+    #[test]
+    fn clamp_still_applies_after_salvage() {
+        let mut s = SmartRoutingSettings::default();
+        s.code_mode = Some(CodeModeSettings {
+            timeout_ms: 1,
+            ..Default::default()
+        });
+        s.clamp();
+        assert_eq!(s.code_mode.as_ref().unwrap().timeout_ms, 500);
+    }
 }

@@ -918,6 +918,18 @@ pub async fn call_tool(server_name: &str, tool_name: &str, arguments: Value) -> 
             ))
             .await;
         }
+        if crate::smart_routing::code_mode::is_code_mode_tool(tool_name) {
+            // Code Mode entry points (smart_code_execute / smart_code_execute_read):
+            // same global-scope semantics as the meta lane, sandboxed.
+            let policy = crate::services::tool_policy::get_tool_policy(None, None).await;
+            let policy_arc = policy.is_active().then(|| std::sync::Arc::new(policy));
+            return crate::smart_routing::code_mode::call_code_mode_builtin(
+                tool_name,
+                &arguments,
+                policy_arc,
+            )
+            .await;
+        }
         let app = crate::mcp::progress::get_app_handle()
             .ok_or_else(|| anyhow!("app handle unavailable"))?;
         return crate::rag::service::call_builtin_tool(&app, tool_name, &arguments).await;
@@ -988,6 +1000,7 @@ pub(crate) async fn mark_on_demand_awake(
     tools: Vec<Tool>,
     server_version: Option<String>,
     protocol_version: Option<String>,
+    launch_fingerprint: String,
 ) {
     let tool_count = tools.len();
     let last_connected = Some(chrono::Utc::now().to_rfc3339());
@@ -1021,14 +1034,19 @@ pub(crate) async fn mark_on_demand_awake(
     // unrecoverable). The conditional upsert (WHERE EXISTS servers row) makes
     // a delete/rename landing after the guard release harmless.
     if !tools.is_empty() {
-        let fingerprint = match crate::services::server_service::get_by_name(name).await {
-            Ok(Some(cfg)) => crate::services::capability_snapshot_service::launch_fingerprint(&cfg),
-            // Deleted/renamed mid-wake or DB error: skip the save.
-            _ => return,
-        };
-        if let Err(e) =
-            crate::services::capability_snapshot_service::save_snapshot(name, &fingerprint, &tools)
-                .await
+        // Fingerprint is computed by the caller from the config actually used
+        // to spawn (R24): re-reading the DB here could pair a NEW config's
+        // fingerprint with tools produced by the OLD config (update_server
+        // writes the DB before disconnecting the cold-starting server), and
+        // the mismatched snapshot would then survive restart verification.
+        // The conditional upsert (WHERE EXISTS servers row) still guards
+        // against deleted/renamed servers.
+        if let Err(e) = crate::services::capability_snapshot_service::save_snapshot(
+            name,
+            &launch_fingerprint,
+            &tools,
+        )
+        .await
         {
             log::warn!("[{}] Failed to persist capability snapshot: {}", name, e);
         }

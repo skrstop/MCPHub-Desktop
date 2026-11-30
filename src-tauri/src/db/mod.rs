@@ -57,9 +57,13 @@ pub async fn ensure_test_pool() {
         let opts = SqliteConnectOptions::from_str(&url)
             .expect("parse test db url")
             .journal_mode(SqliteJournalMode::Wal)
-            .busy_timeout(Duration::from_millis(5000));
+            .busy_timeout(Duration::from_millis(30000));
         let pool = SqlitePoolOptions::new()
-            .max_connections(5)
+            // Single connection: parallel #[tokio::test]s sharing one file DB
+            // produced SQLITE_BUSY / BUSY_SNAPSHOT (code 5/517) when write
+            // transactions upgraded deferred read locks. Serializing on one
+            // connection removes writer-writer contention entirely.
+            .max_connections(1)
             .connect_with(opts)
             .await
             .expect("connect test sqlite");

@@ -23,6 +23,8 @@ interface RoutingConfig {
   bearerAuthHeaderName: string;
   jsonBodyLimit: string;
   skipAuth: boolean;
+  /** 多用户体系：免登录关闭时生效，登录页开放用户名输入。 */
+  multiUser: boolean;
   httpPort: number;
   exposeHttp: boolean;
   mcpStrictValidation: boolean;
@@ -71,6 +73,17 @@ export interface SmartRoutingConfig {
    * them is currently ignored. Never sent back on save.
    */
   envOverriddenFields?: Array<{ field: string; envVar: string }>;
+  /** Origin #1572 Code Mode (desktop rquickjs port): opt-in JS sandbox on $smart routes. */
+  codeMode?: SmartRoutingCodeModeConfig;
+}
+
+export interface SmartRoutingCodeModeConfig {
+  enabled: boolean;
+  readOnlyVariantEnabled: boolean;
+  timeoutMs?: number;
+  cpuTimeoutMs?: number;
+  memoryLimitMb?: number;
+  maxToolCalls?: number;
 }
 
 type ToolResultCompressionStrategy = 'auto' | 'json' | 'log' | 'search' | 'diff' | 'text';
@@ -250,6 +263,7 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
     bearerAuthHeaderName: 'Authorization',
     jsonBodyLimit: '1mb',
     skipAuth: true,
+    multiUser: false,
     httpPort: 23333,
     exposeHttp: true,
     mcpStrictValidation: false,
@@ -372,6 +386,7 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
           // mode); the UI default must match or the toggle shows OFF while the
           // app is actually in login-free mode.
           skipAuth: routing.skipAuth ?? true,
+          multiUser: routing.multiUser ?? false,
           httpPort: data.data.systemConfig.httpPort ?? 23333,
           exposeHttp: data.data.systemConfig.exposeHttp ?? true,
           mcpStrictValidation: data.data.systemConfig.mcp?.strictValidation ?? false,
@@ -1185,14 +1200,19 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
   }, [auth.isAuthenticated, triggerRefresh]);
 
   useEffect(() => {
-    // routingConfig 永远是对象（useState 初始化字面量），原 `if (routingConfig)`
-    // 守卫恒真；为可测性（分支覆盖）移除，行为不变。
+    // Sync the temp draft ONLY when a settings load completes (R22): keyed on
+    // `routingConfig`, any unrelated routing update (e.g. toggling skipAuth)
+    // produced a new object identity and silently rolled back the user's
+    // uncommitted jsonBodyLimit draft before its own Save was pressed.
+    // httpPortDraft already avoids this via component-local state.
+    if (!settingsLoaded) return;
     setTempRoutingConfig({
       bearerAuthKey: routingConfig.bearerAuthKey,
       bearerAuthHeaderName: routingConfig.bearerAuthHeaderName,
       jsonBodyLimit: routingConfig.jsonBodyLimit,
     });
-  }, [routingConfig]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- sync once per load, not per routingConfig identity
+  }, [settingsLoaded]);
 
   const value: SettingsContextValue = {
     toolPolicies,

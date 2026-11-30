@@ -931,6 +931,30 @@ pub(crate) fn classify_non_advertisement_error(
 /// embed the full request URL (`... for url (https://user:pass@host/...)`)
 /// and the url crate does NOT redact userinfo — logging such an error
 /// verbatim would persist the password into the log database.
+/// R25: mask values of credential-bearing query pairs. Keys are matched
+/// case-insensitively on credential-ish substrings after normalizing
+/// `-`/`.` to `_`; over-matching (e.g. `monkey=1`) only over-redacts a log,
+/// which is the safe direction.
+fn redact_query_pairs(q: &str) -> String {
+    const SENSITIVE: [&str; 8] = [
+        "key", "token", "secret", "password", "passwd", "credential", "auth", "signature",
+    ];
+    q.split('&')
+        .map(|pair| match pair.find('=') {
+            Some(eq) => {
+                let key = pair[..eq].to_ascii_lowercase().replace(['-', '.'], "_");
+                if SENSITIVE.iter().any(|s| key.contains(s)) {
+                    format!("{}=***", &pair[..eq])
+                } else {
+                    pair.to_string()
+                }
+            }
+            None => pair.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
 pub fn scrub_credentials(msg: &str) -> String {
     /// Rewrite every `scheme://user:pass@host` (raw or percent-encoded
     /// colon) to `scheme://user@host`.
@@ -964,7 +988,19 @@ pub fn scrub_credentials(msg: &str) -> String {
                 }
                 None => rebuilt.push_str(authority),
             }
-            rest = &after_scheme[authority_end..];
+            let tail = &after_scheme[authority_end..];
+            // R25: query strings commonly carry credentials too
+            // (?api_key=...&token=...) — redact sensitive values before the
+            // URL lands in app_log + FTS. The '?' may follow a path segment.
+            let scan_end = tail.find([' ', '"']).unwrap_or(tail.len());
+            if let Some(q_off) = tail[..scan_end].find('?') {
+                let q = &tail[q_off + 1..scan_end];
+                rebuilt.push_str(&tail[..q_off + 1]);
+                rebuilt.push_str(&redact_query_pairs(q));
+                rest = &tail[scan_end..];
+            } else {
+                rest = tail;
+            }
         }
         rebuilt.push_str(rest);
         rebuilt
@@ -1714,6 +1750,64 @@ mod url_tests {
         assert_eq!(
             build_clone_url("ssh://git@host:2222/r.git", Some("alice"), Some("p")),
             "ssh://alice@host:2222/r.git"
+        );
+    }
+}
+
+#[cfg(test)]
+mod scrub_tests {
+    use super::scrub_credentials;
+
+    #[test]
+    fn scrubs_userinfo_as_before() {
+        assert_eq!(
+            scrub_credentials("clone https://user:pass@host/repo failed"),
+            "clone https://user@host/repo failed"
+        );
+    }
+
+    #[test]
+    fn scrubs_credential_query_params() {
+        assert_eq!(
+            scrub_credentials("fetch https://host/spec?api_key=SECRET&v=1 failed"),
+            "fetch https://host/spec?api_key=***&v=1 failed"
+        );
+        assert_eq!(
+            scrub_credentials("https://h/p?access_token=abc&x=2"),
+            "https://h/p?access_token=***&x=2"
+        );
+        assert_eq!(
+            scrub_credentials("https://h/p?PASSWORD=top&ok=1"),
+            "https://h/p?PASSWORD=***&ok=1"
+        );
+    }
+
+    #[test]
+    fn query_redaction_stops_at_delimiter() {
+        // The query ends at a space; the rest of the message is untouched.
+        assert_eq!(
+            scrub_credentials("url https://h/p?token=t and more text"),
+            "url https://h/p?token=*** and more text"
+        );
+        assert_eq!(
+            scrub_credentials("url \"https://h/p?token=t\" quoted"),
+            "url \"https://h/p?token=***\" quoted"
+        );
+    }
+
+    #[test]
+    fn non_credential_query_untouched() {
+        assert_eq!(
+            scrub_credentials("https://h/p?page=2&q=abc"),
+            "https://h/p?page=2&q=abc"
+        );
+    }
+
+    #[test]
+    fn userinfo_and_query_both_scrubbed() {
+        assert_eq!(
+            scrub_credentials("https://u:p@h/p?api_key=s"),
+            "https://u@h/p?api_key=***"
         );
     }
 }

@@ -237,32 +237,41 @@ describe('SettingsPage', () => {
     expect(h.ModelVectorSettings).toHaveBeenCalled();
   });
 
-  it('isAdmin 时拉取 /users 并透传给 ToolPolicyPanel', async () => {
+  it('isAdmin 时拉取 /users（BearerKeysSection 范围筛选用；R23 后 ToolPolicyPanel 不再接收 users）', async () => {
     h.fetchApiGetMock.mockImplementation(() =>
       Promise.resolve({ success: true, data: [{ id: 1, username: 'u1' }] }),
     );
     renderPage();
     await act(async () => {});
     expect(h.fetchApiGetMock).toHaveBeenCalledWith('/users');
-    expect(lastProps(h.ToolPolicyPanel).users).toEqual([{ id: 1, username: 'u1' }]);
+    expect(lastProps(h.ToolPolicyPanel).users).toBeUndefined();
   });
 
   it('/users 返回 success=false 时不设置 users', async () => {
     h.fetchApiGetMock.mockImplementation(() => Promise.resolve({ success: false, data: [] }));
     renderPage();
     await act(async () => {});
-    expect(lastProps(h.ToolPolicyPanel).users).toEqual([]);
+    expect(lastProps(h.ToolPolicyPanel).users).toBeUndefined();
   });
 
   it('/users 拉取失败不阻塞页面（catch 分支）', async () => {
     h.fetchApiGetMock.mockImplementation(() => Promise.reject(new Error('network')));
     renderPage();
     await act(async () => {});
-    expect(lastProps(h.ToolPolicyPanel).users).toEqual([]);
+    expect(lastProps(h.ToolPolicyPanel).users).toBeUndefined();
   });
 
   it('非 admin：不拉取 users、不渲染 ToolPolicyPanel', () => {
-    authState.auth.user = { id: 2, username: 'u', isAdmin: false, permissions: [] };
+    authState.auth.user = {
+      id: 2,
+      username: 'u',
+      isAdmin: false,
+      permissions: [],
+      domainPermissions: [
+        'dashboard', 'servers', 'groups', 'prompts', 'resources', 'market',
+        'settings.bearerKeys',
+      ],
+    };
     renderPage();
     expect(h.fetchApiGetMock).not.toHaveBeenCalled();
     expect(h.ToolPolicyPanel).not.toHaveBeenCalled();
@@ -365,6 +374,7 @@ describe('SettingsPage', () => {
     toggleAndCheck(h.PasswordSection);
     toggleAndCheck(h.ExportConfigSection);
     toggleAndCheck(h.InstallConfigSection);
+    toggleAndCheck(h.DataCleanupSection);
   });
 
   it('搜索态下命中分区可手动折叠（覆盖强制展开）', () => {

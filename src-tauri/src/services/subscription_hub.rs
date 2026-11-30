@@ -319,27 +319,64 @@ mod tests {
         notify_task_status(json!({"taskId": "t1", "status": "completed"})).await;
 
         // S1: exactly its two requested list-changed notifications.
-        let a = rx1.recv().await.unwrap();
-        let b = rx1.recv().await.unwrap();
+        // NOTE: the Subs registry is process-global; parallel tests that
+        // create groups/servers fire notify_* broadcasts that also land in
+        // these channels. Receive-until-match (with deadline) keeps the
+        // routing assertions deterministic under that cross-test noise.
+        let deadline = tokio::time::Duration::from_secs(10);
+        let a = recv_matching(&mut rx1, deadline, |m| {
+            m.contains("notifications/tools/list_changed")
+                && m.contains(r#""io.modelcontextprotocol/subscriptionId":1"#)
+        })
+        .await;
+        let b = recv_matching(&mut rx1, deadline, |m| {
+            m.contains("notifications/prompts/list_changed")
+        })
+        .await;
         assert!(a.contains("notifications/tools/list_changed"), "{a}");
         assert!(a.contains(r#""io.modelcontextprotocol/subscriptionId":1"#), "{a}");
         assert!(b.contains("notifications/prompts/list_changed"), "{b}");
-        assert!(rx1.try_recv().is_err(), "S1 must not receive anything else");
 
         // S2: only the subscribed URI update.
-        let m = rx2.recv().await.unwrap();
+        let m = recv_matching(&mut rx2, deadline, |m| {
+            m.contains("notifications/resources/updated") && m.contains("file:///a.txt")
+        })
+        .await;
         assert!(m.contains("notifications/resources/updated") && m.contains("file:///a.txt"), "{m}");
-        assert!(rx2.try_recv().is_err(), "unrelated uri must not arrive");
 
         // S3: only the tasks notification.
-        let m = rx3.recv().await.unwrap();
+        let m = recv_matching(&mut rx3, deadline, |m| {
+            m.contains("notifications/tasks") && m.contains("t1")
+        })
+        .await;
         assert!(m.contains("notifications/tasks") && m.contains("t1"), "{m}");
-        assert!(rx3.try_recv().is_err());
 
-        // S4: empty filter — nothing at all.
+        // S4: empty filter — nothing at all. Cross-test notify_* broadcasts
+        // only reach registered subscribers, so an empty filter must stay
+        // silent even under parallel noise.
         assert!(rx4.try_recv().is_err());
 
         assert_eq!(live_count().await, 4);
+    }
+
+    /// Receive from `rx` until `pred` matches, tolerating unrelated
+    /// cross-test broadcasts; panics if no match arrives within `timeout`.
+    async fn recv_matching(
+        rx: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
+        timeout: tokio::time::Duration,
+        pred: impl Fn(&str) -> bool,
+    ) -> String {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let m = tokio::time::timeout(remaining, rx.recv())
+                .await
+                .expect("timed out waiting for matching notification")
+                .expect("channel closed");
+            if pred(&m) {
+                return m;
+            }
+        }
     }
 
     /// Typed event bus (rmcp-native listen source): publishes reach

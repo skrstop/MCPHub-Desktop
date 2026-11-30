@@ -9,7 +9,7 @@ use anyhow::{anyhow, Result};
 use sqlx::{Row, SqlitePool};
 
 /// Current target schema version — bump this when adding new migrations.
-pub const TARGET_VERSION: i64 = 42;
+pub const TARGET_VERSION: i64 = 47;
 
 /// Check whether any migration is pending (schema version below target).
 /// Used by the pre-migration backup step in `db::initialize`.
@@ -285,6 +285,11 @@ async fn apply_migration(pool: &SqlitePool, version: i64) -> Result<()> {
         40 => migrate_v40(pool).await,
         41 => migrate_v41(pool).await,
         42 => migrate_v42(pool).await,
+        43 => migrate_v43(pool).await,
+        44 => migrate_v44(pool).await,
+        45 => migrate_v45(pool).await,
+        46 => migrate_v46(pool).await,
+        47 => migrate_v47(pool).await,
         _ => Err(anyhow!("Unknown migration version: {}", version)),
     }
 }
@@ -614,6 +619,68 @@ async fn migrate_v42(pool: &SqlitePool) -> Result<()> {
     } else {
         log::info!("[db] migration v42: servers.tags already present, skipped");
     }
+    Ok(())
+}
+
+/// v42 → v43: last data-cleanup run timestamps, shown next to the
+///「数据清理」section title in settings. One row per trigger kind:
+/// 'periodic' (lib.rs 6h loop) / 'manual' (cleanup_old_logs command).
+async fn migrate_v43(pool: &SqlitePool) -> Result<()> {
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS cleanup_runs (
+            kind         TEXT PRIMARY KEY,
+            finished_at  TEXT NOT NULL,
+            summary      TEXT NOT NULL DEFAULT ''
+        )",
+    )
+    .execute(pool)
+    .await?;
+    log::info!("[db] migration v43: created cleanup_runs table");
+    Ok(())
+}
+
+/// v43 → v44 (origin #1495/#1520 parity): optional per-server repository and
+/// documentation links. Absolute http(s) URLs, validated on write; NULL =
+/// unset. Purely informational — never connection-relevant.
+async fn migrate_v44(pool: &SqlitePool) -> Result<()> {
+    add_column_if_missing(pool, "servers", "repositoryUrl", "TEXT").await?;
+    add_column_if_missing(pool, "servers", "documentationUrl", "TEXT").await?;
+    log::info!("[db] migration v44: added servers.repositoryUrl/documentationUrl columns");
+    Ok(())
+}
+
+/// v44 → v45 (origin #1580 parity): bearer key expiry + isolated last-used
+/// tracking. `bearer_keys.expires_at` is an ISO-8601 UTC string (NULL =
+/// never expires). `bearer_key_usage` keeps the last-used timestamp out of
+/// `bearer_keys` so usage writes never race key edits/resets.
+async fn migrate_v45(pool: &SqlitePool) -> Result<()> {
+    add_column_if_missing(pool, "bearer_keys", "expires_at", "TEXT").await?;
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS bearer_key_usage (
+            key_id       TEXT PRIMARY KEY,
+            last_used_at TEXT NOT NULL
+        )",
+    )
+    .execute(pool)
+    .await?;
+    log::info!("[db] migration v45: added bearer_keys.expires_at + bearer_key_usage table");
+    Ok(())
+}
+
+/// v45 → v46 (origin #1588 parity): reversible user suspension.
+/// 0 = active, 1 = suspended (login rejected, session tokens stop verifying).
+async fn migrate_v46(pool: &SqlitePool) -> Result<()> {
+    add_column_if_missing(pool, "users", "suspended", "INTEGER NOT NULL DEFAULT 0").await?;
+    log::info!("[db] migration v46: added users.suspended column");
+    Ok(())
+}
+
+/// v46 → v47: fine-grained per-domain user permissions.
+/// JSON object mapping domain → "r" (read-only) | "rw" (read-write); absent
+/// domain = no access. Admins bypass entirely (implicit full rw).
+async fn migrate_v47(pool: &SqlitePool) -> Result<()> {
+    add_column_if_missing(pool, "users", "permissions", "TEXT").await?;
+    log::info!("[db] migration v47: added users.permissions column");
     Ok(())
 }
 
@@ -2909,5 +2976,48 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(tags, r#"["Frontend","data-etl"]"#);
+    }
+
+    /// v43: cleanup_runs 表存在（kind 主键 + finished_at + summary），
+    /// 且 run_pending 幂等。
+    #[tokio::test]
+    async fn migrate_v43_creates_cleanup_runs_table() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect in-memory sqlite");
+        run_pending(&pool).await.expect("run migrations");
+        assert_eq!(get_current_version(&pool).await.unwrap(), TARGET_VERSION);
+
+        let cols: Vec<String> =
+            sqlx::query("SELECT name FROM pragma_table_info('cleanup_runs')")
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|r| r.get::<String, _>("name"))
+                .collect();
+        for c in ["kind", "finished_at", "summary"] {
+            assert!(cols.iter().any(|x| x == c), "column {c} missing in {:?}", cols);
+        }
+        // Upsert semantics: same kind updates in place.
+        for finished in ["2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"] {
+            sqlx::query(
+                "INSERT INTO cleanup_runs (kind, finished_at, summary) VALUES ('periodic', ?1, 's')
+                 ON CONFLICT(kind) DO UPDATE SET finished_at = excluded.finished_at",
+            )
+            .bind(finished)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let (n, at): (i64, String) =
+            sqlx::query_as("SELECT COUNT(*), MAX(finished_at) FROM cleanup_runs")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(at, "2026-01-02T00:00:00Z");
+        run_pending(&pool).await.expect("re-run migrations idempotent");
     }
 }

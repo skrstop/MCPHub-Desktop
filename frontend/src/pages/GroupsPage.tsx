@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Plus, Download, Upload, AlertCircle, X, RefreshCw } from 'lucide-react';
 import { Group } from '@/types';
+import { isTauri } from '@/utils/tauriClient';
 import { useGroupData } from '@/hooks/useGroupData';
 import { useServerData } from '@/hooks/useServerData';
 import AddGroupForm from '@/components/AddGroupForm';
@@ -12,6 +13,7 @@ import TemplateExportForm from '@/components/TemplateExportForm';
 import TemplateImportForm from '@/components/TemplateImportForm';
 import { useCostData } from '@/hooks/useCostData';
 import { serverCostRevision } from '@/utils/costRevision';
+import { useDomainAccess } from '@/utils/domainAccess';
 
 const GroupsPage: React.FC = () => {
   const { t } = useTranslation();
@@ -30,6 +32,7 @@ const GroupsPage: React.FC = () => {
     [groups, allServers],
   );
   const { groupCosts } = useCostData(costRevision);
+  const { canWrite: canWriteGroups } = useDomainAccess('groups.manage');
 
   const [editingGroup, setEditingGroup] = useState<Group | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
@@ -63,18 +66,28 @@ const GroupsPage: React.FC = () => {
           </p>
         </div>
         <div className="flex gap-2">
-          <button className="hub-btn" onClick={() => setShowImportForm(true)}>
-            <Upload size={13} /> {t('groupImport.button')}
-          </button>
-          <button className="hub-btn" onClick={() => setShowTemplateExport(true)}>
-            <Download size={13} /> {t('template.exportButton')}
-          </button>
-          <button className="hub-btn" onClick={() => setShowTemplateImport(true)}>
-            <Upload size={13} /> {t('template.importButton')}
-          </button>
-          <button className="hub-btn primary" onClick={() => setShowAddForm(true)}>
-            <Plus size={13} /> {t('groups.add')}
-          </button>
+          {canWriteGroups && (
+            <button className="hub-btn" onClick={() => setShowImportForm(true)}>
+              <Upload size={13} /> {t('groupImport.button')}
+            </button>
+          )}
+          {/* R39: /templates/* is a stub in desktop mode — hide the buttons
+              instead of letting users walk the whole flow into a failure. */}
+          {!isTauri() && canWriteGroups && (
+            <>
+              <button className="hub-btn" onClick={() => setShowTemplateExport(true)}>
+                <Download size={13} /> {t('template.exportButton')}
+              </button>
+              <button className="hub-btn" onClick={() => setShowTemplateImport(true)}>
+                <Upload size={13} /> {t('template.importButton')}
+              </button>
+            </>
+          )}
+          {canWriteGroups && (
+            <button className="hub-btn primary" onClick={() => setShowAddForm(true)}>
+              <Plus size={13} /> {t('groups.add')}
+            </button>
+          )}
           <button className="hub-btn" onClick={handleRefresh} disabled={isRefreshing} aria-label={t('common.refresh')}>
             <RefreshCw size={13} className={isRefreshing ? 'animate-spin' : ''} />
             {t('common.refresh')}
@@ -117,11 +130,12 @@ const GroupsPage: React.FC = () => {
               key={group.id}
               group={group}
               servers={allServers}
-              onEdit={setEditingGroup}
-              onDelete={handleDeleteGroup}
+              onEdit={canWriteGroups ? setEditingGroup : undefined}
+              onDelete={canWriteGroups ? handleDeleteGroup : undefined}
               cost={groupCosts.find((c) => c.id === group.id)}
             />
           ))}
+          {canWriteGroups && (
           <button
             onClick={() => setShowAddForm(true)}
             className="flex items-center justify-center text-[var(--hub-ink-3)] hover:text-[var(--hub-ink-2)] transition-colors"
@@ -151,6 +165,7 @@ const GroupsPage: React.FC = () => {
               <div style={{ fontSize: 12, marginTop: 2 }}>{t('groups.addNew')}</div>
             </div>
           </button>
+          )}
         </div>
       )}
 

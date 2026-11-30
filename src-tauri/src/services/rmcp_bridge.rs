@@ -245,7 +245,7 @@ use super::http_server::builtin_allowed;
 
 use super::http_server::{
     bearer_excludes_group, check_bearer_auth, get_allowed_servers, mcp_scope_server_filters,
-    name_separator, ServerFilter,
+    name_separator, resolve_on_demand_candidate, ServerFilter,
 };
 use crate::mcp::pool;
 use crate::models::server::Tool;
@@ -302,7 +302,10 @@ impl HubBridge {
     }
 
     fn err(message: String) -> ErrorData {
-        ErrorData::new(ErrorCode::INTERNAL_ERROR, message, None)
+        // R28: transport error Display can embed credential-bearing URLs
+        // (https://user:token@host) — scrub before the text reaches external
+        // MCP clients (parity with the log-path scrubbing from R21/R25).
+        ErrorData::new(ErrorCode::INTERNAL_ERROR, crate::rag::git::scrub_credentials(&message), None)
     }
 
     fn invalid_params(message: String) -> ErrorData {
@@ -447,9 +450,10 @@ impl HubBridge {
         let try_pin = |exact_only: bool| -> Option<(String, String)> {
             for (server, pins) in &pinned {
                 for p in pins {
-                    // A pin named like a meta tool is never listed — its
-                    // prefixed form must not be callable either (parity).
-                    if crate::smart_routing::meta::is_meta_tool(p) {
+                    // A pin named like a meta tool (or a Code Mode entry
+                    // point) is never listed — its prefixed form must not be
+                    // callable either (parity).
+                    if crate::smart_routing::meta::is_reserved_smart_name(p) {
                         continue;
                     }
                     // The search surface (display_tool_name) ALWAYS emits the
@@ -586,6 +590,15 @@ impl HubBridge {
                 full_n,
             );
             let mut tools = to_rmcp_tools(&meta)?;
+            // Code Mode (origin #1572): opt-in smart_code_execute(_read) on $smart
+            // routes only.
+            if let Some(cm) = &settings.code_mode {
+                let cm = cm.clone().normalized();
+                let cm_tools = crate::smart_routing::code_mode::build_listing_tools(&cm);
+                if !cm_tools.is_empty() {
+                    tools.extend(to_rmcp_tools(&cm_tools)?);
+                }
+            }
             let scope_clean = scope.trim_start_matches('/').trim();
             if scope_clean.starts_with("$smart/") {
                 let server_filters = self.policy_visible_filters(scope, bearer, policy).await;
@@ -646,9 +659,10 @@ impl HubBridge {
                         {
                             continue;
                         }
-                        // A pin named like a meta tool would be intercepted by
-                        // it on call — never list it (origin parity).
-                        if crate::smart_routing::meta::is_meta_tool(&t.name) {
+                        // A pin named like a meta tool (or a Code Mode entry
+                        // point) would be intercepted by it on call — never
+                        // list it (origin parity).
+                        if crate::smart_routing::meta::is_reserved_smart_name(&t.name) {
                             continue;
                         }
                         let exposed_name = if use_prefix {
@@ -719,7 +733,7 @@ impl HubBridge {
                         {
                             continue;
                         }
-                        if crate::smart_routing::meta::is_meta_tool(&t.name) {
+                        if crate::smart_routing::meta::is_reserved_smart_name(&t.name) {
                             continue;
                         }
                         let exposed_name = if use_prefix {
@@ -862,7 +876,7 @@ impl HubBridge {
         // is ambiguous and refused, mirroring the tools/list validation even
         // when the client skips tools/list.
         if server_filters.iter().any(|sf| sf.preserve_tool_names) {
-            if crate::smart_routing::meta::is_meta_tool(tool_name) {
+            if crate::smart_routing::meta::is_reserved_smart_name(tool_name) {
                 return None;
             }
             let mut hits: Vec<(String, String)> = Vec::new();
@@ -939,6 +953,14 @@ impl HubBridge {
                 }
             }
         }
+        // origin #1569: a never-woken on-demand server keeps an empty pool
+        // tool cache, so the cache-only resolution above cannot see its
+        // tools. When the wake candidate is unambiguous, resolve to it — the
+        // pool::call_tool path below cold-starts the process.
+        if let Some(hit) = resolve_on_demand_candidate(&server_filters, tool_name, &name_sep).await
+        {
+            return Some(hit);
+        }
         None
     }
 }
@@ -950,7 +972,7 @@ impl HubBridge {
 pub(crate) fn assert_valid_group_tool_names(names: &[&str]) -> Result<(), String> {
     let mut seen = std::collections::HashSet::new();
     for name in names {
-        if crate::smart_routing::meta::is_meta_tool(name) {
+        if crate::smart_routing::meta::is_reserved_smart_name(name) {
             return Err(
                 "Original tool names must not collide with Smart Routing meta-tools".to_string(),
             );
@@ -1251,10 +1273,18 @@ impl HubBridge {
         // + errorCode -32001 in the result), NOT a protocol-level JSON-RPC
         // error — strict clients treat protocol errors as transport/session
         // failures, so mirror the carrier too.
-        if let Err(msg) = crate::services::tool_call_guard::assert_safe(&args).await {
-            return Ok(CallToolResponse::Complete(CallToolResult::error(vec![
-                rmcp::model::ContentBlock::text(msg),
-            ])));
+        // Code Mode exemption (origin parity): on $smart routes the `code`
+        // field holds sandboxed JS (template literals false-positive the
+        // shell-injection heuristics); each inner `tools.call(...)` re-enters
+        // the guarded dispatch and is checked strictly there.
+        let code_mode_invocation = (scope_clean == "$smart" || scope_clean.starts_with("$smart/"))
+            && crate::smart_routing::code_mode::is_code_mode_tool(&tool_name);
+        if !code_mode_invocation {
+            if let Err(msg) = crate::services::tool_call_guard::assert_safe(&args).await {
+                return Ok(CallToolResponse::Complete(CallToolResult::error(vec![
+                    rmcp::model::ContentBlock::text(msg),
+                ])));
+            }
         }
 
         // $smart scopes: intercept the three meta tools. A non-meta name on a
@@ -1265,8 +1295,9 @@ impl HubBridge {
         // raw tool name on a smart session routes through the normal path.
         let smart_group_direct = scope_clean == "$smart"
             || scope_clean.starts_with("$smart/");
-        let smart_group_direct =
-            smart_group_direct && !crate::smart_routing::meta::is_meta_tool(&tool_name);
+        let smart_group_direct = smart_group_direct
+            && !crate::smart_routing::meta::is_meta_tool(&tool_name)
+            && !crate::smart_routing::code_mode::is_code_mode_tool(&tool_name);
         // List/call gate symmetry: SR disabled / runtime not ready refuses the
         // whole $smart surface (tools/list and the meta branch both gate on
         // not_ready) — a remembered pin name must not stay callable when the
@@ -1430,8 +1461,41 @@ impl HubBridge {
                     let tool_args = args.get("arguments").cloned().unwrap_or(json!({}));
                     crate::smart_routing::meta::handle_call_tool(tn, tool_args, allowed, group_gate.as_ref(), Some(upstream_meta.clone()), policy_ref).await
                 }
+                "smart_code_execute" | "smart_code_execute_read" => {
+                    // Code Mode (origin #1572): sandboxed JS orchestration.
+                    let read_only = tool_name == "smart_code_execute_read";
+                    let cm = crate::smart_routing::models::get_settings()
+                        .await
+                        .code_mode
+                        .unwrap_or_default()
+                        .normalized();
+                    if !cm.enabled {
+                        Err("Code Mode is not enabled".to_string())
+                    } else if read_only && !cm.read_only_variant_enabled {
+                        Err("smart_code_execute_read is not enabled".to_string())
+                    } else {
+                        let code = args.get("code").and_then(Value::as_str).unwrap_or("");
+                        let cm_ctx = crate::smart_routing::code_mode::CodeModeRequestContext {
+                            allowed: allowed.clone(),
+                            group_gate: group_gate.clone(),
+                            pinned_set: pinned_set.clone(),
+                            policy: policy_ref.map(|p| std::sync::Arc::new(p.clone())),
+                        };
+                        match crate::smart_routing::code_mode::run_code(code, read_only, cm, cm_ctx)
+                            .await
+                        {
+                            Ok(r) => Ok(json!({
+                                "value": r.value,
+                                "logs": r.logs,
+                                "truncatedLogs": r.truncated_logs,
+                                "toolCalls": r.tool_calls,
+                            })),
+                            Err(e) => Err(e.to_string()),
+                        }
+                    }
+                }
                 other => Err(format!(
-                    "Unknown smart routing tool '{}'. Available: smart_route_search, smart_route_describe, smart_route_call",
+                    "Unknown smart routing tool '{}'. Available: smart_route_search, smart_route_describe, smart_route_call, smart_code_execute, smart_code_execute_read",
                     other
                 )),
             };
@@ -1628,7 +1692,7 @@ impl HubBridge {
                 Err(e) => {
                     let _ = crate::services::log_service::write_activity(
                         &sn, &orig_name, Some(dur), "error",
-                        Some(args.clone()), None, Some(&e.to_string()), source_ip.as_deref(),
+                        Some(args.clone()), None, Some(&crate::rag::git::scrub_credentials(&e.to_string())), source_ip.as_deref(),
                     ).await;
                 }
             }
@@ -1681,7 +1745,7 @@ impl HubBridge {
                 }
             }
             let dur = start.elapsed().as_millis() as i64;
-            Self::log_call_activity(&sn, &orig_name, dur, &args, result.as_ref(), source_ip.as_deref()).await;
+            Self::log_call_activity(&sn, &orig_name, dur, &args, result.as_ref(), source_ip.as_deref(), bearer).await;
             let result = result.map_err(|e| Self::err(e.to_string()))?;
             return Ok(to_call_response(result, strip_2024, sep_2322));
         }
@@ -1695,7 +1759,7 @@ impl HubBridge {
         ))
         .await;
         let dur = start.elapsed().as_millis() as i64;
-        Self::log_call_activity(&sn, &orig_name, dur, &args, result.as_ref(), source_ip.as_deref()).await;
+        Self::log_call_activity(&sn, &orig_name, dur, &args, result.as_ref(), source_ip.as_deref(), bearer).await;
         let result = result.map_err(|e| Self::err(e.to_string()))?;
         Ok(to_call_response(result, strip_2024, sep_2322))
     }
@@ -1708,20 +1772,28 @@ impl HubBridge {
         args: &Value,
         result: Result<&crate::models::server::ToolCallResult, &anyhow::Error>,
         source_ip: Option<&str>,
+        bearer: Option<&crate::models::bearer_key::BearerKey>,
     ) {
+        // R43: record the calling bearer key so the per-key audit dimension
+        // (activity_log.key_id/key_name) is populated on the MCP lane too.
+        let ctx = crate::services::log_service::ActivityCtx {
+            key_id: bearer.map(|k| k.id.as_str()),
+            key_name: bearer.map(|k| k.name.as_str()),
+            ..Default::default()
+        };
         match result {
             Ok(r) => {
-                let _ = crate::services::log_service::write_activity(
-                    server, tool, Some(duration_ms),
+                let _ = crate::services::log_service::write_activity_ctx(
+                    ctx, server, tool, Some(duration_ms),
                     if r.is_error { "error" } else { "success" },
                     Some(args.clone()),
                     serde_json::to_value(r).ok(), None, source_ip,
                 ).await;
             }
             Err(e) => {
-                let _ = crate::services::log_service::write_activity(
-                    server, tool, Some(duration_ms), "error",
-                    Some(args.clone()), None, Some(&e.to_string()), source_ip,
+                let _ = crate::services::log_service::write_activity_ctx(
+                    ctx, server, tool, Some(duration_ms), "error",
+                    Some(args.clone()), None, Some(&crate::rag::git::scrub_credentials(&e.to_string())), source_ip,
                 ).await;
             }
         }
@@ -2132,7 +2204,45 @@ impl ServerHandler for HubBridge {
         request: rmcp::model::SubscribeRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<(), rmcp::ErrorData> {
-        legacy_resource_subscribe(context.peer.clone(), request.uri.to_string()).await;
+        // R45: align the legacy subscribe path with read_resource visibility —
+        // a restricted key must not be able to register for change
+        // notifications on builtin resources it cannot read (metadata-only
+        // leak: "when was this resource modified"). Non-builtin URIs keep the
+        // permissive path (upstream relay semantics unchanged).
+        let uri = request.uri.to_string();
+        if !uri.starts_with("ui://") {
+            let scope = Self::scope_from_ctx(&context);
+            let bearer = Self::bearer_from_ctx(&context).await?;
+            let smart_scope = crate::smart_routing::meta::is_smart_scope(
+                scope.trim_start_matches('/').trim(),
+            );
+            let in_scope = !smart_scope
+                && Self::builtin_in_scope(&scope).await
+                && Self::builtin_visible_for_bearer(bearer.as_ref()).await;
+            let resource_sel = if in_scope {
+                Some(self.builtin_resource_selection(&scope).await)
+            } else {
+                None
+            };
+            let visible = match resource_sel {
+                Some(sel) => crate::services::resource_service::list_all()
+                    .await
+                    .ok()
+                    .map(|rs| {
+                        rs.iter()
+                            .any(|r| r.enabled && r.uri == uri && builtin_allowed(&sel, &r.uri))
+                    })
+                    .unwrap_or(false),
+                None => false,
+            };
+            if !visible {
+                return Err(Self::invalid_params(format!(
+                    "Resource '{}' not found",
+                    uri
+                )));
+            }
+        }
+        legacy_resource_subscribe(context.peer.clone(), uri).await;
         Ok(())
     }
 

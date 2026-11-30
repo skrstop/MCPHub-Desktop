@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useUserData } from '@/hooks/useUserData';
 import { User, UserUpdateData } from '@/types';
+import { mapUserError } from '@/utils/userErrors';
 
 interface EditUserFormProps {
   user: User;
@@ -16,6 +17,7 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [formData, setFormData] = useState({
+    username: user.username,
     isAdmin: user.isAdmin,
     email: user.email || '',
     newPassword: '',
@@ -43,6 +45,11 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
       const updateData: UserUpdateData = {
         isAdmin: formData.isAdmin,
         email: formData.email,
+        // 改名：与原用户名不同才携带（后端校验唯一/保留名；自改名返回重签 token）
+        newUsername:
+          formData.username.trim() && formData.username.trim() !== user.username
+            ? formData.username.trim()
+            : undefined,
       };
 
       if (formData.newPassword) {
@@ -53,10 +60,10 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
       if (result?.success) {
         onEdit();
       } else {
-        setError(result?.message || t('users.updateError'));
+        setError(mapUserError(result?.message, t) || t('users.updateError'));
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('users.updateError'));
+      setError(mapUserError(err instanceof Error ? err.message : undefined, t) || t('users.updateError'));
     } finally {
       setIsSubmitting(false);
     }
@@ -85,6 +92,28 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
           )}
 
           <div className="space-y-5">
+            <div>
+              <label htmlFor="edit-username" className="block text-sm font-medium text-gray-700 mb-1">
+                {t('users.username')}
+                {user.username === 'admin' && (
+                  <span className="ml-2 text-xs text-gray-400">{t('users.adminRenameLocked')}</span>
+                )}
+              </label>
+              <input
+                type="text"
+                id="edit-username"
+                name="username"
+                value={formData.username}
+                onChange={handleInputChange}
+                placeholder={t('users.usernamePlaceholder')}
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent form-input transition-all duration-200"
+                disabled={isSubmitting || user.username === 'admin'}
+                readOnly={user.username === 'admin'}
+                style={user.username === 'admin' ? { opacity: 0.7, cursor: 'not-allowed' } : undefined}
+              />
+            </div>
+
+            {user.username !== 'admin' && (
             <div className="flex items-center pt-2">
               <input
                 type="checkbox"
@@ -102,7 +131,9 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
                 {t('users.adminRole')}
               </label>
             </div>
+            )}
 
+            {user.username !== 'admin' && (
             <div>
               <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-1">
                 {t('users.email')}
@@ -118,6 +149,7 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
                 disabled={isSubmitting}
               />
             </div>
+            )}
 
             <div className="border-t border-gray-100 dark:border-gray-700 pt-4 mt-2">
               <p className="text-xs text-gray-500 uppercase font-semibold tracking-wider mb-3">
@@ -141,7 +173,6 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
                     placeholder={t('users.newPasswordPlaceholder')}
                     className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent form-input transition-all duration-200"
                     disabled={isSubmitting}
-                    minLength={6}
                   />
                 </div>
 
@@ -162,7 +193,6 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
                       placeholder={t('users.confirmPasswordPlaceholder')}
                       className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent form-input transition-all duration-200"
                       disabled={isSubmitting}
-                      minLength={6}
                     />
                   </div>
                 )}

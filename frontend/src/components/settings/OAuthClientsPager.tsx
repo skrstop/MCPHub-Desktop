@@ -143,7 +143,7 @@ const OAuthClientsPager: React.FC<{
                 </div>
               </div>
               <div>
-                <div className="text-xs text-gray-500 mb-0.5">Client ID</div>
+                <div className="text-xs text-gray-500 mb-0.5">{tr('settings.oauthClientId')}</div>
                 <div className="font-mono text-xs text-gray-900 dark:text-gray-100 break-all">
                   {viewTarget.clientId}
                 </div>

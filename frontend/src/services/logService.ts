@@ -223,7 +223,14 @@ export const useLogs = () => {
           return;
         }
         if (data.type === 'log') {
-          setLogs((prevLogs) => [...prevLogs, data.log]);
+          // R43: cap the buffer — the SSE path only ever appends, so a
+          // long-lived browser session (or a log_event flood) would grow the
+          // array and its DOM without bound. The polling path replaces
+          // wholesale and never had this issue.
+          setLogs((prevLogs) => {
+            const next = [...prevLogs, data.log];
+            return next.length > 1000 ? next.slice(next.length - 1000) : next;
+          });
         }
       } catch (err) {
         console.error('Error parsing SSE message', { err });

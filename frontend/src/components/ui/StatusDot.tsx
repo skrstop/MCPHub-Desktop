@@ -42,6 +42,8 @@ interface ServerStatusDotProps {
   status: ServerStatus;
   enabled?: boolean;
   startOnDemand?: boolean;
+  /** Cold-start failure message (R24): a failed on-demand wake must not render as "Sleeping". */
+  error?: string | null;
   onAuthClick?: (e: React.MouseEvent) => void;
   className?: string;
 }
@@ -50,6 +52,7 @@ export const ServerStatusDot: React.FC<ServerStatusDotProps> = ({
   status,
   enabled,
   startOnDemand,
+  error,
   onAuthClick,
   className,
 }) => {
@@ -57,8 +60,25 @@ export const ServerStatusDot: React.FC<ServerStatusDotProps> = ({
   if (enabled === false) {
     return <StatusDot kind="muted" label={t('server.disable') || 'Disabled'} className={className} />;
   }
-  // On-demand servers that are disconnected are "sleeping", not offline
+  // On-demand servers that are disconnected are "sleeping", not offline —
+  // unless the last cold start failed (R24): surface the error instead of a
+  // muted 💤 so the user knows a tool call would fail.
   if (startOnDemand && status === 'disconnected') {
+    if (error) {
+      return (
+        <StatusDot
+          kind="err"
+          label={
+            <>
+              <span aria-hidden>💤</span>
+              <span>{t('status.sleeping', 'Sleeping')}</span>
+            </>
+          }
+          title={error}
+          className={className}
+        />
+      );
+    }
     return (
       <StatusDot
         kind="muted"

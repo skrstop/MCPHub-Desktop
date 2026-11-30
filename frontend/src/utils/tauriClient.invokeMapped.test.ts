@@ -126,10 +126,17 @@ describe('invokeMapped', () => {
         },
       });
       expect(invokeMock).toHaveBeenCalledWith('add_group', {
-        payload: { name: '', description: undefined, servers: [] },
+        payload: { name: '', description: undefined, instructions: undefined, servers: [] },
       });
+      // R17: full server entries pass through (collapsing to bare names
+      // silently reset every member to "expose all tools").
       expect(invokeMock).toHaveBeenCalledWith('add_group', {
-        payload: { name: 'g1', description: 'd', servers: ['a', 'b'] },
+        payload: {
+          name: 'g1',
+          description: 'd',
+          instructions: undefined,
+          servers: ['a', { name: 'b' }, { nope: 1 }, ''],
+        },
       });
     });
   });
@@ -195,6 +202,16 @@ describe('invokeMapped', () => {
       expect(invokeMock).toHaveBeenLastCalledWith('update_group', {
         id: 'g1',
         payload: { name: 'My Group', description: 'd', servers: ['x'] },
+      });
+    });
+
+    it('backfills stored instructions on member updates (R17/R26)', async () => {
+      const withInst = { ...group, instructions: 'keep-me' };
+      invokeMock.mockResolvedValue([withInst]);
+      await invokeMapped('__group_update_servers__', { id: 'g1', servers: ['x'] });
+      expect(invokeMock).toHaveBeenLastCalledWith('update_group', {
+        id: 'g1',
+        payload: { name: 'My Group', description: 'd', instructions: 'keep-me', servers: ['x'] },
       });
     });
 

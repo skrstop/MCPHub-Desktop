@@ -106,6 +106,17 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
     keywordWeight: string;
     maxResults: string;
     scoreThreshold: string;
+    // Origin #1572 Code Mode (desktop rquickjs port)
+    codeModeEnabled: boolean;
+    codeModeReadOnlyVariant: boolean;
+    codeModeTimeoutMs: string;
+    codeModeCpuTimeoutMs: string;
+    codeModeMemoryLimitMb: string;
+    codeModeMaxToolCalls: string;
+    // Unified-save toggles (round 39): previously immediate-write, which made
+    // the save button a partial lie — now drafted and committed together.
+    progressiveDisclosure: boolean;
+    serverDescriptionMode: 'names' | 'full';
   }>({
     dbUrl: '',
     basePacingDelayMs: '',
@@ -132,6 +143,14 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
     keywordWeight: '0.5',
     maxResults: '20',
     scoreThreshold: '0.5',
+    codeModeEnabled: false,
+    codeModeReadOnlyVariant: true,
+    codeModeTimeoutMs: '30000',
+    codeModeCpuTimeoutMs: '5000',
+    codeModeMemoryLimitMb: '32',
+    codeModeMaxToolCalls: '20',
+    progressiveDisclosure: false,
+    serverDescriptionMode: 'names',
   });
 
   const renderEnvOverrideWarning = (field: string) => {
@@ -234,6 +253,26 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
           smartRoutingConfig.scoreThreshold != null
             ? String(smartRoutingConfig.scoreThreshold)
             : '0.5',
+        codeModeEnabled: smartRoutingConfig.codeMode?.enabled ?? false,
+        codeModeReadOnlyVariant: smartRoutingConfig.codeMode?.readOnlyVariantEnabled ?? true,
+        codeModeTimeoutMs:
+          smartRoutingConfig.codeMode?.timeoutMs != null
+            ? String(smartRoutingConfig.codeMode.timeoutMs)
+            : '30000',
+        codeModeCpuTimeoutMs:
+          smartRoutingConfig.codeMode?.cpuTimeoutMs != null
+            ? String(smartRoutingConfig.codeMode.cpuTimeoutMs)
+            : '5000',
+        codeModeMemoryLimitMb:
+          smartRoutingConfig.codeMode?.memoryLimitMb != null
+            ? String(smartRoutingConfig.codeMode.memoryLimitMb)
+            : '32',
+        codeModeMaxToolCalls:
+          smartRoutingConfig.codeMode?.maxToolCalls != null
+            ? String(smartRoutingConfig.codeMode.maxToolCalls)
+            : '20',
+        progressiveDisclosure: smartRoutingConfig.progressiveDisclosure,
+        serverDescriptionMode: smartRoutingConfig.serverDescriptionMode || 'names',
       });
     }
   }, [smartRoutingConfig]);
@@ -242,8 +281,9 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
     const other = key === 'vectorWeight' ? 'keywordWeight' : 'vectorWeight';
     const otherValue = Math.max(0, Math.min(1, 1 - v));
     // Mark the panel dirty: without this a same-card immediate write (e.g.
-    // progressiveDisclosure toggle) rebuilds temp state from the saved config
-    // and silently discards the un-saved slider drag (review round 8).
+    // the `enabled` master toggle — the only remaining immediate-write) rebuilds
+    // temp state from the saved config and silently discards the un-saved
+    // slider drag (review round 8).
     smartRoutingDirtyRef.current = true;
     smartRoutingEditEpochRef.current += 1;
     setTempSmartRoutingConfig({
@@ -277,8 +317,17 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
       | 'vectorWeight'
       | 'keywordWeight'
       | 'maxResults'
-      | 'scoreThreshold',
-    value: string | string[],
+      | 'scoreThreshold'
+      | 'codeModeEnabled'
+      | 'codeModeReadOnlyVariant'
+      | 'codeModeTimeoutMs'
+      | 'codeModeCpuTimeoutMs'
+      | 'codeModeMemoryLimitMb'
+      | 'codeModeMaxToolCalls'
+      | 'progressiveDisclosure'
+      | 'serverDescriptionMode'
+      | 'embeddingDimensionsApiPassthrough',
+    value: string | string[] | boolean,
   ) => {
     smartRoutingDirtyRef.current = true;
     smartRoutingEditEpochRef.current += 1;
@@ -703,6 +752,50 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
       parsedScoreThreshold !== smartRoutingConfig.scoreThreshold
     ) {
       updates.scoreThreshold = parsedScoreThreshold;
+    }
+
+    // Unified-save toggles (round 39): these three previously immediate-wrote
+    // on change, bypassing the save button — now drafted and committed here
+    // with everything else.
+    if (tempSmartRoutingConfig.progressiveDisclosure !== smartRoutingConfig.progressiveDisclosure) {
+      updates.progressiveDisclosure = tempSmartRoutingConfig.progressiveDisclosure;
+    }
+    if (
+      tempSmartRoutingConfig.serverDescriptionMode !==
+      (smartRoutingConfig.serverDescriptionMode || 'names')
+    ) {
+      updates.serverDescriptionMode = tempSmartRoutingConfig.serverDescriptionMode;
+    }
+    if (
+      tempSmartRoutingConfig.embeddingDimensionsApiPassthrough !==
+      smartRoutingConfig.embeddingDimensionsApiPassthrough
+    ) {
+      updates.embeddingDimensionsApiPassthrough =
+        tempSmartRoutingConfig.embeddingDimensionsApiPassthrough;
+    }
+
+    // Code Mode (origin #1572): send the nested object when any part changed.
+    // The backend deep-merges partial objects and clamps on read.
+    {
+      const cur = smartRoutingConfig.codeMode;
+      const next = {
+        enabled: tempSmartRoutingConfig.codeModeEnabled,
+        readOnlyVariantEnabled: tempSmartRoutingConfig.codeModeReadOnlyVariant,
+        timeoutMs: parseInt(tempSmartRoutingConfig.codeModeTimeoutMs, 10) || 30000,
+        cpuTimeoutMs: parseInt(tempSmartRoutingConfig.codeModeCpuTimeoutMs, 10) || 5000,
+        memoryLimitMb: parseInt(tempSmartRoutingConfig.codeModeMemoryLimitMb, 10) || 32,
+        maxToolCalls: parseInt(tempSmartRoutingConfig.codeModeMaxToolCalls, 10) || 20,
+      };
+      const changed =
+        next.enabled !== (cur?.enabled ?? false) ||
+        next.readOnlyVariantEnabled !== (cur?.readOnlyVariantEnabled ?? true) ||
+        next.timeoutMs !== (cur?.timeoutMs ?? 30000) ||
+        next.cpuTimeoutMs !== (cur?.cpuTimeoutMs ?? 5000) ||
+        next.memoryLimitMb !== (cur?.memoryLimitMb ?? 32) ||
+        next.maxToolCalls !== (cur?.maxToolCalls ?? 20);
+      if (changed) {
+        updates.codeMode = next;
+      }
     }
 
     if (Object.keys(updates).length > 0) {
@@ -1329,9 +1422,9 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                   </div>
                   <Switch
                     disabled={loading || !smartRoutingConfig.enabled}
-                    checked={smartRoutingConfig.embeddingDimensionsApiPassthrough}
+                    checked={tempSmartRoutingConfig.embeddingDimensionsApiPassthrough}
                     onCheckedChange={(checked) =>
-                      updateSmartRoutingConfig('embeddingDimensionsApiPassthrough', checked)
+                      handleSmartRoutingConfigChange('embeddingDimensionsApiPassthrough', checked)
                     }
                   />
                 </div>
@@ -1681,9 +1774,9 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                   <SimpleSelect
                     className="w-full"
                     ariaLabel={t('settings.serverDescriptionMode')}
-                    value={smartRoutingConfig.serverDescriptionMode || 'names'}
+                    value={tempSmartRoutingConfig.serverDescriptionMode}
                     onChange={(v) =>
-                      updateSmartRoutingConfig('serverDescriptionMode', v as 'names' | 'full')
+                      handleSmartRoutingConfigChange('serverDescriptionMode', v as 'names' | 'full')
                     }
                     disabled={loading}
                     options={[
@@ -1691,6 +1784,118 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                       { value: 'full', label: t('settings.serverDescriptionModeFull') },
                     ]}
                   />
+                </div>
+              )}
+
+              {/* Origin #1572 Code Mode (desktop rquickjs port): opt-in JS
+                  sandbox on the $smart routes. Tauri-only: the desktop backend
+                  owns the sandbox; the web face has no Node runtime. */}
+              {isTauri() && (
+                <div className="p-3 bg-gray-50 dark:bg-[var(--hub-item)] rounded-md mt-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="font-medium text-gray-700">{t('settings.codeMode')}</h3>
+                      <p className="text-xs text-gray-500 mt-1">
+                        {t('settings.codeModeDescription')}
+                      </p>
+                    </div>
+                    <Switch
+                      disabled={loading || !smartRoutingConfig.enabled}
+                      checked={tempSmartRoutingConfig.codeModeEnabled}
+                      onCheckedChange={(checked) =>
+                        handleSmartRoutingConfigChange('codeModeEnabled', checked)
+                      }
+                    />
+                  </div>
+                  {tempSmartRoutingConfig.codeModeEnabled && (
+                    <>
+                      <div className="flex items-center justify-between gap-3 mt-3">
+                        <p className="text-xs text-gray-600 min-w-0">
+                          {t('settings.codeModeReadOnlyVariant')}
+                        </p>
+                        <Switch
+                          disabled={loading}
+                          checked={tempSmartRoutingConfig.codeModeReadOnlyVariant}
+                          onCheckedChange={(checked) =>
+                            handleSmartRoutingConfigChange('codeModeReadOnlyVariant', checked)
+                          }
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-x-4 gap-y-3 mt-3">
+                        <div>
+                          <label htmlFor="codeModeTimeoutMs" className="block text-xs text-gray-600">
+                            {t('settings.codeModeTimeoutMs')}
+                          </label>
+                          <input
+                            id="codeModeTimeoutMs"
+                            type="number"
+                            min="500"
+                            max="120000"
+                            value={tempSmartRoutingConfig.codeModeTimeoutMs}
+                            onChange={(e) =>
+                              handleSmartRoutingConfigChange('codeModeTimeoutMs', e.target.value)
+                            }
+                            className="mt-1 block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
+                            disabled={loading}
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="codeModeCpuTimeoutMs" className="block text-xs text-gray-600">
+                            {t('settings.codeModeCpuTimeoutMs')}
+                          </label>
+                          <input
+                            id="codeModeCpuTimeoutMs"
+                            type="number"
+                            min="100"
+                            max="30000"
+                            value={tempSmartRoutingConfig.codeModeCpuTimeoutMs}
+                            onChange={(e) =>
+                              handleSmartRoutingConfigChange('codeModeCpuTimeoutMs', e.target.value)
+                            }
+                            className="mt-1 block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
+                            disabled={loading}
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="codeModeMemoryLimitMb" className="block text-xs text-gray-600">
+                            {t('settings.codeModeMemoryLimitMb')}
+                          </label>
+                          <input
+                            id="codeModeMemoryLimitMb"
+                            type="number"
+                            min="4"
+                            max="256"
+                            value={tempSmartRoutingConfig.codeModeMemoryLimitMb}
+                            onChange={(e) =>
+                              handleSmartRoutingConfigChange('codeModeMemoryLimitMb', e.target.value)
+                            }
+                            className="mt-1 block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
+                            disabled={loading}
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="codeModeMaxToolCalls" className="block text-xs text-gray-600">
+                            {t('settings.codeModeMaxToolCalls')}
+                          </label>
+                          <input
+                            id="codeModeMaxToolCalls"
+                            type="number"
+                            min="1"
+                            max="100"
+                            value={tempSmartRoutingConfig.codeModeMaxToolCalls}
+                            onChange={(e) =>
+                              handleSmartRoutingConfigChange('codeModeMaxToolCalls', e.target.value)
+                            }
+                            className="mt-1 block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
+                            disabled={loading}
+                          />
+                        </div>
+                      </div>
+                      <p className="text-xs text-gray-500 mt-2">
+                        {t('settings.codeModeLimitsHint')}
+                      </p>
+                    </>
+                  )}
                 </div>
               )}
 
@@ -1771,9 +1976,9 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                 </div>
                 <Switch
                   disabled={loading || !smartRoutingConfig.enabled}
-                  checked={smartRoutingConfig.progressiveDisclosure}
+                  checked={tempSmartRoutingConfig.progressiveDisclosure}
                   onCheckedChange={(checked) =>
-                    updateSmartRoutingConfig('progressiveDisclosure', checked)
+                    handleSmartRoutingConfigChange('progressiveDisclosure', checked)
                   }
                 />
               </div>

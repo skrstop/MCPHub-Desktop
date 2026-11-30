@@ -20,13 +20,16 @@ interface ToolPolicyPanelProps {
   loadError: string | null;
   onRetry: () => Promise<void>;
   onSave: (rules: ToolPolicyRule[]) => Promise<boolean>;
-  users: User[];
   bearerKeys: BearerKey[];
   servers: Server[];
   groups: Group[];
 }
 
-const selectors = ['username', 'keyId', 'groupId', 'serverId', 'tool'] as const;
+// R23: `username` is intentionally absent — the desktop policy engine never
+// activates username-scoped rules (no per-user tool-call subjects), so
+// offering it in the UI let admins create rules that silently never applied
+// (worst case: a username-scoped allow "whitelist" degrades to allow-all).
+const selectors = ['keyId', 'groupId', 'serverId', 'tool'] as const;
 const inputClass =
   'block w-full min-w-0 mt-1 py-2 px-3 border border-gray-300 rounded-md form-input text-sm';
 
@@ -37,7 +40,6 @@ const ToolPolicyPanel: React.FC<ToolPolicyPanelProps> = ({
   loadError,
   onRetry,
   onSave,
-  users,
   bearerKeys,
   servers,
   groups,
@@ -60,7 +62,6 @@ const ToolPolicyPanel: React.FC<ToolPolicyPanelProps> = ({
   const busy = loading || saving;
   const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(rules);
   const options = {
-    username: users.map((user) => ({ value: user.username, label: user.username })),
     keyId: bearerKeys.map((key) => ({ value: key.id, label: key.name })),
     groupId: groups.map((group) => ({ value: group.id, label: group.name })),
     serverId: servers.flatMap((server) =>

@@ -14,7 +14,7 @@ pub async fn list_servers(session: tauri::State<'_, SessionState>) -> Result<Vec
     // oauth/proxy credentials) verbatim — the same payload export_settings
     // gates and redacts. skipAuth (desktop default) short-circuits, so the
     // single-user UI is unaffected (round 14 review).
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "servers.view").await?;
     let configs = server_service::list_all().await.map_err(|e| e.to_string())?;
     let mut result = Vec::new();
 
@@ -90,7 +90,7 @@ pub async fn search_servers(
     page_size: u32,
 ) -> Result<ServerPage, String> {
     // Admin-gated: see list_servers (credentials in payload) — round 14.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "servers.view").await?;
     let page = page.max(1);
     let page_size = page_size.clamp(1, 200);
     let key = search.trim().to_lowercase();
@@ -260,7 +260,7 @@ pub async fn search_servers(
 #[tauri::command]
 pub async fn get_server(session: tauri::State<'_, SessionState>, name: String) -> Result<Option<ServerInfo>, String> {
     // Admin-gated: see list_servers (credentials in payload) — round 14.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "servers.view").await?;
     let cfg = server_service::get_by_name(&name)
         .await
         .map_err(|e| e.to_string())?;
@@ -302,7 +302,7 @@ pub async fn add_server(
 ) -> Result<ServerInfo, String> {
     // Arbitrary command/args/env injection executes at app privileges on
     // next connect — admin-gated in multi-user mode (skipAuth short-circuits).
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "servers.manage").await?;
     let saved = server_service::create(&config).await.map_err(|e| e.to_string())?;
     if saved.enabled {
         // Connect in background so the API returns immediately
@@ -332,7 +332,7 @@ pub async fn update_server(
     name: String,
     config: ServerConfig,
 ) -> Result<ServerInfo, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "servers.manage").await?;
     // Mirror of upstream #1055 ("avoid unnecessary runtime reloads when editing
     // a server"): if no connection-relevant field changed, persist + refresh the
     // in-memory access metadata only, WITHOUT tearing down and reconnecting the
@@ -600,7 +600,7 @@ pub async fn delete_server(
     session: State<'_, SessionState>,
     name: String,
 ) -> Result<(), String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "servers.manage").await?;
     pool::disconnect_server(&name).await.ok();
     server_service::delete(&name).await.map_err(|e| e.to_string())?;
     // Closing TOCTOU guard: between the pre-delete disconnect and the delete
@@ -620,7 +620,7 @@ pub async fn toggle_server(
     session: State<'_, SessionState>,
     name: String,
 ) -> Result<bool, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "servers.manage").await?;
     mcp_manager::toggle_server(&name)
         .await
         .map_err(|e| e.to_string())
@@ -631,7 +631,7 @@ pub async fn reload_server(
     session: State<'_, SessionState>,
     name: String,
 ) -> Result<ServerStatus, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "servers.manage").await?;
     mcp_manager::reload_server(&name)
         .await
         .map_err(|e| e.to_string())?;
@@ -772,7 +772,7 @@ pub async fn reinstall_server(
     session: State<'_, SessionState>,
     name: String,
 ) -> Result<serde_json::Value, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "servers.manage").await?;
     // Disconnect first
     pool::disconnect_server(&name).await.ok();
 
@@ -875,7 +875,7 @@ pub async fn check_stdio_updates(
 ) -> Result<serde_json::Value, String> {
     // Spawns outbound registry checks for every npx/uvx server — bounded to
     // admin (review round 8, 2026-10-04).
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "servers.view").await?;
     let configs = server_service::list_all().await.map_err(|e| e.to_string())?;
     let mut count = 0usize;
     for cfg in configs {
@@ -896,7 +896,7 @@ pub async fn check_server_update(
     session: tauri::State<'_, crate::commands::auth::SessionState>,
     name: String,
 ) -> Result<serde_json::Value, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "servers.view").await?;
     let cfg = server_service::get_by_name(&name)
         .await
         .map_err(|e| e.to_string())?
@@ -913,7 +913,7 @@ pub async fn check_server_update(
 
 #[tauri::command]
 pub async fn clear_cache(session: State<'_, SessionState>) -> Result<serde_json::Value, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "servers.manage").await?;
     let mut results = serde_json::Map::new();
 
     // Clear npm/npx cache: the per-server cache dirs env_overrides actually

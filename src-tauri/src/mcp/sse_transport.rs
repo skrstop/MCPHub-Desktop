@@ -197,7 +197,8 @@ impl SseTransport {
                     // forever). Application-level MCP errors below must NOT
                     // touch the flag.
                     self.connected.store(false, std::sync::atomic::Ordering::SeqCst);
-                    return Err(anyhow!(e));
+                    // R28: reqwest error Display embeds the full URL — scrub.
+                    return Err(anyhow!(crate::rag::git::scrub_credentials(&e.to_string())));
                 }
             };
 
@@ -262,7 +263,18 @@ impl SseTransport {
                 req = req.header(k, v);
             }
 
-            let resp = req.send().await?;
+            let resp = match req.send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    // #1385: connection-class failure — flip `connected` so
+                    // mark_pool_disconnected_if_dead can seed the recovery
+                    // scheduler (parity with the background-reader branch;
+                    // this fallback mode has no reader to do it).
+                    self.connected.store(false, std::sync::atomic::Ordering::SeqCst);
+                    // R28: reqwest error Display embeds the full URL — scrub.
+                    return Err(anyhow!(crate::rag::git::scrub_credentials(&e.to_string())));
+                }
+            };
 
             // Capture mcp-session-id from response (highest priority)
             if let Some(sid_header) = resp.headers().get("mcp-session-id") {
@@ -275,6 +287,10 @@ impl SseTransport {
 
             let status = resp.status();
             if !status.is_success() {
+                // #1385: non-2xx is a connection-class failure (dead endpoint
+                // / expired session) — flip `connected` for the recovery
+                // scheduler (see the send-failure branch above).
+                self.connected.store(false, std::sync::atomic::Ordering::SeqCst);
                 return Err(anyhow!("HTTP error: {}", status));
             }
 
@@ -400,7 +416,14 @@ impl McpTransport for SseTransport {
         // Use the URL as-is without adding any suffix
         let sse_url = self.base_url.trim_end_matches('/').to_string();
 
-        let conn_msg = format!("[{}] Connecting to SSE endpoint: {}", self.server_name, sse_url);
+        // R21: the URL may embed userinfo credentials (user:token@host) —
+        // this message persists into app_log AND its FTS index, so scrub
+        // before logging (same risk class git.rs already handles).
+        let conn_msg = format!(
+            "[{}] Connecting to SSE endpoint: {}",
+            self.server_name,
+            crate::rag::git::scrub_credentials(&sse_url)
+        );
         log::info!("{}", conn_msg);
         app_logger::log_to_db("info", &conn_msg);
 
@@ -519,7 +542,10 @@ impl McpTransport for SseTransport {
                 }
                 return Ok(());
             } else {
-                return Err(anyhow!("SSE connect failed: Neither GET nor POST returned SSE stream (url: {})", sse_url));
+                return Err(anyhow!(
+                    "SSE connect failed: Neither GET nor POST returned SSE stream (url: {})",
+                    crate::rag::git::scrub_credentials(&sse_url)
+                ));
             }
         };
 

@@ -12,6 +12,7 @@ const baseRoutingConfig = {
   enableGlobalRoute: true,
   enableGroupNameRoute: false,
   skipAuth: false,
+  multiUser: false,
   jsonBodyLimit: '1m',
   exposeHttp: false,
   mcpStrictValidation: false,
@@ -46,16 +47,20 @@ describe('RouteConfigSection', () => {
   it('渲染全部开关并触发 onRoutingConfigChange', async () => {
     const user = userEvent.setup();
     renderComp();
-    // 顺序：enableGlobalRoute, enableGroupNameRoute, skipAuth, exposeHttp, mcpStrictValidation
+    // 顺序：enableGlobalRoute, enableGroupNameRoute, skipAuth, multiUser, exposeHttp, mcpStrictValidation
     await user.click(getSwitch(0));
     expect(baseProps.onRoutingConfigChange).toHaveBeenCalledWith('enableGlobalRoute', false);
     await user.click(getSwitch(1));
     expect(baseProps.onRoutingConfigChange).toHaveBeenCalledWith('enableGroupNameRoute', true);
     await user.click(getSwitch(2));
     expect(baseProps.onRoutingConfigChange).toHaveBeenCalledWith('skipAuth', true);
+    // multiUser 开关在 skipAuth 开启（本 fixture 初始为 false，点击 2 后仍以
+    // props 为准——props.skipAuth 仍为 false）时可点击。
     await user.click(getSwitch(3));
-    expect(baseProps.onRoutingConfigChange).toHaveBeenCalledWith('exposeHttp', true);
+    expect(baseProps.onRoutingConfigChange).toHaveBeenCalledWith('multiUser', true);
     await user.click(getSwitch(4));
+    expect(baseProps.onRoutingConfigChange).toHaveBeenCalledWith('exposeHttp', true);
+    await user.click(getSwitch(5));
     expect(baseProps.onRoutingConfigChange).toHaveBeenCalledWith('mcpStrictValidation', true);
   });
 

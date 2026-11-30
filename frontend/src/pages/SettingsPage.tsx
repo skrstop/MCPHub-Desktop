@@ -20,6 +20,7 @@ import type { BearerKey, User } from '@/types';
 import { useServerContext } from '@/contexts/ServerContext';
 import { useGroupData } from '@/hooks/useGroupData';
 import { useAuth } from '@/contexts/AuthContext';
+import { usePermissionPoint } from '@/utils/domainAccess';
 import { usePermissionCheck } from '@/components/PermissionChecker';
 import PERMISSIONS from '@/constants/permissions';
 import ToolPolicyPanel from '@/components/ToolPolicyPanel';
@@ -56,6 +57,20 @@ const SettingsPage: React.FC = () => {
   const { allServers: servers } = useServerContext(); // Use allServers for settings (not paginated)
   const { groups } = useGroupData({ refreshOnMount: true });
   const { auth, reloadAuth, exitGuestMode } = useAuth();
+  // 多用户体系：设置分区按权限点勾选显隐（admin/免登录恒可见）。
+  // Hooks called UNCONDITIONALLY (auth.user flips null → value on load).
+  const showSecRouting = usePermissionPoint('settings.routing');
+  const showSecBearerKeys = usePermissionPoint('settings.bearerKeys');
+  const showSecSmartRouting = usePermissionPoint('settings.smartRouting');
+  const showSecToolPolicies = usePermissionPoint('settings.toolPolicies');
+  const showSecToolCompression = usePermissionPoint('settings.toolCompression');
+  const showSecOauth = usePermissionPoint('settings.oauth');
+  const showSecMcpRouter = usePermissionPoint('settings.mcpRouter');
+  const showSecNameSeparator = usePermissionPoint('settings.nameSeparator');
+  const showSecModels = usePermissionPoint('settings.models');
+  const showSecInstall = usePermissionPoint('settings.install');
+  const showSecExport = usePermissionPoint('settings.export');
+  const showSecDataCleanup = usePermissionPoint('settings.dataCleanup');
   const isAdmin = auth.user?.isAdmin === true;
   // 分区级权限预检（与各分区组件内 PermissionChecker 同源），供搜索可见性判定
   const canSmartRouting = usePermissionCheck(PERMISSIONS.SETTINGS_SMART_ROUTING);
@@ -232,7 +247,7 @@ const SettingsPage: React.FC = () => {
   const sectionSearchable = (id: SettingsSectionId) =>
     !(WEB_ONLY_SECTIONS.has(id) && isTauri()) &&
     !(DESKTOP_ONLY_SECTIONS.has(id) && !isTauri()) &&
-    (id !== 'toolPolicies' || isAdmin) &&
+    (id !== 'toolPolicies' || showSecToolPolicies) &&
     (id !== 'password' || !auth.skipAuth) &&
     sectionPermission[id] !== false;
   const searchEmpty =
@@ -284,6 +299,7 @@ const SettingsPage: React.FC = () => {
       | 'bearerAuthHeaderName'
       | 'jsonBodyLimit'
       | 'skipAuth'
+      | 'multiUser'
       | 'exposeHttp'
       | 'httpPort'
       | 'mcpStrictValidation',
@@ -398,7 +414,7 @@ const SettingsPage: React.FC = () => {
         </p>
       )}
 
-      {isAdmin && sectionShown('toolPolicies') && (
+      {showSecToolPolicies && sectionShown('toolPolicies') && (
         <ToolPolicyPanel
           nameSeparator={nameSeparator}
           rules={toolPolicies}
@@ -406,7 +422,6 @@ const SettingsPage: React.FC = () => {
           loadError={settingsError}
           onRetry={fetchSettings}
           onSave={updateToolPolicies}
-          users={users}
           bearerKeys={bearerKeys}
           servers={servers}
           groups={groups}
@@ -415,7 +430,7 @@ const SettingsPage: React.FC = () => {
         />
       )}
 
-      {sectionShown('bearerKeys') && (
+      {showSecBearerKeys && sectionShown('bearerKeys') && (
       <BearerKeysSection
         isAdmin={isAdmin}
         loading={loading}
@@ -439,7 +454,7 @@ const SettingsPage: React.FC = () => {
 
 
 
-      {sectionShown('smartRoutingConfig') && (
+      {showSecSmartRouting && sectionShown('smartRoutingConfig') && (
       <SmartRoutingSection
         loading={loading}
         expanded={sectionExpanded('smartRoutingConfig', sectionsVisible.smartRoutingConfig)}
@@ -456,7 +471,7 @@ const SettingsPage: React.FC = () => {
 
 
 
-      {sectionShown('toolResultCompressionConfig') && (
+      {showSecToolCompression && sectionShown('toolResultCompressionConfig') && (
       <ToolResultCompressionSection
         expanded={sectionExpanded('toolResultCompressionConfig', sectionsVisible.toolResultCompressionConfig)}
         onToggle={() => toggleSection('toolResultCompressionConfig')}
@@ -468,7 +483,7 @@ const SettingsPage: React.FC = () => {
       )}
 
 
-      {sectionShown('oauthServerConfig') && (
+      {showSecOauth && sectionShown('oauthServerConfig') && (
       <OAuthServerSection
         loading={loading}
         expanded={sectionExpanded('oauthServerConfig', sectionsVisible.oauthServerConfig)}
@@ -482,7 +497,7 @@ const SettingsPage: React.FC = () => {
 
 
 
-      {sectionShown('mcpRouterConfig') && (
+      {showSecMcpRouter && sectionShown('mcpRouterConfig') && (
       <McpRouterSection
         expanded={sectionExpanded('mcpRouterConfig', sectionsVisible.mcpRouterConfig)}
         onToggle={() => toggleSection('mcpRouterConfig')}
@@ -493,7 +508,7 @@ const SettingsPage: React.FC = () => {
       )}
 
 
-      {sectionShown('nameSeparator') && (
+      {showSecNameSeparator && sectionShown('nameSeparator') && (
       <SystemSettingsSection
         loading={loading}
         expanded={sectionExpanded('nameSeparator', sectionsVisible.nameSeparator)}
@@ -511,9 +526,9 @@ const SettingsPage: React.FC = () => {
       {/* 模型和向量（桌面端专属）：共享的本地 embedding 模型与向量库运行时
           管理入口（单实例，RAG / Smart Routing 共享）。Web 模式无本地运行时，
           不渲染。见 doc/smart_routing_port_plan_20260925.md §3.4。 */}
-      {isTauri() && sectionShown('modelVector') && <ModelVectorSettings />}
+      {isTauri() && showSecModels && sectionShown('modelVector') && <ModelVectorSettings />}
 
-      {sectionShown('routingConfig') && (
+      {showSecRouting && sectionShown('routingConfig') && (
       <RouteConfigSection
         expanded={sectionExpanded('routingConfig', sectionsVisible.routingConfig)}
         onToggle={() => toggleSection('routingConfig')}
@@ -528,7 +543,7 @@ const SettingsPage: React.FC = () => {
       )}
 
 
-      {sectionShown('installConfig') && (
+      {showSecInstall && sectionShown('installConfig') && (
       <InstallConfigSection
         expanded={sectionExpanded('installConfig', sectionsVisible.installConfig)}
         onToggle={() => toggleSection('installConfig')}
@@ -549,7 +564,7 @@ const SettingsPage: React.FC = () => {
       )}
 
 
-      {sectionShown('exportConfig') && (
+      {showSecExport && sectionShown('exportConfig') && (
       <ExportConfigSection
         expanded={sectionExpanded('exportConfig', sectionsVisible.exportConfig)}
         onToggle={() => toggleSection('exportConfig')}
@@ -558,7 +573,7 @@ const SettingsPage: React.FC = () => {
       )}
 
 
-      {sectionShown('dataCleanup') && (
+      {showSecDataCleanup && sectionShown('dataCleanup') && (
       <DataCleanupSection
         loading={loading}
         expanded={sectionExpanded('dataCleanup', sectionsVisible.dataCleanup)}

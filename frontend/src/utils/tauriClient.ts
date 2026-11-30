@@ -259,13 +259,21 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
   }
   if (p === 'groups' && m === 'POST') {
     // Rust GroupPayload.servers: Vec<JsonValue> — preserve full IGroupServerConfig[]
-    const b = body as { name?: string; description?: string; servers?: Array<unknown> } | null;
+    const b = body as {
+      name?: string;
+      description?: string;
+      instructions?: string;
+      servers?: Array<unknown>;
+    } | null;
     return {
       command: 'add_group',
       args: {
         payload: {
           name: b?.name ?? '',
           description: b?.description,
+          // R17: without this the field serde-defaults to None and the
+          // user's instructions never persist (AddGroupForm sends it).
+          instructions: b?.instructions,
           servers: b?.servers ?? [],
           // Default [] = expose no builtins until the user explicitly selects.
         },
@@ -279,7 +287,12 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
   }
   if (segs[0] === 'groups' && segs.length === 2 && m === 'PUT') {
     // Rust GroupPayload.servers: Vec<JsonValue> — preserve full IGroupServerConfig[]
-    const b = body as { name?: string; description?: string; servers?: Array<unknown> } | null;
+    const b = body as {
+      name?: string;
+      description?: string;
+      instructions?: string;
+      servers?: Array<unknown>;
+    } | null;
     return {
       command: 'update_group',
       args: {
@@ -287,6 +300,9 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
         payload: {
           name: b?.name ?? '',
           description: b?.description,
+          // R17: absent here serde-defaults to None → UPDATE binds NULL and
+          // ANY group edit silently wiped the stored instructions.
+          instructions: b?.instructions,
           servers: b?.servers ?? [],
         },
       },
@@ -373,13 +389,26 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
   }
   if (segs[0] === 'users' && segs.length === 2 && m === 'PUT') {
     const b = body as Record<string, unknown>;
+    // Suspension toggle (origin #1588 parity) rides the same PUT endpoint.
+    if (b && 'suspended' in b && b.isAdmin === undefined && b.newPassword === undefined) {
+      return {
+        command: 'set_user_suspended',
+        args: { username: decodeURIComponent(segs[1]), suspended: !!b.suspended },
+      };
+    }
     return {
       command: 'update_user',
-      args: { username: segs[1], isAdmin: b?.isAdmin, newPassword: b?.newPassword },
+      args: {
+        username: decodeURIComponent(segs[1]),
+        isAdmin: b?.isAdmin,
+        newPassword: b?.newPassword,
+        permissions: b?.permissions,
+        newUsername: b?.newUsername,
+      },
     };
   }
   if (segs[0] === 'users' && segs.length === 2 && m === 'DELETE')
-    return { command: 'delete_user', args: { username: segs[1] } };
+    return { command: 'delete_user', args: { username: decodeURIComponent(segs[1]) } };
 
   // Settings (full config + bearerKeys, used by SettingsContext)
   if (p === 'settings' && m === 'GET') return { command: 'get_settings', args: {} };
@@ -424,6 +453,8 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
   if (p === 'logs/activity' && m === 'GET')
     return { command: 'get_tool_activities', args: { page: 1, pageSize: 50 } };
   if (p === 'logs/cleanup' && m === 'POST') return { command: 'cleanup_old_logs', args: {} };
+  if (p === 'logs/last-cleanup' && m === 'GET')
+    return { command: 'get_last_cleanup_time', args: {} };
 
   // Bearer key management
   if (segs[0] === 'auth' && segs[1] === 'keys') {
@@ -528,7 +559,9 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
         command: 'get_tool_activities',
         args: {
           page: Number(qs.get('page') ?? 1),
-          pageSize: Number(qs.get('pageSize') ?? qs.get('page_size') ?? 20),
+          // activityService sends `limit` (origin parity); without this
+          // fallback the per-page selector was silently ignored (always 20).
+          pageSize: Number(qs.get('pageSize') ?? qs.get('page_size') ?? qs.get('limit') ?? 20),
           server: qs.get('server') ?? null,
           status: qs.get('status') ?? null,
           tool: qs.get('tool') ?? null,
@@ -1241,18 +1274,35 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
 export function transformTauriResponse(command: string, result: unknown): unknown {
   // ── Auth commands ─────────────────────────────────────────────────────────
   if (command === 'login' || command === 'register') {
-    const t = result as { token: string; userId: string; username: string; role: string } | null;
+    const t = result as {
+      token: string;
+      userId: string;
+      username: string;
+      role: string;
+      permissions?: string[];
+    } | null;
     if (!t) return { success: false, message: 'Authentication failed' };
     return {
       success: true,
       token: t.token,
-      user: { username: t.username, isAdmin: t.role === 'admin' },
+      user: {
+        username: t.username,
+        isAdmin: t.role === 'admin',
+        domainPermissions: t.permissions,
+      },
     };
   }
   if (command === 'get_current_user') {
-    const u = result as { id: string; username: string; role: string } | null;
+    const u = result as { id: string; username: string; role: string; permissions?: Record<string, string> } | null;
     if (!u) return { success: false, message: 'Not authenticated' };
-    return { success: true, user: { username: u.username, isAdmin: u.role === 'admin' } };
+    return {
+      success: true,
+      user: {
+        username: u.username,
+        isAdmin: u.role === 'admin',
+        domainPermissions: u.permissions,
+      },
+    };
   }
   if (command === 'logout' || command === 'change_password') {
     return { success: true };
@@ -1364,6 +1414,16 @@ export function transformTauriResponse(command: string, result: unknown): unknow
     const arr = result as Array<{ id: string; username: string; role: string; createdAt: string }>;
     const users = arr.map(u => ({ ...u, isAdmin: u.role === 'admin' }));
     return { success: true, data: users, total: users.length, page: 1, pageSize: users.length };
+  }
+  // update_user returns { ...UserInfo, token? } — token present when the
+  // caller renamed their own account (session must swap to the fresh JWT).
+  if (command === 'update_user') {
+    const r = result as { username: string; role: string; token?: string };
+    return {
+      success: true,
+      data: { ...r, isAdmin: r.role === 'admin' },
+      token: r.token,
+    } as { success: true; data: unknown; token?: string };
   }
 
   // ── Server commands: Rust ServerInfo { config, status: obj, tools }
@@ -1603,7 +1663,12 @@ export function transformTauriResponse(command: string, result: unknown): unknow
   if (command === 'get_logs') {
     const arr = Array.isArray(result) ? result : [];
     const logs = arr.map((e: Record<string, unknown>) => ({
-      timestamp: e.createdAt ? new Date(e.createdAt as string).getTime() : Date.now(),
+      // R43: backend stores "YYYY-MM-DD HH:MM:SS" (space-separated) —
+      // WKWebView/JavaScriptCore returns Invalid Date for it (Chromium is
+      // lenient). Normalize to ISO before parsing.
+      timestamp: e.createdAt
+        ? new Date(String(e.createdAt).replace(' ', 'T')).getTime() || Date.now()
+        : Date.now(),
       type: (e.level as string) ?? 'info',
       source: (e.serverName as string) ?? 'system',
       message: (e.message as string) ?? '',
@@ -1679,12 +1744,19 @@ export async function invokeMapped<T>(command: string, args: Record<string, unkn
     for (const g of groups) {
       const name = String(g?.name ?? '');
       try {
-        // Normalize servers to string[] before passing to Rust
-        const rawServers = Array.isArray(g.servers) ? g.servers as Array<unknown> : [];
-        const servers = rawServers
-          .map(s => (typeof s === 'string' ? s : (s as Record<string, unknown>)?.name ?? ''))
-          .filter(Boolean);
-        await invoke('add_group', { payload: { name, description: g.description, servers } });
+        // Pass the FULL server entries through: GroupImportForm advertises
+        // (and previews) the {name, tools, prompts, resources} config format,
+        // but collapsing to bare names silently reset every member to
+        // "expose all tools" (R17 review). Rust takes Vec<JsonValue>.
+        const servers = Array.isArray(g.servers) ? g.servers : [];
+        await invoke('add_group', {
+          payload: {
+            name,
+            description: g.description,
+            instructions: g.instructions,
+            servers,
+          },
+        });
         results.push({ name, success: true });
       } catch (e) {
         results.push({ name, success: false, message: String(e) });
@@ -1727,6 +1799,9 @@ export async function invokeMapped<T>(command: string, args: Record<string, unkn
     const payload = {
       name: group.name,
       description: group.description,
+      // R17: same serde-default wipe as PUT /groups/:id — membership edits
+      // must round-trip the stored instructions.
+      instructions: group.instructions,
       servers: nextServers,
     };
     try {

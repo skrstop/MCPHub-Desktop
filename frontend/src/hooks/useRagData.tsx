@@ -1109,13 +1109,17 @@ const useRagDataState = () => {
     await openRagSourceFile(id);
   }, []);
 
+  // R35: request-epoch guard — a slow earlier response must not overwrite a
+  // newer search's results (same pattern as viewFetchingRef below).
+  const searchEpochRef = useRef(0);
   const search = useCallback(async (query: string, tags: string[] = []) => {
+    const epoch = ++searchEpochRef.current;
     setSearching(true);
     try {
       const results = await searchRagDocs(query, tags);
-      if (mounted.current) setSearchResults(results);
+      if (mounted.current && epoch === searchEpochRef.current) setSearchResults(results);
     } finally {
-      if (mounted.current) setSearching(false);
+      if (mounted.current && epoch === searchEpochRef.current) setSearching(false);
     }
   }, []);
 

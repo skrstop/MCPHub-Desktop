@@ -185,7 +185,10 @@ describe('MainLayout mobile drawer breakpoint', () => {
     };
     try {
       renderLayout();
-      expect(screen.getByText('Loading...')).toBeInTheDocument();
+      // AppLoading fallback: role="status" region; the i18n mock returns the
+      // raw key, so assert on that.
+      expect(screen.getByRole('status')).toBeInTheDocument();
+      expect(screen.getByText('app.loading')).toBeInTheDocument();
     } finally {
       routerMocks.outlet = null;
       resolve();

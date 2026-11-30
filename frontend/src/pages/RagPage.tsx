@@ -55,6 +55,7 @@ import { useToast } from '@/contexts/ToastContext';
 import { useRagData } from '@/hooks/useRagData';
 import ReindexDialog from '@/components/ReindexDialog';
 import { useSettingsData } from '@/hooks/useSettingsData';
+import { useDomainAccess } from '@/utils/domainAccess';
 import { getRagTools, ragDocSearchPaged, ragTagSearchPaged, getOcrStatus, pickRagGitRepo, cancelRagGitPick, getGitSourceErrors, listRagExcludedPaths, setRagExcludedPaths, refreshRagSource, previewRagSourceUpdate, getRagGitCloneDir, setRagSourceAlias, listRagDocHistory, getRagDocHistory, deleteRagDocHistory, diffRagDocHistory, openRagDocHistorySource, openRagDocHistoryLocation } from '@/services/ragService';
 import RagDocTree, { type RagDocTreeHandle } from '@/components/ui/RagDocTree';
 import { RagDoc, RagDocHistoryVersion, RagDocInfo, RagModelInfo, RagFolderScan, RagScanFile, RagPickedFile, RagSettings, RagTagStat, RagUpdateCheck, RagOcrStatus, BatchPreview, DocSource, GitSourceError } from '@/types';
@@ -332,6 +333,8 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
     setDocCountTotal,
   } = useRagData();
   const { smartRoutingConfig } = useSettingsData();
+  // 多用户体系：rag 域只读用户隐藏写按钮（上传/删除/批量更新/设置等）。
+  const { canWrite: canWriteRag } = useDomainAccess('rag.manage');
 
   // 顶部「刷新」按钮（同服务器页）：重新拉取文档列表，转圈提示。
   const [refreshingDocs, setRefreshingDocs] = useState(false);
@@ -1935,6 +1938,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
                 >
                   {mDoc.excluded ? <Eye size={13} /> : <Ban size={13} />}
                 </button>
+                {canWriteRag && (
                 <button
                   className="hub-icon-btn sm"
                   onClick={() => setDeleteTarget(doc)}
@@ -1944,6 +1948,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
                 >
                   <Trash2 size={13} />
                 </button>
+                )}
               </div>
             </div>
           );
@@ -1998,10 +2003,13 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
           <button onClick={() => setShowVectorSearch(true)} className="hub-btn primary" disabled={disabled}>
             <Sparkles size={13} /> {t('pages.rag.vectorSearch')}
           </button>
+          {canWriteRag && (
           <button onClick={() => setShowUpload(true)} className="hub-btn primary" disabled={disabled}>
             <Upload size={13} /> {t('pages.rag.upload')}
           </button>
+          )}
           {/* 批量文件更新按钮（需求6）——运行时文字变「查看进度」+ loading，点它开/重开进度弹框 */}
+          {canWriteRag && (
           <button
             onClick={() => (batchUpdateRunning ? setShowBatchUpdateDialog(true) : handleBatchUpdate())}
             className="hub-btn primary"
@@ -2015,13 +2023,18 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
             {batchUpdateRunning ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
             {batchUpdateRunning ? t('pages.rag.batchViewProgress', '查看进度') : t('pages.rag.batchUpdate', '批量更新')}
           </button>
+          )}
           {/* 重新载入：用当前模型重建全部文档向量（复用模型切换弹框，reload 模式，仅 RAG 行） */}
+          {canWriteRag && (
           <button onClick={() => requestReload('rag')} className="hub-btn" disabled={disabled} title={t('pages.rag.reloadButtonHint')}>
             <RefreshCw size={13} /> {t('pages.rag.reloadButton')}
           </button>
+          )}
+          {canWriteRag && (
           <button onClick={() => setShowSettings(true)} className="hub-btn" disabled={disabled}>
             <SlidersHorizontal size={13} /> {t('pages.rag.searchSettings')}
           </button>
+          )}
           <button
             onClick={handleRefreshDocs}
             disabled={disabled || refreshingDocs}
@@ -2141,6 +2154,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
             >
               <Tag size={13} /> {t('pages.rag.batchRemoveTags')}
             </button>
+            {canWriteRag && (
             <button
               className="hub-btn"
               disabled={disabled}
@@ -2149,6 +2163,7 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
             >
               <Trash2 size={13} /> {t('pages.rag.batchDelete')}
             </button>
+            )}
             <button
               className="hub-btn"
               disabled={disabled || excludeToggling}
@@ -4404,7 +4419,7 @@ export const ToolsDialog: React.FC<{ onClose: () => void; enabled?: boolean | nu
   }, []);
 
   return (
-    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={t('pages.rag.viewTools')}>
       <div className="bg-white dark:bg-gray-800 rounded-xl shadow-2xl max-w-2xl w-full mx-4 border border-gray-100 dark:border-gray-700 max-h-[90vh] flex flex-col">
         <div className="flex items-center justify-between p-5 border-b border-[var(--hub-line-2)]">
           <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100">{t('pages.rag.viewTools')}</h2>

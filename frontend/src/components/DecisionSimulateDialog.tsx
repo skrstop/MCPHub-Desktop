@@ -43,6 +43,16 @@ export const DecisionSimulateDialog: React.FC<{
   const [result, setResult] = useState<DecisionOutput | null>(null);
   const [ranOptions, setRanOptions] = useState<string[]>([]);
 
+  // R34: noul's backend contract requires EXACTLY ["false","true"] (in
+  // order) — lock the options editor when noul is selected so the run
+  // cannot fail validation.
+  useEffect(() => {
+    if (decisionType === 'noul') {
+      setOptions(['false', 'true']);
+    }
+  }, [decisionType]);
+  const optionsLocked = decisionType === 'noul';
+
   // Escape 关闭顶层弹框（仓库既有 dialog 模式：document 级监听）
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
@@ -68,7 +78,10 @@ export const DecisionSimulateDialog: React.FC<{
         decisionType,
         state: state.trim(),
         question: question.trim(),
-        options,
+        // Send the trimmed/filtered list — canRun is computed from it, so
+        // sending the raw array would let a trailing blank option reach the
+        // backend's non-empty validation and fail the whole run (R12).
+        options: filledOptions,
       })) as DecisionOutput | null;
       setRanOptions(filledOptions);
       setResult(out ?? {});
@@ -145,6 +158,7 @@ export const DecisionSimulateDialog: React.FC<{
                     className="hub-input flex-1"
                     value={opt}
                     placeholder={t('pages.decision.optionPlaceholder')}
+                    disabled={optionsLocked}
                     onChange={(e) =>
                       setOptions((prev) => prev.map((o, j) => (j === i ? e.target.value : o)))
                     }
@@ -154,7 +168,7 @@ export const DecisionSimulateDialog: React.FC<{
                     className="hub-icon-btn sm"
                     aria-label={t('pages.decision.removeOption')}
                     title={t('pages.decision.removeOption')}
-                    disabled={options.length <= 2}
+                    disabled={optionsLocked || options.length <= 2}
                     onClick={() => setOptions((prev) => prev.filter((_, j) => j !== i))}
                   >
                     <Trash2 size={14} />
@@ -164,6 +178,7 @@ export const DecisionSimulateDialog: React.FC<{
               <button
                 type="button"
                 className="hub-btn sm"
+                disabled={optionsLocked}
                 onClick={() => setOptions((prev) => [...prev, ''])}
               >
                 <Plus size={12} />

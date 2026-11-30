@@ -437,7 +437,7 @@ const ResourcesPage: React.FC = () => {
         <>
           {visibleResources.length === 0 ? (
             <div className="hub-card p-10 text-center" style={{ color: 'var(--hub-ink-3)' }}>
-              {t('market.noServers') || t('common.all')}
+              {t('common.noResults')}
             </div>
           ) : (
             <div className="hub-card overflow-hidden">

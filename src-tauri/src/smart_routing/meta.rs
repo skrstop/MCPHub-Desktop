@@ -698,7 +698,7 @@ pub(crate) async fn tool_name_separator() -> String {
 
 /// Resolve a (possibly `{server}{sep}tool` prefixed) meta smart_route_call name to
 /// (server, original tool) within `allowed`.
-async fn resolve_tool(
+pub(crate) async fn resolve_tool(
     tool_name: &str,
     allowed: Option<&[String]>,
 ) -> Option<(String, String)> {
@@ -1070,6 +1070,12 @@ pub fn is_meta_tool(name: &str) -> bool {
     META_TOOL_NAMES.contains(&name)
 }
 
+/// Meta tools + Code Mode entry points: names that must never surface as
+/// group pins / preserve-member tools (they are synthetic $smart surfaces).
+pub fn is_reserved_smart_name(name: &str) -> bool {
+    is_meta_tool(name) || crate::smart_routing::code_mode::is_code_mode_tool(name)
+}
+
 /// The meta tools as `Tool` entries for the builtin "mcphub-desktop" server.
 /// Empty when Smart Routing is disabled — the builtin server then lists only
 /// its RAG tools / prompts / resources. Static descriptions (global scope,
@@ -1082,10 +1088,31 @@ pub async fn builtin_meta_tools() -> Vec<crate::models::server::Tool> {
     let settings = models::get_settings().await;
     let scope_desc = "all MCP servers managed by MCPHub Desktop";
     let full_n = if settings.progressive_disclosure { None } else { settings.full_schema_top_n };
-    build_meta_tools(scope_desc, "", settings.progressive_disclosure, full_n)
-        .into_iter()
-        .map(|v| crate::models::server::Tool {
+    let mut tools: Vec<crate::models::server::Tool> =
+        build_meta_tools(scope_desc, "", settings.progressive_disclosure, full_n)
+            .into_iter()
+            .map(|v| crate::models::server::Tool {
                 hidden_params: None,
+                name: v.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string(),
+                description: v.get("description").and_then(|d| d.as_str()).map(String::from),
+                input_schema: v.get("inputSchema").cloned().unwrap_or(json!({})),
+                server_name: crate::rag::service::BUILTIN_SERVER_NAME.to_string(),
+                enabled: true,
+                annotations: None,
+                output_schema: None,
+                title: None,
+                execution: None,
+                icons: None,
+                meta: None,
+                description_overridden: false,
+            })
+            .collect();
+    // Code Mode entry points ride the builtin server listing too (servers
+    // panel visibility + UI test invocation) — empty when Code Mode is off.
+    let cm = models::get_settings().await.code_mode.unwrap_or_default().normalized();
+    for v in crate::smart_routing::code_mode::build_listing_tools(&cm) {
+        tools.push(crate::models::server::Tool {
+            hidden_params: None,
             name: v.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string(),
             description: v.get("description").and_then(|d| d.as_str()).map(String::from),
             input_schema: v.get("inputSchema").cloned().unwrap_or(json!({})),
@@ -1098,8 +1125,9 @@ pub async fn builtin_meta_tools() -> Vec<crate::models::server::Tool> {
             icons: None,
             meta: None,
             description_overridden: false,
-        })
-        .collect()
+        });
+    }
+    tools
 }
 
 /// Execute a meta tool from the builtin server (Tauri `smart_route_call` command /
@@ -1176,5 +1204,30 @@ mod is_meta_tool_tests {
     fn rejects_case_variants() {
         assert!(!is_meta_tool("Smart_Route_Search"));
         assert!(!is_meta_tool("SMART_ROUTE_CALL"));
+    }
+}
+
+#[cfg(test)]
+mod reserved_name_tests {
+    use super::is_reserved_smart_name;
+
+    #[test]
+    fn covers_meta_and_code_mode_names() {
+        for n in [
+            "smart_route_search",
+            "smart_route_describe",
+            "smart_route_call",
+            "smart_code_execute",
+            "smart_code_execute_read",
+        ] {
+            assert!(is_reserved_smart_name(n), "{n} must be reserved");
+        }
+    }
+
+    #[test]
+    fn ordinary_names_not_reserved() {
+        for n in ["search", "smart_code_execute_extra", "my_smart_code_execute", ""] {
+            assert!(!is_reserved_smart_name(n), "{n} must not be reserved");
+        }
     }
 }

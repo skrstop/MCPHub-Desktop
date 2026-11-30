@@ -52,7 +52,7 @@ const ToolResultCompressionSection: React.FC<ToolResultCompressionSectionProps> 
   const parsePositiveIntegerSetting = (value: string, label: string): number | null => {
     const parsed = Number(value);
     if (!Number.isFinite(parsed) || parsed <= 0) {
-      showToast(`${label} must be a positive number`, 'error');
+      showToast(t('settings.mustBePositiveNumber', { label }), 'error');
       return null;
     }
     return Math.floor(parsed);

@@ -232,6 +232,9 @@ pub const FAIL_REASON: &str = "policy-config-unavailable";
 
 /// Resolved policy for one request: rules + subject + pre-resolved group and
 /// server-id map. Cheap to clone-free reuse across a single call's faces.
+/// `Clone` for the Code Mode sandbox bridge (policy moves into the
+/// spawn_blocking run context behind an Arc).
+#[derive(Clone)]
 pub struct ToolPolicy {
     active: bool,
     /// Config read/parse failure: `authorize` always denies.

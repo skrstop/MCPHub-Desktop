@@ -1,6 +1,6 @@
 # MCPHub Desktop (Tauri) — Agent 开发文档（精简版）
 
-> 供 AI Agent / 开发者续接工作的核心参考。原完整版已备份为 `AGENTS.md.bak`（含逐轮实现细节、复核记录），本文只保留架构、关键差异、MUST FOLLOW 规则与同步基线。
+> 供 AI Agent / 开发者续接工作的核心参考。原完整版备份 `AGENTS.md.bak` 已不在仓库中（历史细节以 git log 与 doc/ 为准），本文只保留架构、关键差异、MUST FOLLOW 规则与同步基线。
 
 > ⚠️ **核心约束（MUST FOLLOW）**
 > 1. **禁止修改 `mcphub-origin/` 下任何原始源文件**（git 子模块，仅作参考与 diff 来源）。
@@ -30,7 +30,7 @@
 | 前端 | `frontend/`（origin frontend 的有改造副本） |
 | 数据存储 | SQLite（`$APPDATA/mcphub.db`，sqlx 0.8，bundled libsqlite3 无条件启用 FTS5） |
 | 认证 | jsonwebtoken 9 + bcrypt 0.15 |
-| 异步 | tokio 1 full；HTTP 客户端 reqwest（rmcp-openapi 侧 0.13、项目主 0.13，gix-transport 0.12 blocking 共存） |
+| 异步 | tokio 1 full；HTTP 客户端 reqwest（rmcp-openapi 侧 0.13、项目主 0.13，gix-transport 0.48 blocking 共存） |
 
 ### 1.3 目录结构（关键路径）
 
@@ -38,11 +38,11 @@
 mcphub-desktop/
 ├── frontend/                    # origin 副本（有改造，见 §4.2 清单）
 │   └── src/{pages, components/{layout,ui,icons}, utils/, contexts/, services/}
-├── locales/                     # en/zh/fr/tr
+├── locales/                     # en/zh/es/fr/tr/vi（六语言扁平 JSON）
 ├── mcphub-origin/               # git 子模块，仅参考
 ├── src-tauri/
 │   ├── tauri.conf.json / Cargo.toml
-│   ├── migrations/              # 0001~0025 sql（供 sqlx::migrate! 兼容）
+│   ├── migrations/              # 0001~0040 sql（供 sqlx::migrate! 兼容）
 │   ├── runtimes/skill/install.json   # 已知 agent catalog（include_str! 编译进二进制）
 │   └── src/
 │       ├── lib.rs               # 插件注册、setup、invoke_handler
@@ -78,7 +78,7 @@ React (frontend) ── isTauri() ? invoke() : fetch() ──▶ Tauri IPC
 # 前端
 cd frontend && npm run dev        # 开发
 cd frontend && npm run build      # 构建
-npx tsc --noEmit                  # 类型检查（基线 24 个存量错误，新改动零新增即通过）
+npx tsc --noEmit                  # 类型检查（基线 0 错误，任何新增错误即失败）
 
 # Rust（sparse 协议已配置在 src-tauri/.cargo/config.toml）
 cd src-tauri && ORT_SKIP_DOWNLOAD=1 cargo check
@@ -99,7 +99,7 @@ npm run build                     # 生产构建
 
 ## 3. 桌面端自定义功能（与 origin 的差异，同步时不可覆盖）
 
-> 完整实现细节见 `AGENTS.md.bak` 对应章节；本节保留接口/落点/关键不变量。
+> 实现细节以 git log 与 doc/ 目录为准；本节保留接口/落点/关键不变量。
 
 ### 3.1 前端基础差异
 
@@ -138,7 +138,7 @@ npm run build                     # 生产构建
 
 #### 3.4.2 DB 版本化迁移（MUST FOLLOW）
 
-- `db/migration.rs`：`schema_version` 表 + `run_pending()` 幂等执行；兼容旧 `_sqlx_migrations`。当前 `TARGET_VERSION = 40`（v26 keepalive/passthrough、v27 builtin 唯一索引、v28 server pin、v29 全新装 bearer_keys token 形态修复、v30 servers.oauth + oauth_upstream_tokens、v31 OAuth Provider 三表、v32-v33 OAuth 战役后续迁移、v34 groups.instructions、v35 hidden_params、v36 protocolNegotiation、v37 capability_snapshots+fingerprint、v38 bearer_keys excluded_groups/excluded_servers（#1413）、v39 decision_history、v40 decision_history 复合排序索引；另有 `repair_schema` 非版本门控自愈（v37 fingerprint 补列 / bearer-hash 残留回滚 + 会话内重跑 v38））。
+- `db/migration.rs`：`schema_version` 表 + `run_pending()` 幂等执行；兼容旧 `_sqlx_migrations`。当前 `TARGET_VERSION = 45`（v26 keepalive/passthrough、v27 builtin 唯一索引、v28 server pin、v29 全新装 bearer_keys token 形态修复、v30 servers.oauth + oauth_upstream_tokens、v31 OAuth Provider 三表、v32-v33 OAuth 战役后续迁移、v34 groups.instructions、v35 hidden_params、v36 protocolNegotiation、v37 capability_snapshots+fingerprint、v38 bearer_keys excluded_groups/excluded_servers（#1413）、v39 decision_history、v40 decision_history 复合排序索引、v41 decision model 列、v42 servers.tags、v43 cleanup_runs 表、v44 服务器 metadata 链接（repositoryUrl/documentationUrl，#1520）、v45 bearer_key_usage 表 + bearer 过期列（#1580）；另有 `repair_schema` 非版本门控自愈（v37 fingerprint 补列 / bearer-hash 残留回滚 + 会话内重跑 v38））。
 - 新增迁移步骤：①递增 `TARGET_VERSION`；②新增 `migrate_v{N}`；③`apply_migration` 加 match 分支；④配套 `migrations/000N_xxx.sql`；⑤更新文档。
 - 迁移前自动备份：有 pending 时 `VACUUM INTO` 生成 `mcphub.db.bak`（回滚：关应用 → .bak 覆盖 mcphub.db → 删 -wal/-shm → 重启）。
 - 迁移保证 schema 完整后，service 层 SQL 直接引用全部列，**不需要运行时列检测**。
@@ -530,18 +530,65 @@ patch -p1 --dry-run --batch --forward --no-backup-if-mismatch -F 5 < /tmp/origin
 
 | 项 | 值 |
 | --- | --- |
-| **当前已同步到 origin commit** | `b2e7741`（origin/main，自 `1217ef2` 后 2 commit：#1522/#1551） |
-| **对应 origin tag** | `v1.1.10`（后 88 commit，未发布新 tag） |
-| **桌面端版本号** | `26.11.19`（**新规则 2026-11-05**：`2位年.月份.迭代号`（26=2026 年，中间位=月份 1-12，≤255 兼容 WiX MSI）；同月内发布迭代号递增，跨月重置为 1；Cargo semver 拒绝前导零；历史 changelog 已合并：1.1.5001~5007 → 26.1027.7，26.1027.7~29.1030.1 → 26.1030.1，26.11.14~26.11.16 → 26.11.16，26.1027.7~26.1104.1 旧方案（月日中间位）因 WiX minor≤255 限制废弃） |
-| **同步执行日期** | 2026-11-25（b2e7741，2 commit 评估+镜像轮） |
+| **当前已同步到 origin commit** | `a4c3574`（origin/main，自 `f2c0d99` 后 2 commit：#1588 已裁剪镜像、#1586 评估桌面已等价，见第四十轮） |
+| **对应 origin tag** | `v1.1.10`（后 108 commit，未发布新 tag） |
+| **桌面端版本号** | `26.11.25`（**新规则 2026-11-05**：`2位年.月份.迭代号`（26=2026 年，中间位=月份 1-12，≤255 兼容 WiX MSI）；同月内发布迭代号递增，跨月重置为 1；Cargo semver 拒绝前导零；历史 changelog 已合并：1.1.5001~5007 → 26.1027.7，26.1027.7~29.1030.1 → 26.1030.1，26.11.14~26.11.16 → 26.11.16，26.1027.7~26.1104.1 旧方案（月日中间位）因 WiX minor≤255 限制废弃） |
+| **同步执行日期** | 2026-11-29（a4c3574，2 commit：1 裁剪镜像 + 1 评估已等价） |
 
-> 下次同步以 `b2e7741` 为基线起点（`git log --oneline b2e7741..HEAD`；#1521/#1519/#1470/#1460/#1461/#1463/#1467/#1469/#1455/#1453/#1446/#1454/#1447/#1451/#1449/#1437/#1435/#1434/#1428/#1433/#1431/#1430/#1429/#1427/#1416/#1422/#1407/#1412/#1406/#1405/#1404/#1401/#1400/#1398/#1396/#1394/#1393/#1387 已裁定，勿重复评估；本轮新增裁定见下）。
+> 下次同步以 `a4c3574` 为基线起点（`git log --oneline a4c3574..HEAD`；上文台账所列 PR 均已裁定，勿重复评估）。
 
 > **changelog 合并（2026-11-03）**：`doc/upgrade/26.1103.1~3.md` 已合并为 `doc/upgrade/26.1103.4.md`（新功能/修复/基线同步三分节），旧三个文件已删除；下文历史条目中的 26.1103.1/2/3.md 引用系当时动作记录。
 > **changelog 合并（2026-11-04）**：`doc/upgrade/26.1103.4.md` 已并入 `doc/upgrade/26.11.1.md`（基线同步节追加 #1455 评估条目；2026-11-05 随版本号方案改为年.月.迭代号由 26.1104.1.md 重命名），26.1103.4.md 已删除。
 > **changelog 合并（2026-11-23）**：`doc/upgrade/26.11.14.md`、`doc/upgrade/26.11.15.md` 已并入 `doc/upgrade/26.11.17.md`（新功能/修复/基线同步/升级说明四分节，基线同步按第三十/三十一轮分列），旧两个文件已删除；下文历史条目中的 26.11.14/15.md 引用系当时动作记录。
+> **changelog 合并（2026-11-27）**：`doc/upgrade/26.11.20.md` ~ `26.11.24.md` 五个文件已并入 `doc/upgrade/26.11.25.md`（新功能/修复/基线同步/升级说明四分节，按轮次分列），旧五个文件已删除；下文历史条目中的 26.11.20~24.md 引用系当时动作记录。
 > **记录精简（2026-11-23）**：同步记录只保留最近 3 次（第二十九/三十/三十一轮）+ 桌面功能条目（2026-10-30 Git 下载源，非同步）；更早轮次（≤第二十八轮）已删除，逐 commit 评估见 git 历史。
-> **历史「已评估不镜像」台账**（防重复评估，按轮次序）：#1551 capability snapshot 继承 HOSTNAME（2026-11-25 评估，桌面 Rust 指纹只含声明 env，缺陷域不存在）、#1546 个人上游 OAuth 登录补全（2026-11-25 评估，桌面无 per-user 凭证体系，同族 #1455/#1434/#1394）、#1547 ServerForm 分区重构（2026-11-25 评估，纯 UI 重构，桌面 ServerForm 重度定制不镜像结构，已摘取 isSubmitting 防重复提交修复）、#1521 SettingsPage 大重构（2026-11-23 评估，纯前端重构无行为修复，桌面 SettingsPage 重度定制不镜像；**三个想法已当日自行落地**：设置页原子拆分/设置内搜索/draft 草稿机制，见第三十二轮）、#1519 Market 默认目录切 Registry（2026-11-23 评估，HostedMarket 属托管面板预览域，#1056/#1513 同族；桌面市场为内嵌 servers.json）、#1508 Agent Skills 托管发布（2026-11-22 评估，桌面 skills 为本地库无托管发布语义）、#1513 staging 上传链接（2026-11-22 评估，宿主 #1056 staging 域不镜像）、#1510 OpenAPI 路由 bearer scope（2026-11-22 评估，桌面无对外 OpenAPI HTTP 面）、#1512 staging 共享凭证解析（2026-11-21 评估，宿主 #1491 未镜像）、#1500 passkey/WebAuthn（2026-11-21 评估，无 Better Auth）、#1498 OpenAI 兼容工具名（2026-11-21 评估，无 /v1 端点）、#1505 PG 串行化（2026-11-21，SQLite）、#1485 PG 重连（2026-11-21，sqlx 无重连循环）、#1503 per-user OAuth OpenAPI（2026-11-21，历史裁定同族）、#1501 mcpService 拆分（2026-11-21，纯重构）、#1465 OAuth pending 并发（2026-11-21，单实例单用户）、#1480 endpoint URL（2026-11-21，loopback 恒可达）、#1478 MCPHUB_HOST（2026-11-21，双监听更完备）、#1483 列表变更循环（2026-11-21，无反馈环）、#1488 hono（2026-11-21，Axum）、#1479 POSIX 测试（2026-11-21，无同型断言）、#1487 分页发现（2026-11-21，已全页拉取）、#1472 资源模板路由（2026-11-21，不暴露模板）、#1491/#1471 file staging（2026-11-21，本机 stdio 问题域不存在，MIRROR-LATER）、#1470 个人密钥限制分组（2026-11-10 评估，桌面无 user-kind 密钥体系）、#1460 陈旧向量写入防护（2026-11-10 评估，桌面 lancedb 版 skip-check+EMBED_WRITE_LOCK 已等价）、#1461 OAuth 记住授权/应用撤销（2026-11-10 评估，桌面单用户无 consent 记忆需求，revoke 已覆盖）、#1463 动态注册凭证持久化（2026-11-10 评估，rmcp Rust SDK 无同型缺陷）、#1467 个人运行时会话恢复（2026-11-10 评估，无 per-user 体系）、#1469 工具发现报告个人 OAuth（2026-11-10 评估，无 per-user 体系）、#1455 个人凭证跨服务器复制（2026-11-04 评估，无 per-user 凭证体系）、#1453 Authorization 透传 opt-in（2026-11-03 评估，桌面无调用方头转发路径）、#1446 Fake-IP 异常（2026-11-03 评估，无 Fake-IP 机制）、#1454 Docker 文档（docs 不同步）、#1447 OpenAPI 可空/联合参数（2026-11-03 已镜像）、#1451 重装后版本刷新（2026-11-03 已镜像）、#1449 配置变更保持连接（桌面架构已等价，2026-11-03 评估）、#1437 Better Auth OIDC、#1435 上游 OAuth 过期持久化/个人 token 续期、#1434/#1428 个人凭证预览/掩码、#1433 HA 文档、#1431 PG 副本、#1430 Node 22 要求、#1429 用户组共享、#1427 分组服务通知、#1416 事件总线、#1422/#1407 凭证 broker、#1412 CI 脚本、#1406 分组改名密钥 scope（桌面已有等价）、#1405 resolvedLanguage、#1404 i18n 检测顺序（已镜像）、#1401 密钥编辑器可访问性（已镜像）、#1400 导入 BOM（已镜像）、#1398 嵌入编码协商（无链路）、#1396 重置密钥、#1394/#1393 per-user 凭证绑定、#1387 bearer 哈希（用户裁定维持明文）。
+> **历史「已评估不镜像」台账**（防重复评估，按轮次序）：#1586 servers 空 JSON 列容错（2026-11-29 评估，桌面 `lenient_json_col`/tags 读取对空串与坏 JSON 已统一 warn+置空，等价实现）、#1588 可逆用户封禁（2026-11-29 **裁剪镜像**：users.suspended 列 DB v46 + 登录拒绝 + verify_token_fresh 即时失效 + UsersPage 封禁/解封 + 六语言；上游 Better Auth/OAuth/passkey/SSE 踢出域桌面不存在未镜像）、#1572 Code Mode JS 沙箱 Phase 1（2026-11-26 评估 → **2026-11-27 桌面自有实现落地**，rquickjs 路线见第三十七轮，上游 Node quickjs 实现不镜像）、#1574 加载态 UI 打磨（2026-11-26 评估 → **2026-11-27 轻量摘取落地**，Dashboard 骨架屏桌面已有等价）、#1581 passkey HTTPS/域名提示（2026-11-27 评估，无 passkey/WebAuthn 域，#1500 同族）、#1579 embedding 同步调度集中化（2026-11-27 评估，Node 侧架构重构，桌面 Rust 自有同步实现）、#1584 prompt 替换加固 + proxychains 临时配置清理（2026-11-27 评估，桌面 prompt 替换已单遍扫描加固、proxychains 仅存储未运行时消费无临时文件）、#1578 agents 文档收紧（2026-11-27 评估，纯文档）、#1576 Code Mode 并发测试同步（2026-11-26 评估，纯上游测试文件，Code Mode 域已自有实现）、#1575 GitHub 队列只读巡检脚本（2026-11-26 评估，纯 scripts/docs）、#1573/#1571 github 协调 skills/docs（2026-11-26 评估，纯文档不同步）、#1570 staging 面板编辑器（2026-11-26 评估，staging 域 #1491/#1471 同族 MIRROR-LATER）、#1568 Better Auth ssoUserId 会话绑定（2026-11-26 评估，桌面无 Better Auth）、#1552 OAuth refresh token 事务外持久化（2026-11-26 评估，桌面无 per-user OAuth（#1546 同族）且无 PG 请求事务包装，token 直写 DB 无同型缺陷）、#1566 Docker CVE 修复（2026-11-26 评估，桌面无 Docker 构建域，依赖调整针对 origin 服务端）、#1564/#1561/#1560/#1559/#1554/#1553 issue/github 协调工作流文档与 skills（2026-11-26 评估，纯 docs/agents 文档不同步）、#1557 file-staging 指南对齐（2026-11-26 评估，纯文档）、#1551 capability snapshot 继承 HOSTNAME（2026-11-25 评估，桌面 Rust 指纹只含声明 env，缺陷域不存在）、#1546 个人上游 OAuth 登录补全（2026-11-25 评估，桌面无 per-user 凭证体系，同族 #1455/#1434/#1394）、#1547 ServerForm 分区重构（2026-11-25 评估，纯 UI 重构，桌面 ServerForm 重度定制不镜像结构，已摘取 isSubmitting 防重复提交修复）、#1521 SettingsPage 大重构（2026-11-23 评估，纯前端重构无行为修复，桌面 SettingsPage 重度定制不镜像；**三个想法已当日自行落地**：设置页原子拆分/设置内搜索/draft 草稿机制，见第三十二轮）、#1519 Market 默认目录切 Registry（2026-11-23 评估，HostedMarket 属托管面板预览域，#1056/#1513 同族；桌面市场为内嵌 servers.json）、#1508 Agent Skills 托管发布（2026-11-22 评估，桌面 skills 为本地库无托管发布语义）、#1513 staging 上传链接（2026-11-22 评估，宿主 #1056 staging 域不镜像）、#1510 OpenAPI 路由 bearer scope（2026-11-22 评估，桌面无对外 OpenAPI HTTP 面）、#1512 staging 共享凭证解析（2026-11-21 评估，宿主 #1491 未镜像）、#1500 passkey/WebAuthn（2026-11-21 评估，无 Better Auth）、#1498 OpenAI 兼容工具名（2026-11-21 评估，无 /v1 端点）、#1505 PG 串行化（2026-11-21，SQLite）、#1485 PG 重连（2026-11-21，sqlx 无重连循环）、#1503 per-user OAuth OpenAPI（2026-11-21，历史裁定同族）、#1501 mcpService 拆分（2026-11-21，纯重构）、#1465 OAuth pending 并发（2026-11-21，单实例单用户）、#1480 endpoint URL（2026-11-21，loopback 恒可达）、#1478 MCPHUB_HOST（2026-11-21，双监听更完备）、#1483 列表变更循环（2026-11-21，无反馈环）、#1488 hono（2026-11-21，Axum）、#1479 POSIX 测试（2026-11-21，无同型断言）、#1487 分页发现（2026-11-21，已全页拉取）、#1472 资源模板路由（2026-11-21，不暴露模板）、#1491/#1471 file staging（2026-11-21，本机 stdio 问题域不存在，MIRROR-LATER）、#1470 个人密钥限制分组（2026-11-10 评估，桌面无 user-kind 密钥体系）、#1460 陈旧向量写入防护（2026-11-10 评估，桌面 lancedb 版 skip-check+EMBED_WRITE_LOCK 已等价）、#1461 OAuth 记住授权/应用撤销（2026-11-10 评估，桌面单用户无 consent 记忆需求，revoke 已覆盖）、#1463 动态注册凭证持久化（2026-11-10 评估，rmcp Rust SDK 无同型缺陷）、#1467 个人运行时会话恢复（2026-11-10 评估，无 per-user 体系）、#1469 工具发现报告个人 OAuth（2026-11-10 评估，无 per-user 体系）、#1455 个人凭证跨服务器复制（2026-11-04 评估，无 per-user 凭证体系）、#1453 Authorization 透传 opt-in（2026-11-03 评估，桌面无调用方头转发路径）、#1446 Fake-IP 异常（2026-11-03 评估，无 Fake-IP 机制）、#1454 Docker 文档（docs 不同步）、#1447 OpenAPI 可空/联合参数（2026-11-03 已镜像）、#1451 重装后版本刷新（2026-11-03 已镜像）、#1449 配置变更保持连接（桌面架构已等价，2026-11-03 评估）、#1437 Better Auth OIDC、#1435 上游 OAuth 过期持久化/个人 token 续期、#1434/#1428 个人凭证预览/掩码、#1433 HA 文档、#1431 PG 副本、#1430 Node 22 要求、#1429 用户组共享、#1427 分组服务通知、#1416 事件总线、#1422/#1407 凭证 broker、#1412 CI 脚本、#1406 分组改名密钥 scope（桌面已有等价）、#1405 resolvedLanguage、#1404 i18n 检测顺序（已镜像）、#1401 密钥编辑器可访问性（已镜像）、#1400 导入 BOM（已镜像）、#1398 嵌入编码协商（无链路）、#1396 重置密钥、#1394/#1393 per-user 凭证绑定、#1387 bearer 哈希（用户裁定维持明文）。
+
+#### 2026-11-29（第四十轮）：`f2c0d99` -> `a4c3574` 收口（版本 26.11.25，1 裁剪镜像 + 1 评估已等价）
+
+- **`a4c3574` #1588（可逆用户封禁，裁剪镜像）**：迁移 **v46**（`users.suspended INTEGER NOT NULL DEFAULT 0`，TARGET_VERSION 46）；`user_service::set_suspended`（BEGIN IMMEDIATE 事务内 last-admin 守卫——封禁 admin 前校验「未封禁 admin 数 >1」；拒绝封禁自己/未知用户）；`login` 凭证校验后拒绝封禁账号（「Account is suspended」）；`verify_token_fresh` 校验封禁状态——**现有 token 即时失效、解封后原 token 自动恢复**（可逆，复用 session_version 机制旁路）；新命令 `set_user_suspended`（require_admin + 从会话 token 取 actor）；`User`/`UserInfo` 加 `suspended` 字段（读取宽松：列不可读视为未封禁）；前端 `PUT /users/:name` 带 `{suspended}` 路由到新命令、`useUserData.setUserSuspended`、UsersPage 封禁/解封按钮（Ban/CircleCheck 图标，自己不显示）+「已封禁」红标 + locales ×6；Rust 测试 2 个（封禁→token 失效→解封→恢复；自封/未知用户守卫）。上游 Better Auth 会话/OAuth/passkey/SSE 踢出/转发认证域桌面不存在，未镜像。
+- **`cb76d4a` #1586（servers 空 JSON 列容错，评估桌面已等价）**：上游 TypeORM `simple-json` 列遇空串抛错致服务器列表消失；桌面 `lenient_json_col` + tags 读取对空串/坏 JSON 统一 warn + 置空，等价实现无需改动。
+- **验证**：cargo check --lib 0 错；cargo test --lib auth:: 9 通过；前端 vitest 108 文件 2191 用例全绿；tsc 无错误。
+
+#### 2026-11-27（第三十九轮）：`90ff230` -> `f2c0d99` 收口（版本 26.11.24 → 26.11.25，2 镜像 + 2 评估不镜像）
+
+- **`f2c0d99` #1520（服务器 repository/documentation 链接，已镜像）**：Rust `ServerConfig` 新增 `repository_url`/`documentation_url` + `normalize_metadata_url` 校验（绝对 http(s)、≤2048 字符），迁移 v44 两列，server_service 读写贯通（读取宽松告警丢弃），settings_import 贯通；前端类型/`serverMetadataLinks.ts` 种子/ServerForm 输入/ServerCard 链接行/jsonImport/serverFormPayload + locales ×6 + 测试。
+- **`a158dd4` #1580（bearer key 过期 + last-used 隔离，已镜像）**：Rust `expires_at`/`last_used_at` + `expires_in_days`（缺省保留/null 清除/N 天解析，1–3650）+ `is_expired` fail-closed，迁移 v45（`bearer_keys.expires_at` + `bearer_key_usage` 隔离表），http_server 拒绝过期键 + 60s 节流/15s 退避 last-used 记录；前端 `bearerKeyExpiry.ts`（排序助手省略，桌面表格无排序 UI）+ 创建预设/编辑 keep-set-clear/两新列 + locales ×6 + 前后端测试。
+- **`6d82028` #1579（embedding 同步调度集中化，评估无需镜像）**：上游 Node 侧 `embeddingSyncScheduler.ts` 架构重构；桌面 embedding 同步为 Rust 自有实现，无对应调度层。
+- **`579f51c` #1584（prompt 替换加固 + proxychains 临时配置清理，评估无需镜像）**：桌面 prompt 替换已是单遍扫描加固实现；proxychains 配置仅存储回传未运行时消费，无临时文件清理问题。
+- **验证**：cargo test --lib 538 通过；前端 vitest 108 文件 2190 用例通过；tsc 无错误。
+
+#### 2026-11-27（第三十八轮）：`e21e9ee` -> `90ff230` 收口（版本 26.11.23 → 26.11.24，2 commit 评估不镜像）
+
+- **`90ff230` #1581（passkey HTTPS/域名要求提示，评估无需镜像）**：上游新增 `frontend/src/utils/passkeyAvailability.ts`（isSecureContext/IP 主机分类）+ `PasskeysPage` 提示文案 + 服务端 `resolveRelyingParty` 拒绝 IP 主机（`isIP`）。桌面无 passkey/WebAuthn 域（无 Better Auth，本地 JWT 进程内 secret，#1500 同族历史裁定），无镜像落点。
+- **`4d0cf6f` #1578（agents 文档收紧，评估不同步）**：`.agents/skills/github-worker/SKILL.md` owner:decision 门收紧 + `docs/agents/` 三文件 PR 审批规则扩充，纯上游协作流程文档。
+- **验证**：无代码改动；四源版本号 + 双 package-lock + Cargo.lock 已更新至 26.11.24。
+
+#### 2026-11-27（第三十七轮）：`1425f03` -> `e21e9ee` 收口（版本 26.11.22 → 26.11.23，#1574 摘取 + #1572 桌面自有实现）
+
+- **#1574 加载态摘取（轻量部分）**：新增 `components/ui/AppLoading.tsx`（cp，主题色卡片 + Loader2 + `role="status"`）；`App.tsx` RouteFallback / `MainLayout.tsx` PageFallback / `ProtectedRoute.tsx` 三处裸文本 fallback 替换（ProtectedRoute 去除 useTranslation 依赖）；`index.css` 新增 `hub-skeleton` + shimmer keyframes（亮暗两态 + prefers-reduced-motion 降级）。Dashboard 骨架屏桌面已有等价实现（showSkeleton + animate-pulse），未重复引入；MainLayout 测试断言更新（role=status + i18n mock key）。
+- **#1572 Code Mode 桌面自有实现（rquickjs 路线，非镜像）**：设计文档 `doc/code_mode_plan_20261127.md`。
+  - **引擎**：`Cargo.toml` 新增 `rquickjs 0.14`（futures feature，捆绑 QuickJS-NG C 源，无 parallel/bindgen）。`smart_routing/code_mode.rs`（~1100 行含测试）：每 run 独立 Runtime 于 `spawn_blocking`，`Context::full`，内存帽 `set_memory_limit` / 栈帽 512KB / CPU 累计切片中断（`set_interrupt_handler` + 桥入口 settle，origin 同语义）/ 墙钟外层 tokio timeout；guest 面 = `tools.search/call` + `console`（Object.freeze 成员级），无任何 ambient API；脚本包 `(async () => {...})` 求值（return/await 均可），`Promise::finish` 驱动微任务队列（桥值经 block_on 为纯值，无外部事件源）。
+  - **桥接**：`tools.call` 先 `resolve_tool` → pin 对齐门控 → 只读变体注解门控（readOnlyHint && !destructiveHint）→ 内层 `assert_safe`（外层 code 字段豁免，内层参数严格）→ `handle_call_tool` 全链（allowed/group gate/policy/禁用门控）；`tools.search` 走 `handle_search_tools`；单桥调用 120s 墙钟帽；结果 `unwrap_tool_call_result`（isError→throw / structuredContent / 单 text JSON 解析）+ maxToolResultBytes 帽。
+  - **配置**：`SmartRoutingSettings.code_mode: Option<CodeModeSettings>`（serde camelCase default，读时 `normalized()` 钳制 11 项限额，origin bounds 全镜像）；并发门 = 进程级 AtomicUsize CAS（配置容量）。
+  - **MCP 面**：`rmcp_bridge` listing `$smart` 分支追加 `build_listing_tools`（enabled + readOnlyVariant 门控；builtin listing/REST/Tauri 面不暴露，origin 同语义；**第三十九轮更正**：builtin 面已暴露（builtin_meta_tools 追加 + pool::call_tool 新增 code-mode 臂 + call_code_mode_builtin））；dispatch `smart_group_direct` 排除 code-mode 名 → meta lane 新增 `smart_code_execute|smart_code_execute_read` 分支（2026-11-27 重命名，原 execute_code*）（构造 CodeModeRequestContext{allowed, group_gate, pinned_set, policy(Arc, ToolPolicy 加 Clone)}）；guard 豁免仅限 $smart 上的 code-mode 调用；`meta.rs` 新增 `is_reserved_smart_name`（meta + code-mode）替换 4 处 pin/preserve/组名校验点防泄漏。
+  - **UI**：SettingsContext `SmartRoutingCodeModeConfig` 类型；SmartRoutingSection 新增「代码模式（Beta）」卡片（开关 + 只读变体开关 + 4 数值项，draft/dirty 机制复用，Tauri-only）；locales ×6 各 +8 键。
+  - **测试**：code_mode 23 单测（配置钳制/validate_field/unwrap 矩阵/只读注解矩阵/并发门/真实沙箱：hello world、await 透传、console 捕获、guest 错误分类、语法错误、**CPU 死循环打断**、**内存耗尽分类**、输出帽、无 ambient globals、frozen 成员、**工具调用预算 typed error**、并发拒绝）。
+- **验证**：cargo check 0 错 0 警；cargo test --lib **494 passed**；tsc 0 错；vitest **105 文件 / 2172 用例**全过；vite build ✓；四源版本号 + 双 package-lock + Cargo.lock 已更新至 26.11.23。
+- **影响功能点与结果**：$smart 路由新增代码模式编排能力（默认关）；加载态视觉统一。**用户需重启生效**。
+
+#### 2026-11-26（第三十六轮）：`1425f03` -> `e21e9ee`（1 commit，版本 26.11.21 → 26.11.22，评估轮）
+
+- **`e21e9ee` #1576（Code Mode 并发测试同步，评估无需镜像）**：上游仅改 `tests/services/codeModeSandbox.test.ts`（20/-13），同步 Code Mode 沙箱并发测试与实现节奏；Code Mode 域已裁定 MIRROR-LATER（#1572 同族），桌面无 Node 测试域，无镜像落点。
+- **验证**：无代码改动；四源版本号 + 双 package-lock + Cargo.lock 已更新至 26.11.22。
+- **影响功能点与结果**：无功能变更（纯基线推进）。
+
+#### 2026-11-26（第三十五轮）：`65b5712` -> `1425f03`（9 commit，版本 26.11.20 → 26.11.21，1 镜像 + 8 评估不镜像）
+
+- **`a483f9d` #1569（空缓存 on-demand 服务器 tools/call 唤醒，已镜像）**：origin 修复——从未连接过的 on-demand 服务器工具缓存为空，callTool 按工具名解析不到目标即报 ToolUnavailable，永不唤醒；现当候选无歧义时（单服务器 apps 路由/显式服务器/单成员组/唯一前缀匹配）先唤醒再重解析。桌面镜像：`http_server.rs` 新增 `on_demand_wake_candidate`（enabled + stdio + start_on_demand + pool entry 存在且 disconnected + 工具缓存空）与 `resolve_on_demand_candidate`（单 filter 直取 / 多 filter 唯一 `{name}{sep}` 前缀命中，bare name 多服务器不唤醒，尊重 sf.tools allow-list）；`rmcp_bridge::resolve_target` 缓存解析失败后追加该回退（命中后由既有 `pool::call_tool` → `on_demand::call_tool_on_demand` 冷启动，无需额外唤醒代码）；REST `call_group_tool` 同域修复（仅单成员分组，bare name 直传）。$smart pin 路径已有 `resolve_pinned_target` 回退，不重复。
+- **评估无需镜像 8 项**（详见台账）：#1572 Code Mode JS 沙箱（MIRROR-LATER）、#1570 staging 编辑器（staging 域同族）、#1574 加载态 UI 打磨、#1568 Better Auth、#1552 OAuth 事务、#1575/#1573/#1571 文档脚本。
+- **验证**：cargo check 0 错 0 警；cargo test --lib 471 passed；四源版本号 + 双 package-lock + Cargo.lock 已更新至 26.11.21。
+- **影响功能点与结果**：按需启动服务器首次工具调用可正常唤醒执行（此前报「工具未找到」）。**用户需重启生效**。
 
 #### 2026-11-23（第三十二轮）：`addaed3` -> `7321763`（2 commit，版本 26.11.16 → 26.11.17，评估轮 + 3 想法落地）
 
@@ -585,6 +632,7 @@ patch -p1 --dry-run --batch --forward --no-backup-if-mismatch -F 5 < /tmp/origin
 
 #### 2026-11-24（第三十二轮收口）：设置页拆分 50 轮全量复核战役 + 全量组件测试
 
+- **50 轮全仓独立复核战役·第二轮**（2026-11-27，复核面=全仓库当前状态，逐轮记录见 `doc/review50_all_rounds_20261127.md`，总报告见 `doc/review50_all_summary_20261127.md`）：50/50 轮全绿收口（cargo 538→557、vitest 2190→2191、tsc 恒 0 错）。修复 79 项（H×8：Mermaid XSS/release dmg classify/CORS permissive/groups instructions 丢失/fs capability 家目录权限/bearer 清除不可达/activity_log 三列未写/同名 server OAuth 凭据继承；M×32；L×39），亲核驳回误报 4 项（含 2 次工具密钥脱敏伪影），缓办 13 项（清单在总报告）。**待用户处置**：更新签名私钥 mcphub.key 已入公开仓库，需轮换+移入 Secrets+清历史。
 - **50 轮独立全量复核**（每轮全新上下文代理，逐轮记录见 `doc/review50_full_rounds_20261124.md`，报告见 `doc/review50_full_summary_20261124.md`）：确认修复 11 项（M×3：draft epoch 守卫/搜索权限门/clientTtl i64 上限；L×8：toolPolicies 受控展开/搜索 aria-label/零命中空态/不可见命中判定/注释重复/installConfig touched 失败保留/多词 AND 搜索/OAuth 数字上限），假阳性否定 1 项，基线遗留裁定不修 10 项（清单在报告中）。
 - **全量组件测试**：新增 17 个测试文件（14 分区组件 + SettingsPage 壳 + ToolPolicyPanel/SrSlider/OAuthClientsPager/BearerKeyRow 的 RTL 测试 + useSettingsDraft/settingsRegistry/embeddingPresets 单测 + `src/test/settingsTestSetup.tsx` 共享 mock 基建），改动面**行覆盖 100%（1056/1056）**、通过率 100%（529/529）。
 - **验证**：tsc 0 错；vitest 529 passed（40 files）；vite build 通过。

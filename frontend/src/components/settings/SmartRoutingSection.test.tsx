@@ -325,17 +325,21 @@ describe('SmartRoutingSection', () => {
     });
   });
 
-  it('desktop: serverDescriptionMode passes through', () => {
+  it('desktop: serverDescriptionMode drafts then batch-saves', async () => {
     setupTauriEnv();
     renderSection({ smartRoutingConfig: savedConfig({ enabled: true }) as any });
     expect(screen.getByText('settings.serverDescriptionMode')).toBeTruthy();
     fireEvent.change(screen.getByTestId('settings.serverDescriptionMode'), {
       target: { value: 'full' },
     });
-    expect(settingsMocks.updateSmartRoutingConfig).toHaveBeenCalledWith(
-      'serverDescriptionMode',
-      'full',
-    );
+    // Draft only: no immediate write.
+    expect(settingsMocks.updateSmartRoutingConfig).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(settingsMocks.updateSmartRoutingConfigBatch).toHaveBeenCalledWith(
+        expect.objectContaining({ serverDescriptionMode: 'full' }),
+      );
+    });
   });
 
   it('desktop expanded: local workflow, web blocks hidden', () => {
@@ -669,23 +673,31 @@ describe('SmartRoutingSection', () => {
     expect((valueInputs(container)[0] as HTMLInputElement).value).toBe('typed-during-save');
   });
 
-  it('progressiveDisclosure switch passes through', () => {
+  it('progressiveDisclosure drafts then batch-saves', async () => {
     renderSection({ smartRoutingConfig: savedConfig({ enabled: true }) as any });
     const sw = switches();
     fireEvent.click(sw[sw.length - 1]);
-    expect(settingsMocks.updateSmartRoutingConfig).toHaveBeenCalledWith(
-      'progressiveDisclosure',
-      true,
-    );
+    // Draft only: no immediate write.
+    expect(settingsMocks.updateSmartRoutingConfig).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(settingsMocks.updateSmartRoutingConfigBatch).toHaveBeenCalledWith(
+        expect.objectContaining({ progressiveDisclosure: true }),
+      );
+    });
   });
 
-  it('dimensions passthrough switch (web) passes through', () => {
+  it('dimensions passthrough switch (web) drafts then batch-saves', async () => {
     renderSection({ smartRoutingConfig: savedConfig({ enabled: true }) as any });
     fireEvent.click(switches()[1]);
-    expect(settingsMocks.updateSmartRoutingConfig).toHaveBeenCalledWith(
-      'embeddingDimensionsApiPassthrough',
-      true,
-    );
+    // Draft only: no immediate write.
+    expect(settingsMocks.updateSmartRoutingConfig).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(settingsMocks.updateSmartRoutingConfigBatch).toHaveBeenCalledWith(
+        expect.objectContaining({ embeddingDimensionsApiPassthrough: true }),
+      );
+    });
   });
 
   it('configCopiedMessage: three branches by routingConfig/bearerKeys', () => {
@@ -1170,5 +1182,167 @@ describe('SmartRoutingSection 补充分支', () => {
     ).toBeNull();
     fireEvent.click(slider('settings.srKeywordWeight'));
     fireEvent.click(slider('settings.srScoreThreshold'));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Code Mode (origin #1572 desktop port) — card render + save path
+// ---------------------------------------------------------------------------
+
+describe('SmartRoutingSection codeMode', () => {
+  const codeModeCard = () =>
+    screen.getByText('settings.codeMode').closest('div.p-3') as HTMLElement;
+  const cardSwitches = () =>
+    Array.from(codeModeCard().querySelectorAll('[role="switch"]')) as HTMLElement[];
+  const cardInput = (label: string) =>
+    screen.getByLabelText(label) as HTMLInputElement;
+
+  it('web 环境不渲染 codeMode 卡片', () => {
+    clearTauriEnv();
+    const { container } = renderSection({
+      smartRoutingConfig: savedConfig({ enabled: true }) as any,
+    });
+    expect(container.textContent.includes('settings.codeMode')).toBe(false);
+  });
+
+  it('desktop 默认关闭：仅渲染主开关，无详情段', () => {
+    setupTauriEnv();
+    renderSection({ smartRoutingConfig: savedConfig({ enabled: true }) as any });
+    expect(codeModeCard()).toBeTruthy();
+    expect(cardSwitches()).toHaveLength(1);
+    expect(cardSwitches()[0].getAttribute('data-checked')).toBe('false');
+    expect(screen.queryByText('settings.codeModeReadOnlyVariant')).toBeNull();
+  });
+
+  it('SR 未启用时主开关禁用', () => {
+    setupTauriEnv();
+    renderSection({ smartRoutingConfig: savedConfig({ enabled: false }) as any });
+    expect(cardSwitches()[0].hasAttribute('disabled')).toBe(true);
+  });
+
+  it('SR 启用时主开关可用', () => {
+    setupTauriEnv();
+    renderSection({ smartRoutingConfig: savedConfig({ enabled: true }) as any });
+    expect(cardSwitches()[0].hasAttribute('disabled')).toBe(false);
+  });
+
+  it('开启后渲染只读变体开关与 4 个数值输入', () => {
+    setupTauriEnv();
+    renderSection({ smartRoutingConfig: savedConfig({ enabled: true }) as any });
+    fireEvent.click(cardSwitches()[0]);
+    expect(screen.getByText('settings.codeModeReadOnlyVariant')).toBeTruthy();
+    expect(cardInput('settings.codeModeTimeoutMs')).toBeTruthy();
+    expect(cardInput('settings.codeModeCpuTimeoutMs')).toBeTruthy();
+    expect(cardInput('settings.codeModeMemoryLimitMb')).toBeTruthy();
+    expect(cardInput('settings.codeModeMaxToolCalls')).toBeTruthy();
+  });
+
+  it('开启 + 调参 + 保存：codeMode 对象整体提交', async () => {
+    setupTauriEnv();
+    renderSection({ smartRoutingConfig: savedConfig({ enabled: true }) as any });
+    fireEvent.click(cardSwitches()[0]);
+    fireEvent.change(cardInput('settings.codeModeTimeoutMs'), { target: { value: '60000' } });
+    fireEvent.change(cardInput('settings.codeModeCpuTimeoutMs'), { target: { value: '2000' } });
+    fireEvent.change(cardInput('settings.codeModeMemoryLimitMb'), { target: { value: '64' } });
+    fireEvent.change(cardInput('settings.codeModeMaxToolCalls'), { target: { value: '50' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(settingsMocks.updateSmartRoutingConfigBatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          codeMode: {
+            enabled: true,
+            readOnlyVariantEnabled: true,
+            timeoutMs: 60000,
+            cpuTimeoutMs: 2000,
+            memoryLimitMb: 64,
+            maxToolCalls: 50,
+          },
+        }),
+      );
+    });
+  });
+
+  it('关闭只读变体后保存：readOnlyVariantEnabled=false', async () => {
+    setupTauriEnv();
+    renderSection({
+      smartRoutingConfig: savedConfig({
+        enabled: true,
+        codeMode: { enabled: true, readOnlyVariantEnabled: true },
+      }) as any,
+    });
+    // 主开关已开；卡片内第二个开关 = 只读变体
+    expect(cardSwitches()).toHaveLength(2);
+    fireEvent.click(cardSwitches()[1]);
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(settingsMocks.updateSmartRoutingConfigBatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          codeMode: expect.objectContaining({ enabled: true, readOnlyVariantEnabled: false }),
+        }),
+      );
+    });
+  });
+
+  it('无 codeMode 改动时保存不携带 codeMode 键', async () => {
+    setupTauriEnv();
+    renderSection({
+      smartRoutingConfig: savedConfig({
+        enabled: true,
+        codeMode: { enabled: true, readOnlyVariantEnabled: true },
+      }) as any,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(settingsMocks.updateSmartRoutingConfigBatch).toHaveBeenCalled();
+    });
+    const calls = settingsMocks.updateSmartRoutingConfigBatch.mock.calls as unknown as Array<
+      [Record<string, unknown>]
+    >;
+    const arg = calls[calls.length - 1][0];
+    expect(arg.codeMode).toBeUndefined();
+  });
+
+  it('非法数值输入保存时回退默认值（NaN || default 分支）', async () => {
+    setupTauriEnv();
+    renderSection({ smartRoutingConfig: savedConfig({ enabled: true }) as any });
+    fireEvent.click(cardSwitches()[0]);
+    fireEvent.change(cardInput('settings.codeModeTimeoutMs'), { target: { value: '' } });
+    fireEvent.change(cardInput('settings.codeModeCpuTimeoutMs'), { target: { value: 'abc' } });
+    fireEvent.change(cardInput('settings.codeModeMemoryLimitMb'), { target: { value: '' } });
+    fireEvent.change(cardInput('settings.codeModeMaxToolCalls'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
+    await waitFor(() => {
+      expect(settingsMocks.updateSmartRoutingConfigBatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          codeMode: expect.objectContaining({
+            timeoutMs: 30000,
+            cpuTimeoutMs: 5000,
+            memoryLimitMb: 32,
+            maxToolCalls: 20,
+          }),
+        }),
+      );
+    });
+  });
+
+  it('已有配置回填：数值输入显示持久化值', () => {
+    setupTauriEnv();
+    renderSection({
+      smartRoutingConfig: savedConfig({
+        enabled: true,
+        codeMode: {
+          enabled: true,
+          readOnlyVariantEnabled: false,
+          timeoutMs: 45000,
+          cpuTimeoutMs: 3000,
+          memoryLimitMb: 16,
+          maxToolCalls: 10,
+        },
+      }) as any,
+    });
+    expect(cardInput('settings.codeModeTimeoutMs').value).toBe('45000');
+    expect(cardInput('settings.codeModeCpuTimeoutMs').value).toBe('3000');
+    expect(cardInput('settings.codeModeMemoryLimitMb').value).toBe('16');
+    expect(cardInput('settings.codeModeMaxToolCalls').value).toBe('10');
   });
 });

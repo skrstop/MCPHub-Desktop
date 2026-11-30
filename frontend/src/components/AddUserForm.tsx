@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useUserData } from '@/hooks/useUserData';
 import { UserFormData } from '@/types';
+import { mapUserError } from '@/utils/userErrors';
 
 interface AddUserFormProps {
   onAdd: () => void;
@@ -47,7 +48,7 @@ const AddUserForm = ({ onAdd, onCancel }: AddUserFormProps) => {
       if (result?.success) {
         onAdd();
       } else {
-        setError(result?.message || t('users.createError'));
+        setError(mapUserError(result?.message, t) || t('users.createError'));
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : t('users.createError'));
@@ -124,7 +125,6 @@ const AddUserForm = ({ onAdd, onCancel }: AddUserFormProps) => {
                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent form-input transition-all duration-200"
                 required
                 disabled={isSubmitting}
-                minLength={6}
               />
             </div>
 

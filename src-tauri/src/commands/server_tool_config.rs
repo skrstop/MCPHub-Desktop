@@ -15,7 +15,7 @@ pub async fn toggle_server_item(
     enabled: bool,
 ) -> Result<serde_json::Value, String> {
     // Write op: non-admin sessions must not re-enable admin-disabled tools.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "servers.tools").await?;
     let payload = crate::models::server_tool_config::ServerToolConfigPayload {
         server_name,
         item_type,
@@ -41,7 +41,7 @@ pub async fn update_server_item_description(
     description: Option<String>,
 ) -> Result<serde_json::Value, String> {
     // Write op: non-admin sessions must not re-enable admin-disabled tools.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "servers.tools").await?;
     server_tool_config_service::update_description(
         &server_name,
         &item_type,
@@ -64,7 +64,7 @@ pub async fn reset_server_item_description(
     item_name: String,
 ) -> Result<serde_json::Value, String> {
     // Write op: non-admin sessions must not re-enable admin-disabled tools.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "servers.tools").await?;
     server_tool_config_service::reset_description(&server_name, &item_type, &item_name)
         .await
         .map_err(|e| e.to_string())?;
@@ -112,7 +112,7 @@ pub async fn set_server_tool_pinned(
     pinned: bool,
 ) -> Result<serde_json::Value, String> {
     // Write op: same admin gate as toggle/description.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "servers.tools").await?;
     // Pins are a tool-only concept (list_pinned_tools reads item_type='tool');
     // writing other types would create dead rows.
     if item_type != "tool" {
@@ -175,7 +175,7 @@ pub async fn update_server_tool_hidden_params(
     hidden_params: Vec<String>,
 ) -> Result<serde_json::Value, String> {
     // Write op: same admin gate as toggle/description/pin.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "servers.tools").await?;
     if server_name.is_empty() || tool_name.is_empty() {
         return Err("Server name and tool name are required".to_string());
     }

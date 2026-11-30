@@ -255,6 +255,16 @@ pub struct ServerConfig {
     /// = untagged. Purely organizational — never connection-relevant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
+    /// Optional link to the server's source repository (origin #1495/#1520).
+    /// Absolute http(s) URL only; purely informational, never
+    /// connection-relevant. Frontend sends camelCase `repositoryUrl`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_url: Option<String>,
+    /// Optional link to the server's documentation (origin #1495/#1520).
+    /// Same rules as `repository_url`. Frontend sends camelCase
+    /// `documentationUrl`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub documentation_url: Option<String>,
     #[serde(default = "default_true")]
     pub enabled: bool,
 }
@@ -286,6 +296,42 @@ pub fn normalize_tags(values: &[String]) -> Result<Option<Vec<String>>, String> 
         }
     }
     Ok(if tags.is_empty() { None } else { Some(tags) })
+}
+
+/// Maximum length of a metadata link (origin #1495 `METADATA_URL_MAX_LENGTH`).
+pub const METADATA_URL_MAX_LENGTH: usize = 2048;
+
+/// Normalize an optional metadata link (origin #1495 `normalizeMetadataUrl`):
+/// trim, drop empties to `None`, and require an absolute http(s) URL with a
+/// hostname. Used for `repositoryUrl` / `documentationUrl` — both are purely
+/// informational, so validation only guards against values that would not
+/// resolve the same way an `<a href>` would.
+pub fn normalize_metadata_url(field: &str, value: Option<&str>) -> Result<Option<String>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.encode_utf16().count() > METADATA_URL_MAX_LENGTH {
+        return Err(format!(
+            "{} must be at most {} characters",
+            field, METADATA_URL_MAX_LENGTH
+        ));
+    }
+    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+        return Err(format!("{} must be an absolute http(s) URL", field));
+    }
+    let parsed = url::Url::parse(trimmed)
+        .map_err(|_| format!("{} must be an absolute http(s) URL", field))?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err(format!("{} must be an absolute http(s) URL", field));
+    }
+    if parsed.host_str().unwrap_or("").is_empty() {
+        return Err(format!("{} must be an absolute http(s) URL", field));
+    }
+    Ok(Some(trimmed.to_string()))
 }
 
 /// Runtime status of a connected MCP server

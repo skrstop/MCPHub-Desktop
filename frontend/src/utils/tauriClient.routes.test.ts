@@ -268,6 +268,19 @@ describe('mapRestToCommand: groups', () => {
       command: '__batch_groups__',
       args: { groups: [] },
     });
+    // R26: instructions must survive the mapping (R17 regression guard —
+    // dropping it silently cleared user instructions on every save).
+    expect(
+      mapRestToCommand('POST', '/groups', {
+        name: 'g',
+        description: 'd',
+        instructions: 'inst-post',
+        servers: ['a'],
+      }),
+    ).toEqual({
+      command: 'add_group',
+      args: { payload: { name: 'g', description: 'd', instructions: 'inst-post', servers: ['a'] } },
+    });
   });
 
   it('maps update/delete and membership ops', () => {
@@ -276,6 +289,21 @@ describe('mapRestToCommand: groups', () => {
     ).toEqual({
       command: 'update_group',
       args: { id: 'g1', payload: { name: 'n', description: 'd', servers: [{ name: 's' }] } },
+    });
+    // R26: PUT instructions passthrough (R17 regression guard).
+    expect(
+      mapRestToCommand('PUT', '/groups/g1', {
+        name: 'n',
+        description: 'd',
+        instructions: 'inst-put',
+        servers: [],
+      }),
+    ).toEqual({
+      command: 'update_group',
+      args: {
+        id: 'g1',
+        payload: { name: 'n', description: 'd', instructions: 'inst-put', servers: [] },
+      },
     });
     expect(mapRestToCommand('DELETE', '/groups/g1')).toEqual({
       command: 'delete_group',
@@ -417,6 +445,10 @@ describe('mapRestToCommand: logs & bearer keys', () => {
     });
     expect(mapRestToCommand('POST', '/logs/cleanup')).toEqual({
       command: 'cleanup_old_logs',
+      args: {},
+    });
+    expect(mapRestToCommand('GET', '/logs/last-cleanup')).toEqual({
+      command: 'get_last_cleanup_time',
       args: {},
     });
   });
@@ -575,6 +607,12 @@ describe('mapRestToCommand: activities', () => {
     expect(mapRestToCommand('GET', '/activities')).toEqual({
       command: 'get_tool_activities',
       args: { page: 1, pageSize: 20, server: null, status: null, tool: null, groupName: null, keyName: null },
+    });
+    // R26: activityService sends `limit` — the fallback must survive
+    // (R19 regression guard: dropping it broke per-page size).
+    expect(mapRestToCommand('GET', '/activities?page=2&limit=7')).toEqual({
+      command: 'get_tool_activities',
+      args: { page: 2, pageSize: 7, server: null, status: null, tool: null, groupName: null, keyName: null },
     });
     expect(mapRestToCommand('DELETE', '/activities')).toEqual({
       command: 'clear_tool_activities',

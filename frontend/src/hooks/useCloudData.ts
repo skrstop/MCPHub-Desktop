@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CloudServer, ApiResponse, CloudServerTool } from '@/types';
 import { apiGet, apiPost } from '../utils/fetchInterceptor';
@@ -21,8 +21,18 @@ export const useCloudData = () => {
   const [serversPerPage, setServersPerPage] = useState(9);
   const [totalPages, setTotalPages] = useState(1);
 
+  // R38: request epoch — a slow earlier list response must not overwrite a
+  // newer search/filter/fetch; currentPageRef avoids the stale-closure page
+  // reset in fetchCloudServers.
+  const listEpochRef = useRef(0);
+  const currentPageRef = useRef(currentPage);
+  useEffect(() => {
+    currentPageRef.current = currentPage;
+  }, [currentPage]);
+
   // Fetch all cloud market servers
   const fetchCloudServers = useCallback(async () => {
+    const epoch = ++listEpochRef.current;
     try {
       setLoading(true);
       const data: ApiResponse<CloudServer[]> = await apiGet('/cloud/servers');
@@ -30,7 +40,7 @@ export const useCloudData = () => {
       if (data && data.success && Array.isArray(data.data)) {
         setAllServers(data.data);
         // Apply pagination to the fetched data
-        applyPagination(data.data, currentPage);
+        applyPagination(data.data, currentPageRef.current);
       } else {
         console.error('Invalid cloud market servers data format', { data });
         setError(t('cloud.fetchError'));
@@ -48,7 +58,7 @@ export const useCloudData = () => {
         setError(errorMessage);
       }
     } finally {
-      setLoading(false);
+      if (epoch === listEpochRef.current) setLoading(false);
     }
   }, [t]);
 
@@ -149,6 +159,7 @@ export const useCloudData = () => {
   // Search servers by query
   const searchServers = useCallback(
     async (query: string) => {
+      const epoch = ++listEpochRef.current;
       try {
         setLoading(true);
         setSearchQuery(query);
@@ -163,6 +174,7 @@ export const useCloudData = () => {
           `/cloud/servers/search?query=${encodeURIComponent(query)}`,
         );
 
+        if (epoch !== listEpochRef.current) return;
         if (data && data.success && Array.isArray(data.data)) {
           setAllServers(data.data);
           setCurrentPage(1);
@@ -175,7 +187,7 @@ export const useCloudData = () => {
         console.error('Error searching cloud servers', { query, err });
         setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setLoading(false);
+        if (epoch === listEpochRef.current) setLoading(false);
       }
     },
     [t, allServers, applyPagination, fetchCloudServers],
@@ -184,6 +196,7 @@ export const useCloudData = () => {
   // Filter servers by category
   const filterByCategory = useCallback(
     async (category: string) => {
+      const epoch = ++listEpochRef.current;
       try {
         setLoading(true);
         setSelectedCategory(category);
@@ -198,6 +211,7 @@ export const useCloudData = () => {
           `/cloud/categories/${encodeURIComponent(category)}`,
         );
 
+        if (epoch !== listEpochRef.current) return;
         if (data && data.success && Array.isArray(data.data)) {
           setAllServers(data.data);
           setCurrentPage(1);
@@ -210,7 +224,7 @@ export const useCloudData = () => {
         console.error('Error filtering cloud servers by category', { category, err });
         setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setLoading(false);
+        if (epoch === listEpochRef.current) setLoading(false);
       }
     },
     [t, fetchCloudServers, applyPagination],
@@ -219,6 +233,7 @@ export const useCloudData = () => {
   // Filter servers by tag
   const filterByTag = useCallback(
     async (tag: string) => {
+      const epoch = ++listEpochRef.current;
       try {
         setLoading(true);
         setSelectedTag(tag);
@@ -233,6 +248,7 @@ export const useCloudData = () => {
           `/cloud/tags/${encodeURIComponent(tag)}`,
         );
 
+        if (epoch !== listEpochRef.current) return;
         if (data && data.success && Array.isArray(data.data)) {
           setAllServers(data.data);
           setCurrentPage(1);
@@ -245,7 +261,7 @@ export const useCloudData = () => {
         console.error('Error filtering cloud servers by tag', { tag, err });
         setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setLoading(false);
+        if (epoch === listEpochRef.current) setLoading(false);
       }
     },
     [t, fetchCloudServers, applyPagination],

@@ -110,14 +110,19 @@ const MarketPage: React.FC = () => {
   }, [localServers]);
 
   useEffect(() => {
+    // R14: stale-response guard — fast A→B navigation must not let A's
+    // late response overwrite B's detail view.
+    let cancelled = false;
     const loadServerDetails = async () => {
       if (serverName) {
         if (currentTab === 'registry') {
           const serverEntry = await fetchRegistryServerByName(serverName);
+          if (cancelled) return;
           if (serverEntry) setSelectedRegistryServer(serverEntry);
           else navigate('/market?tab=registry');
         } else {
           const server = await fetchLocalServerByName(serverName);
+          if (cancelled) return;
           if (server) setSelectedServer(server);
           else navigate('/market?tab=local');
         }
@@ -127,6 +132,9 @@ const MarketPage: React.FC = () => {
       }
     };
     loadServerDetails();
+    return () => {
+      cancelled = true;
+    };
   }, [
     serverName,
     currentTab,
@@ -423,16 +431,16 @@ const MarketPage: React.FC = () => {
           ) : (
             <>
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                {servers.map((server, index) =>
+                {servers.map((server) =>
                   isLocalTab ? (
                     <MarketServerCard
-                      key={index}
+                      key={(server as MarketServer).name}
                       server={server as MarketServer}
                       onClick={handleServerClick}
                     />
                   ) : (
                     <RegistryServerCard
-                      key={index}
+                      key={(server as RegistryServerEntry).server?.name}
                       serverEntry={server as RegistryServerEntry}
                       onClick={handleServerClick}
                     />

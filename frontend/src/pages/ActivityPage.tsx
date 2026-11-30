@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { copyText } from "@/utils/clipboard";
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { useToast } from "@/contexts/ToastContext";
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -18,6 +19,7 @@ import {
 } from '@/services/activityService';
 import Pagination from '@/components/ui/Pagination';
 import SearchableSelect from '@/components/ui/SearchableSelect';
+import { usePermissionPoint } from '@/utils/domainAccess';
 
 // Pagination info type
 interface PaginationInfo {
@@ -30,6 +32,8 @@ interface PaginationInfo {
 }
 
 const ActivityPage: React.FC = () => {
+  // 多用户体系：清空按钮仅 logs.manage 授权可见
+  const canClearLogs = usePermissionPoint('activity.manage');
   const { t } = useTranslation();
 
   // State
@@ -150,7 +154,13 @@ const ActivityPage: React.FC = () => {
   };
 
   // Handle clear all activities (manual button)
+  // R46: destructive full-history wipe now requires confirmation and an
+  // in-flight guard (double click previously re-issued the clear).
+  const [showCleanupConfirm, setShowCleanupConfirm] = useState(false);
+  const [cleaning, setCleaning] = useState(false);
   const handleCleanup = async () => {
+    if (cleaning) return;
+    setCleaning(true);
     try {
       const response = await clearAllActivities();
       if (response?.success) {
@@ -171,6 +181,9 @@ const ActivityPage: React.FC = () => {
     } catch (err) {
       console.error('Error cleaning up activities:', err);
       showToast(t('common.operationFailed', 'Operation failed'), 'error');
+    } finally {
+      setCleaning(false);
+      setShowCleanupConfirm(false);
     }
   };
 
@@ -507,7 +520,7 @@ const ActivityPage: React.FC = () => {
     const outputData = safeParseJSON(selectedActivity.output);
 
     return createPortal(
-      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[70]">
+      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[70]" role="dialog" aria-modal="true" aria-label={t('activity.details')}>
         <div
           className="hub-card max-w-4xl w-full mx-4 flex flex-col"
           style={{ boxShadow: '0 8px 24px rgba(0,0,0,0.12)', maxHeight: '90vh' }}
@@ -664,7 +677,7 @@ const ActivityPage: React.FC = () => {
     const responseText = outputData ? extractResponseText(outputData) : null;
     const formatted = responseText !== null ? formatResponseText(responseText) : '';
     return createPortal(
-      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[80]">
+      <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[80]" role="dialog" aria-modal="true" aria-label={t('activity.viewResponse')}>
         <div
           className="hub-card max-w-5xl w-full mx-4 flex flex-col"
           style={{ boxShadow: '0 8px 24px rgba(0,0,0,0.12)', maxHeight: '90vh' }}
@@ -724,10 +737,15 @@ const ActivityPage: React.FC = () => {
         <div>
           <h1 className="hub-h1">{t('activity.title')}</h1>
           <p className="hub-sub">
-            <span className="hub-num">{pagination?.total ?? activities.length}</span> entries
+            <span className="hub-num">{pagination?.total ?? activities.length}</span> {t('common.entries')}
           </p>
         </div>
-        <button onClick={handleCleanup} className="hub-btn danger">
+        {canClearLogs && (
+        <button
+          onClick={() => setShowCleanupConfirm(true)}
+          className="hub-btn danger"
+          disabled={cleaning}
+        >
           <svg
             xmlns="http://www.w3.org/2000/svg"
             className="h-3.5 w-3.5"
@@ -742,6 +760,7 @@ const ActivityPage: React.FC = () => {
           </svg>
           {t('activity.cleanup')}
         </button>
+        )}
       </div>
 
       {error && (
@@ -830,6 +849,14 @@ const ActivityPage: React.FC = () => {
 
       {renderDetailModal()}
       {renderResponseModal()}
+      <ConfirmDialog
+        isOpen={showCleanupConfirm}
+        onClose={() => setShowCleanupConfirm(false)}
+        onConfirm={handleCleanup}
+        title={t('activity.cleanup')}
+        message={t('activity.confirmCleanup')}
+        variant="danger"
+      />
     </div>
   );
 };

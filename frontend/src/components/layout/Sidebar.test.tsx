@@ -8,7 +8,7 @@ const authState = vi.hoisted(() => ({
   auth: {
     isAuthenticated: true,
     user: { id: 1, username: 'admin', isAdmin: true, permissions: ['*'] } as
-      | { id: number; username: string; isAdmin: boolean; permissions: string[] }
+      | { id: number; username: string; isAdmin: boolean; permissions: string[]; domainPermissions?: string[] }
       | null,
     skipAuth: false,
   },
@@ -81,13 +81,19 @@ describe('Sidebar /skills gating', () => {
   });
 
   it('非 admin 不渲染 skills 项', () => {
-    authState.auth.user = { id: 2, username: 'u', isAdmin: false, permissions: [] };
+    authState.auth.user = { id: 2, username: 'u', isAdmin: false, permissions: [], domainPermissions: [] };
     renderSidebar();
     expect(screen.queryByRole('link', { name: /nav\.skills/ })).not.toBeInTheDocument();
   });
 
-  it('未登录（user 为 null）不渲染 skills 项', () => {
+  it('未登录（user 为 null）视觉层放行（后端 require_access 为最终防线）', () => {
     authState.auth.user = null;
+    renderSidebar();
+    expect(screen.getByRole('link', { name: /nav\.skills/ })).toBeInTheDocument();
+  });
+
+  it('非管理员无 skills 域授权时不渲染 skills 项', () => {
+    authState.auth.user = { id: 3, username: 'u', isAdmin: false, permissions: [], domainPermissions: [] };
     renderSidebar();
     expect(screen.queryByRole('link', { name: /nav\.skills/ })).not.toBeInTheDocument();
   });
@@ -110,7 +116,7 @@ describe('Sidebar rendering', () => {
   });
 
   it('非 admin 不发起 activity 检查且不渲染 activity 项', async () => {
-    authState.auth.user = { id: 2, username: 'u', isAdmin: false, permissions: [] };
+    authState.auth.user = { id: 2, username: 'u', isAdmin: false, permissions: [], domainPermissions: [] };
     const spy = vi.fn(() => Promise.resolve(true));
     activityMocks.impl = spy;
     renderSidebar();

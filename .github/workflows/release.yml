@@ -7,13 +7,15 @@ on:
 #      - 'v*'
   workflow_dispatch:
 
-# 允许写入 release
+# 权限默认只读；写权限仅授予 release job（R32：build 矩阵无需写权限）
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     name: Build (${{ matrix.target }})
+    permissions:
+      contents: read
     env:
       PYTHONIOENCODING: utf-8
     strategy:
@@ -272,8 +274,8 @@ jobs:
           echo "[1/4] package.json contents:"
           cat package.json
           echo ""
-          echo "[2/4] npm install..."
-          npm install
+          echo "[2/4] npm ci..."
+          npm ci
           echo ""
           echo "[3/4] node_modules size:"
           du -sh node_modules 2>/dev/null || echo "node_modules not found"
@@ -299,8 +301,8 @@ jobs:
           echo "[1/4] frontend/package.json contents:"
           cat frontend/package.json
           echo ""
-          echo "[2/4] cd frontend && npm install..."
-          cd frontend && npm install
+          echo "[2/4] cd frontend && npm ci..."
+          cd frontend && npm ci
           echo ""
           echo "[3/4] frontend/node_modules size:"
           du -sh node_modules 2>/dev/null || echo "node_modules not found"
@@ -374,14 +376,11 @@ jobs:
           echo "========================================="
           echo "  [2/6] Read raw file bytes"
           echo "========================================="
-          xxd "$KEY_FILE"
-          echo ""
+          # R9 review: never print the key material (xxd/cat) — if this file
+          # ever moves to GitHub Secrets these dumps would leak it into the
+          # Actions log. Length-only diagnostics are enough.
           echo "File size (bytes): $(wc -c < "$KEY_FILE")"
-          echo "File size (chars): $(wc -m < "$KEY_FILE")"
           echo "File line count:   $(wc -l < "$KEY_FILE")"
-          echo ""
-          echo "File content (raw):"
-          cat "$KEY_FILE"
           echo ""
 
           echo ""
@@ -395,14 +394,7 @@ jobs:
           echo ""
           RAW=$(tr -d '\r\n' < "$KEY_FILE")
           echo "RAW length: ${#RAW} chars"
-          echo "RAW content:"
-          echo "$RAW"
-          echo ""
-          echo "RAW hex dump:"
-          printf '%s' "$RAW" | xxd
-          echo ""
-          echo "First 30 chars: ${RAW:0:30}"
-          echo "✅ RAW content prepared"
+          echo "✅ RAW content prepared (content NOT printed)"
 
           echo ""
           echo "========================================="
@@ -417,24 +409,15 @@ jobs:
 
           echo ""
           echo "========================================="
-          echo "  [5/6] Dump GITHUB_ENV file"
+          echo "  [5/6] GITHUB_ENV written (content NOT dumped)"
           echo "========================================="
-          echo "--- GITHUB_ENV hex dump START ---"
-          xxd "$GITHUB_ENV"
-          echo "--- GITHUB_ENV hex dump END ---"
-          echo ""
-          echo "--- GITHUB_ENV text START ---"
-          cat "$GITHUB_ENV"
-          echo "--- GITHUB_ENV text END ---"
 
           echo ""
           echo "========================================="
-          echo "  [6/6] Verify env var (read back)"
+          echo "  [6/6] Verify env var (read back, length only)"
           echo "========================================="
           VERIFY=$(grep '^TAURI_SIGNING_PRIVATE_KEY=' "$GITHUB_ENV" | cut -d= -f2-)
           echo "Read-back value length: ${#VERIFY} chars"
-          echo "Read-back first 50 chars: ${VERIFY:0:50}"
-          echo "Read-back last 10 chars:  ${VERIFY: -10}"
           echo ""
           if [ "$VERIFY" = "$RAW" ]; then
             echo "✅ Read-back matches RAW content"
@@ -460,7 +443,8 @@ jobs:
           echo "TAURI_SIGNING_PRIVATE_KEY length: ${#TAURI_SIGNING_PRIVATE_KEY} chars"
           echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD: '${TAURI_SIGNING_PRIVATE_KEY_PASSWORD}'"
           echo ""
-          echo "TAURI_SIGNING_PRIVATE_KEY first line: $(echo \"$TAURI_SIGNING_PRIVATE_KEY\" | head -1)"
+          # R32: never echo any part of the key (first line included) — R9
+          # cleaned the decode step but missed this one.
           echo "TAURI_SIGNING_PRIVATE_KEY line count: $(echo \"$TAURI_SIGNING_PRIVATE_KEY\" | wc -l | tr -d ' ')"
           echo ""
           echo "=== tauri.conf.json ==="
@@ -892,6 +876,8 @@ jobs:
     name: Create Release
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout
@@ -996,14 +982,21 @@ jobs:
               Tauri 2.x 对所有 bundle 类型都会生成 .sig 文件
               """
               n = filename.lower()
-              # macOS
-              if '.app.tar.gz' in n or n.endswith('.dmg'):
+              # macOS: ONLY .app.tar.gz is a valid updater payload (Tauri v2
+              # cannot silently install a .dmg). Returning a key for .dmg
+              # made the sorted .sig loop let the dmg entry overwrite the
+              # app.tar.gz entry (dmg.sig sorts after app.tar.gz.sig), so
+              # every macOS auto-update pointed at an uninstallable payload.
+              if '.app.tar.gz' in n:
                   return 'darwin-aarch64' if 'arm64' in n else 'darwin-x86_64'
-              # Linux
-              if 'appimage.tar.gz' in n or n.endswith('.deb') or n.endswith('.rpm'):
+              # Linux: no updater support — deb/rpm/appimage entries are
+              # informational only; keep them out of the updater map.
+              if 'appimage.tar.gz' in n:
                   return 'linux-aarch64' if 'arm64' in n else 'linux-x86_64'
-              # Windows: .nsis.zip（旧格式）或 .exe（新格式）或 .msi
-              if 'nsis.zip' in n or n.endswith('.exe') or n.endswith('.msi'):
+              # Windows: NSIS .exe is the updater payload; .msi is not used
+              # for auto-update (and its .sig sorted after .exe.sig, silently
+              # overwriting the exe entry).
+              if 'nsis.zip' in n or n.endswith('.exe'):
                   return 'windows-aarch64' if 'arm64' in n else 'windows-x86_64'
               return None
 
@@ -1067,7 +1060,9 @@ jobs:
                   notes = f.read().strip()
               print(f'✅ Loaded release notes from {notes_file}')
           else:
-              notes = f'## 修复\n- 保存时同步尝试连接导致页面阻塞'
+              # R32: generic fallback — a stale version-specific changelog
+              # would mislead every user in the update dialog.
+              notes = '请查看 Release 页面了解本次更新内容。'
               print(f'⚠️  No release notes found at {notes_file}, using default')
 
           data = {

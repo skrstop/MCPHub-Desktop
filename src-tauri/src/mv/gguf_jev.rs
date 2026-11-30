@@ -293,6 +293,24 @@ impl JevModel {
 
     /// Returns (ids, slot positions of the " ->" tokens).
     fn render(&self, req: &DecisionRequest) -> Result<(Vec<u32>, Vec<usize>)> {
+        // Character caps before tokenization (parity with the modernbert /
+        // ggmlc / statim families): the Tauri command path bypasses
+        // parse_decision_tool_args, so a multi-MB state would otherwise pay
+        // full tokenize time+memory just to be rejected by the token limit.
+        const MAX_FIELD_CHARS: usize = 64 * 1024;
+        const MAX_TOTAL_CHARS: usize = 128 * 1024;
+        if req.question.chars().count() > MAX_FIELD_CHARS
+            || req.state.chars().count() > MAX_FIELD_CHARS
+            || req.options.iter().any(|o| o.chars().count() > MAX_FIELD_CHARS)
+            || req.question.chars().count()
+                + req.state.chars().count()
+                + req.options.iter().map(|o| o.chars().count()).sum::<usize>()
+                > MAX_TOTAL_CHARS
+        {
+            return Err(anyhow!(
+                "input too long: fields are limited to {MAX_FIELD_CHARS} chars, total to {MAX_TOTAL_CHARS}"
+            ));
+        }
         let enc = |s: &str| -> Result<Vec<u32>> {
             Ok(self
                 .tokenizer
@@ -545,7 +563,7 @@ impl JevModel {
         let index = probs
             .iter()
             .enumerate()
-            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
             .map(|(i, _)| i)
             .unwrap_or(0);
         Ok(DecisionOutput {
@@ -688,7 +706,7 @@ mod tests {
                 .fold(0.0f32, f32::max);
             println!("  max |Δscore| = {max_diff:.4}, argmax ours={} official={}",
                 out.index,
-                ref_probs[..opts.len()].iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).map(|(i, _)| i).unwrap());
+                ref_probs[..opts.len()].iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal)).map(|(i, _)| i).unwrap());
             assert!(max_diff < 0.35, "score deviation too large: {max_diff}");
         }
     }

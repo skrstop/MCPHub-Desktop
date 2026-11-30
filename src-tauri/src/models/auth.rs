@@ -17,6 +17,16 @@ pub struct AuthToken {
     pub role: String,
 }
 
+/// Login response: token fields flattened + the user's permission list, so
+/// the client can render menus without a follow-up get_current_user call.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginResponse {
+    #[serde(flatten)]
+    pub token: AuthToken,
+    pub permissions: Option<Vec<String>>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Claims {

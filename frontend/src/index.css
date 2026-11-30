@@ -94,6 +94,25 @@
   text-overflow: ellipsis;
 }
 .hub-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--hub-ink-3); flex-shrink: 0; }
+.hub-skeleton {
+  border-radius: 5px;
+  background: linear-gradient(90deg, var(--hub-bg-2) 20%, var(--hub-line) 45%, var(--hub-bg-2) 70%);
+  background-size: 220% 100%;
+  animation: hub-skeleton-shimmer 1.6s ease-in-out infinite;
+}
+@keyframes hub-skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -20% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hub-skeleton {
+    animation: none;
+  }
+}
 .hub-status.ok    { color: oklch(0.4 0.13 145); }
 .hub-status.ok    .hub-dot { background: var(--hub-ok); box-shadow: 0 0 0 3px oklch(0.66 0.15 145 / 0.15); }
 .hub-status.warn  { color: oklch(0.45 0.13 80); }

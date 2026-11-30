@@ -26,16 +26,11 @@ const TemplateImportForm: React.FC<TemplateImportFormProps> = ({ onSuccess, onCa
 
     const reader = new FileReader();
     reader.onload = (event) => {
-      try {
-        const parsed = JSON.parse(event.target?.result as string);
-        if (!parsed.version || !parsed.name || !parsed.servers || !parsed.groups) {
-          setError(t('template.invalidFormat'));
-          return;
-        }
-        setTemplate(parsed as ConfigTemplate);
-      } catch {
-        setError(t('template.parseError'));
-      }
+      // R39: file path must apply the same validation/normalization as the
+      // paste path (R18 was paste-only) — a hand-written/legacy template file
+      // with a non-array `groups` or missing `requiredEnvVars` crashed the
+      // preview with a TypeError.
+      handlePaste(String(event.target?.result ?? ''));
     };
     reader.readAsText(file);
   };
@@ -49,10 +44,21 @@ const TemplateImportForm: React.FC<TemplateImportFormProps> = ({ onSuccess, onCa
 
     try {
       const parsed = JSON.parse(input.trim());
-      if (!parsed.version || !parsed.name || !parsed.servers || !parsed.groups) {
+      if (
+        !parsed.version ||
+        !parsed.name ||
+        !parsed.servers ||
+        !Array.isArray(parsed.groups) ||
+        // R18: the preview dereferences requiredEnvVars.length / groups.map —
+        // a hand-written or legacy template without them crashed the whole
+        // dialog (TypeError on undefined / non-array).
+        (parsed.requiredEnvVars !== undefined && !Array.isArray(parsed.requiredEnvVars))
+      ) {
         setError(t('template.invalidFormat'));
         return;
       }
+      if (!Array.isArray(parsed.requiredEnvVars)) parsed.requiredEnvVars = [];
+      if (!parsed.createdAt) parsed.createdAt = new Date().toISOString();
       setTemplate(parsed as ConfigTemplate);
     } catch {
       setError(t('template.parseError'));

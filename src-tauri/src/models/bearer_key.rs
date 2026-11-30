@@ -17,6 +17,16 @@ pub struct BearerKey {
     pub excluded_groups: Vec<String>,
     pub excluded_servers: Vec<String>,
     pub created_at: String,
+    /// Optional expiry timestamp (ISO-8601 UTC). `None` = never expires.
+    /// Origin #1580 parity. Expired keys fail bearer auth (fail-closed on a
+    /// corrupted non-empty value).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+    /// Isolated last-used timestamp (ISO-8601 UTC), stored in the separate
+    /// `bearer_key_usage` table so usage writes never race key edits/resets
+    /// (origin #1580 parity). `None` = never used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<String>,
 }
 
 /// Payload for creating or updating a bearer key.
@@ -36,6 +46,58 @@ pub struct BearerKeyPayload {
     pub excluded_groups: Vec<String>,
     #[serde(default)]
     pub excluded_servers: Vec<String>,
+    /// Expiry input (origin #1580 `parseBearerKeyExpiryInput` parity):
+    /// - `None` (field absent): keep the existing expiry on update / no
+    ///   expiry on create.
+    /// - `Some(None)` (explicit null): clear the expiry.
+    /// - `Some(Some(days))`: set expiry to now + days (validated range).
+    /// R34: `double_option` is REQUIRED — serde's default `Option<Option<T>>`
+    /// deserialization maps JSON `null` to the outer `None`, making "clear"
+    /// indistinguishable from "absent" (the UI Clear button was a silent
+    /// no-op on both JSON paths: Tauri invoke + REST).
+    #[serde(default, deserialize_with = "double_option")]
+    pub expires_in_days: Option<Option<i64>>,
+}
+
+/// R34: serde helper — absent field → outer `None` (via `default`), explicit
+/// `null` → `Some(None)`, value → `Some(Some(v))`.
+fn double_option<'de, T, D>(de: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: serde::Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(Option::<T>::deserialize(de)?))
+}
+
+/// Minimum expiry horizon in days (origin #1580).
+pub const BEARER_KEY_MIN_EXPIRES_IN_DAYS: i64 = 1;
+/// Maximum expiry horizon in days (origin #1580).
+pub const BEARER_KEY_MAX_EXPIRES_IN_DAYS: i64 = 3650;
+
+/// Resolve an `expiresInDays` input into an ISO-8601 UTC expiry timestamp
+/// (origin #1580 parity). Returns `Err` when the day count is out of range.
+pub fn resolve_expires_at(days: i64, now: chrono::DateTime<chrono::Utc>) -> Result<String, String> {
+    if !(BEARER_KEY_MIN_EXPIRES_IN_DAYS..=BEARER_KEY_MAX_EXPIRES_IN_DAYS).contains(&days) {
+        return Err(format!(
+            "expiresInDays must be an integer between {} and {}",
+            BEARER_KEY_MIN_EXPIRES_IN_DAYS, BEARER_KEY_MAX_EXPIRES_IN_DAYS
+        ));
+    }
+    Ok((now + chrono::Duration::days(days))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+}
+
+/// True when the key has an expiry timestamp and `now` is at or past it.
+/// Keys without `expiresAt` never expire; a corrupted non-empty expiry
+/// string fails closed (origin #1580 `isBearerKeyExpired` parity).
+pub fn is_expired(key: &BearerKey, now: chrono::DateTime<chrono::Utc>) -> bool {
+    match &key.expires_at {
+        None => false,
+        Some(raw) => match chrono::DateTime::parse_from_rfc3339(raw) {
+            Ok(ts) => now >= ts.with_timezone(&chrono::Utc),
+            Err(_) => true,
+        },
+    }
 }
 
 fn default_enabled() -> bool {
@@ -44,4 +106,34 @@ fn default_enabled() -> bool {
 
 fn default_access_type() -> String {
     "all".to_string()
+}
+
+#[cfg(test)]
+mod r34_double_option_tests {
+    use super::*;
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Wrapper {
+        #[serde(default, deserialize_with = "double_option")]
+        expires_in_days: Option<Option<i64>>,
+    }
+
+    #[test]
+    fn absent_field_means_keep() {
+        let w: Wrapper = serde_json::from_str("{}").unwrap();
+        assert_eq!(w.expires_in_days, None);
+    }
+
+    #[test]
+    fn explicit_null_means_clear() {
+        let w: Wrapper = serde_json::from_str(r#"{"expiresInDays": null}"#).unwrap();
+        assert_eq!(w.expires_in_days, Some(None));
+    }
+
+    #[test]
+    fn value_means_set() {
+        let w: Wrapper = serde_json::from_str(r#"{"expiresInDays": 30}"#).unwrap();
+        assert_eq!(w.expires_in_days, Some(Some(30)));
+    }
 }

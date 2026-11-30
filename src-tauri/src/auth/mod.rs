@@ -110,6 +110,11 @@ pub async fn verify_token_fresh(token: &str) -> Result<Claims> {
     if !constant_time_eq(&claims.session_version, &expected) {
         return Err(anyhow!("Token is not valid"));
     }
+    // Suspended users: existing tokens stop verifying immediately (origin
+    // #1588 parity — no grace window).
+    if user.suspended {
+        return Err(anyhow!("Account is suspended"));
+    }
     Ok(claims)
 }
 
@@ -164,6 +169,7 @@ mod tests {
             username: username.clone(),
             password: "correct horse".to_string(),
             role: Some(crate::models::user::UserRole::Admin),
+            permissions: None,
         })
         .await
         .unwrap();
@@ -184,6 +190,55 @@ mod tests {
             .await
             .unwrap();
         assert!(verify_token_fresh(&token.token).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn fresh_verify_rejects_suspended_users() {
+        crate::db::ensure_test_pool().await;
+        let username = format!("sv_susp_{}", uuid::Uuid::new_v4().simple());
+        crate::services::user_service::create(&crate::models::user::UserPayload {
+            username: username.clone(),
+            password: "correct horse".to_string(),
+            role: Some(crate::models::user::UserRole::User),
+            permissions: None,
+        })
+        .await
+        .unwrap();
+        let user = crate::services::user_service::find_by_username(&username)
+            .await
+            .unwrap()
+            .unwrap();
+        let token = issue_token(&user.id, &user.username, "user", &user.password_hash).unwrap();
+        assert!(verify_token_fresh(&token.token).await.is_ok());
+        // Suspend → existing token stops verifying immediately.
+        crate::services::user_service::set_suspended("admin", &username, true)
+            .await
+            .unwrap();
+        assert!(verify_token_fresh(&token.token).await.is_err());
+        // Unsuspend → reversible: the same token verifies again.
+        crate::services::user_service::set_suspended("admin", &username, false)
+            .await
+            .unwrap();
+        assert!(verify_token_fresh(&token.token).await.is_ok());
+        crate::services::user_service::delete_by_username(&username)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn suspend_guards_self_and_last_admin() {
+        crate::db::ensure_test_pool().await;
+        // Self-suspension is always rejected.
+        let err = crate::services::user_service::set_suspended("admin", "admin", true).await;
+        assert!(err.is_err(), "suspending self must be rejected");
+        // Unknown user is rejected (not silently ok).
+        let err = crate::services::user_service::set_suspended(
+            "admin",
+            "no_such_user_xyz",
+            true,
+        )
+        .await;
+        assert!(err.is_err());
     }
 
     #[test]

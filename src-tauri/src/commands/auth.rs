@@ -1,7 +1,7 @@
 use crate::{
     auth as auth_util,
     models::{
-        auth::{AuthToken, LoginRequest},
+        auth::{AuthToken, LoginRequest, LoginResponse},
         user::{UserInfo, UserRole},
     },
     services::{config_service, user_service},
@@ -40,12 +40,35 @@ pub(crate) async fn is_skip_auth_enabled() -> bool {
     }
 }
 
+/// Multi-user mode: when off (default), only the fixed admin account can log
+/// in — the login page keeps a readonly username and any crafted IPC call
+/// naming another user is redirected to "admin" here.
+pub(crate) async fn is_multi_user_enabled() -> bool {
+    match config_service::get_strict().await {
+        Ok(c) => c
+            .get("routing")
+            .and_then(|r| r.get("multiUser"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        Err(e) => {
+            log::warn!("[auth] multiUser config read failed ({e}); failing closed (multiUser=false)");
+            false
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn login(
     request: LoginRequest,
     session: State<'_, SessionState>,
-) -> Result<AuthToken, String> {
-    let user = match user_service::find_by_username(&request.username).await {
+) -> Result<LoginResponse, String> {
+    // Single-user mode pins the username to the fixed admin account.
+    let username = if is_multi_user_enabled().await {
+        request.username
+    } else {
+        "admin".to_string()
+    };
+    let user = match user_service::find_by_username(&username).await {
         Ok(Some(u)) => Some(u),
         Ok(None) => None,
         Err(e) => return Err(e.to_string()),
@@ -75,6 +98,12 @@ pub async fn login(
         return Err("Invalid username or password".to_string());
     };
 
+    // Suspended accounts are rejected after credential verification so the
+    // error is unambiguous (and the timing profile stays uniform).
+    if user.suspended {
+        return Err("Account is suspended".to_string());
+    }
+
     let role_str = match user.role {
         crate::models::user::UserRole::Admin => "admin",
         crate::models::user::UserRole::User => "user",
@@ -87,7 +116,12 @@ pub async fn login(
     let mut guard = session.0.lock().await;
     *guard = Some(token.clone());
 
-    Ok(token)
+    // Return the permission list alongside the token so the frontend never
+    // has to rely on a second get_current_user round-trip to render menus.
+    Ok(LoginResponse {
+        token,
+        permissions: user.permissions,
+    })
 }
 
 // Logout user
@@ -129,6 +163,8 @@ pub async fn get_current_user(session: State<'_, SessionState>) -> Result<Option
                 id: "guest".to_string(),
                 username: "guest".to_string(),
                 role: UserRole::Guest,
+                suspended: false,
+                permissions: None,
                 created_at: chrono::Utc::now().to_rfc3339(),
             }));
         }

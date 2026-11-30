@@ -21,6 +21,7 @@ import SmartSearchDialog from '@/components/SmartSearchDialog';
 import SmartRoutingSettingsDialog from '@/components/SmartRoutingSettingsDialog';
 import { buildSmartSearchScopes } from '@/utils/smartSearchScope';
 import { isTauri } from '@/utils/tauriClient';
+import { useDomainAccess } from '@/utils/domainAccess';
 import { useCostData } from '@/hooks/useCostData';
 import { serverCostRevision } from '@/utils/costRevision';
 import { selectServerPage, getServerFilterCounts, filterServers, type ServerFilter } from '@/utils/serverFilters';
@@ -65,6 +66,7 @@ const ServersPage: React.FC = () => {
   const { serverCosts } = useCostData(costRevision);
   const { smartRoutingConfig, updateSmartRoutingConfigBatch, nameSeparator, settingsLoaded } = useSettings();
   const { auth } = useAuth();
+  const { canWrite: canWriteServers } = useDomainAccess('servers.manage');
   useToolBaselines(
     allServers,
     nameSeparator,
@@ -195,6 +197,10 @@ const ServersPage: React.FC = () => {
         if (id !== serverReqId.current) return;
         setServerPageItems([]);
         setServerPageTotal(0);
+        // R20: a silent catch here showed an empty "no servers" list that
+        // contradicted the real state — surface the failure like the other
+        // error paths in this page do.
+        showToast(t('errors.failedToSearchServers') || 'Search failed', 'error');
       }
     }, 250);
     return () => clearTimeout(timer);
@@ -357,12 +363,16 @@ const ServersPage: React.FC = () => {
           <button className="hub-btn" onClick={() => navigate('/market')}>
             <Plus size={13} /> {t('nav.market')}
           </button>
-          <button className="hub-btn" onClick={() => setShowJsonImport(true)}>
-            <FileCode size={13} /> {t('jsonImport.button')}
-          </button>
-          <button className="hub-btn" onClick={() => setShowMcpbUpload(true)}>
-            <Upload size={13} /> {t('mcpb.upload')}
-          </button>
+          {canWriteServers && (
+            <button className="hub-btn" onClick={() => setShowJsonImport(true)}>
+              <FileCode size={13} /> {t('jsonImport.button')}
+            </button>
+          )}
+          {canWriteServers && (
+            <button className="hub-btn" onClick={() => setShowMcpbUpload(true)}>
+              <Upload size={13} /> {t('mcpb.upload')}
+            </button>
+          )}
           <button
             className="hub-btn"
             onClick={handleRefresh}
@@ -372,11 +382,13 @@ const ServersPage: React.FC = () => {
             <RefreshCw size={13} className={isRefreshing ? 'animate-spin' : ''} />
             {t('common.refresh')}
           </button>
-          <AddServerForm
-            onAdd={handleServerAdd}
-            duplicateSource={duplicateServer}
-            onDuplicateCancel={() => setDuplicateServer(null)}
-          />
+          {canWriteServers && (
+            <AddServerForm
+              onAdd={handleServerAdd}
+              duplicateSource={duplicateServer}
+              onDuplicateCancel={() => setDuplicateServer(null)}
+            />
+          )}
         </div>
       </div>
 

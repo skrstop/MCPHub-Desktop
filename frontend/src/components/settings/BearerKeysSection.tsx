@@ -11,6 +11,11 @@ import {
   getBearerKeyScopeFilterOptions,
   type BearerKeyScopeFilterValue,
 } from '@/utils/bearerKeyScopeFilter';
+import {
+  BEARER_KEY_MAX_EXPIRES_IN_DAYS,
+  BEARER_KEY_MIN_EXPIRES_IN_DAYS,
+  validateExpiresInDaysInput,
+} from '@/utils/bearerKeyExpiry';
 import type { BearerKey, User } from '@/types';
 import { SectionTitle } from '@/components/settings/SearchHighlight';
 
@@ -112,9 +117,15 @@ const BearerKeysSection: React.FC<BearerKeysSectionProps> = ({
   });
 
   const [newSelectedGroups, setNewSelectedGroups] = useState<string[]>([]);
+  // R46: in-flight guard — a double click on "Create Key" would otherwise
+  // POST twice and mint two identical credentials.
+  const [creatingKey, setCreatingKey] = useState(false);
   const [newSelectedServers, setNewSelectedServers] = useState<string[]>([]);
   const [newSelectedExcludedGroups, setNewSelectedExcludedGroups] = useState<string[]>([]);
   const [newSelectedExcludedServers, setNewSelectedExcludedServers] = useState<string[]>([]);
+  // Origin #1580: create-form expiry preset. 'custom' reveals a day-count input.
+  const [newExpiryPreset, setNewExpiryPreset] = useState<'none' | '7' | '30' | '90' | '365' | 'custom'>('none');
+  const [newExpiryDaysInput, setNewExpiryDaysInput] = useState('30');
 
   // Reset selected arrays when accessType changes
   useEffect(() => {
@@ -134,6 +145,7 @@ const BearerKeysSection: React.FC<BearerKeysSectionProps> = ({
   }, [newBearerKey.accessType]);
 
   const handleCreateBearerKey = async () => {
+    if (creatingKey) return;
     if (!newBearerKey.name) {
       showToast(t('settings.bearerKeyNameRequired') || 'Name is required', 'error');
       return;
@@ -174,10 +186,25 @@ const BearerKeysSection: React.FC<BearerKeysSectionProps> = ({
       return;
     }
 
+    const expiryDays = (() => {
+      if (newExpiryPreset === 'none') return undefined;
+      if (newExpiryPreset !== 'custom') return Number(newExpiryPreset);
+      const parsed = validateExpiresInDaysInput(newExpiryDaysInput);
+      if (parsed === null || Number.isNaN(parsed)) {
+        showToast(t('settings.bearerKeyInvalidExpiresInDays'), 'error');
+        return Number.NaN;
+      }
+      return parsed;
+    })();
+    if (Number.isNaN(expiryDays)) return;
+
+    setCreatingKey(true);
+    try {
     const created = await createBearerKey({
       name: newBearerKey.name,
       enabled: newBearerKey.enabled,
       accessType: newBearerKey.accessType,
+      ...(expiryDays !== undefined ? { expiresInDays: expiryDays } : {}),
       allowedGroups:
         (newBearerKey.accessType === 'groups' || newBearerKey.accessType === 'custom') &&
         newSelectedGroups.length > 0
@@ -216,7 +243,12 @@ const BearerKeysSection: React.FC<BearerKeysSectionProps> = ({
     setNewSelectedServers([]);
     setNewSelectedExcludedGroups([]);
     setNewSelectedExcludedServers([]);
+    setNewExpiryPreset('none');
+    setNewExpiryDaysInput('30');
     await refreshBearerKeys();
+    } finally {
+      setCreatingKey(false);
+    }
   };
 
   const handleSaveExistingBearerKey = async (
@@ -229,6 +261,7 @@ const BearerKeysSection: React.FC<BearerKeysSectionProps> = ({
       allowedServers: string;
       excludedGroups: string;
       excludedServers: string;
+      expiresInDays?: number | null;
     },
   ) => {
     // Propagate failure: BearerKeyRow only closes the editor on success —
@@ -241,6 +274,7 @@ const BearerKeysSection: React.FC<BearerKeysSectionProps> = ({
       allowedServers: parseCommaSeparated(payload.allowedServers),
       excludedGroups: parseCommaSeparated(payload.excludedGroups),
       excludedServers: parseCommaSeparated(payload.excludedServers),
+      ...(payload.expiresInDays !== undefined ? { expiresInDays: payload.expiresInDays } : {}),
     } as any);
     if (ok === null) {
       throw new Error(t('errors.failedToUpdateBearerKey') || 'Failed to update bearer key');
@@ -416,6 +450,18 @@ const BearerKeysSection: React.FC<BearerKeysSectionProps> = ({
                           className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"
                         >
                           {t('settings.bearerKeyAccessType') || 'Access Scope'}
+                        </th>
+                        <th
+                          scope="col"
+                          className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"
+                        >
+                          {t('settings.bearerKeyExpiration') || 'Expiration'}
+                        </th>
+                        <th
+                          scope="col"
+                          className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"
+                        >
+                          {t('settings.bearerKeyLastUsed') || 'Last Used'}
                         </th>
                         <th
                           scope="col"
@@ -631,6 +677,44 @@ const BearerKeysSection: React.FC<BearerKeysSectionProps> = ({
                         </>
                       )}
 
+                      <div className="w-44">
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                          {t('settings.bearerKeyExpiration')}
+                        </label>
+                        <SimpleSelect
+                          className="w-full"
+                          ariaLabel={t('settings.bearerKeyExpiration') || 'Expiration'}
+                          value={newExpiryPreset}
+                          onChange={(v) => setNewExpiryPreset(v as typeof newExpiryPreset)}
+                          disabled={loading}
+                          options={[
+                            { value: 'none', label: t('settings.bearerKeyExpirationNever') || 'Never expires' },
+                            { value: '7', label: t('settings.bearerKeyExpirationDays', { count: 7 }) },
+                            { value: '30', label: t('settings.bearerKeyExpirationDays', { count: 30 }) },
+                            { value: '90', label: t('settings.bearerKeyExpirationDays', { count: 90 }) },
+                            { value: '365', label: t('settings.bearerKeyExpirationDays', { count: 365 }) },
+                            { value: 'custom', label: t('settings.bearerKeyExpirationCustom') || 'Custom…' },
+                          ]}
+                        />
+                      </div>
+                      {newExpiryPreset === 'custom' && (
+                        <div className="w-32">
+                          <label className="block text-sm font-medium text-gray-700 mb-1">
+                            {t('settings.bearerKeyExpirationDaysLabel')}
+                          </label>
+                          <input
+                            type="number"
+                            min={BEARER_KEY_MIN_EXPIRES_IN_DAYS}
+                            max={BEARER_KEY_MAX_EXPIRES_IN_DAYS}
+                            step={1}
+                            className="block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
+                            value={newExpiryDaysInput}
+                            onChange={(e) => setNewExpiryDaysInput(e.target.value)}
+                            disabled={loading}
+                          />
+                        </div>
+                      )}
+
                       <div className="flex justify-end gap-2">
                         <button
                           type="button"
@@ -642,7 +726,7 @@ const BearerKeysSection: React.FC<BearerKeysSectionProps> = ({
                         <button
                           type="button"
                           onClick={handleCreateBearerKey}
-                          disabled={loading}
+                          disabled={loading || creatingKey}
                           className="hub-btn primary"
                         >
                           {t('settings.addBearerKeyButton') || 'Create Key'}

@@ -47,6 +47,7 @@ export interface PublicConfigResponse {
   success: boolean;
   data?: {
     skipAuth?: boolean;
+    multiUser?: boolean;
     permissions?: any;
     dashboardName?: string;
   };
@@ -66,6 +67,7 @@ export interface SystemConfigResponse {
  */
 export const getPublicConfig = async (): Promise<{
   skipAuth: boolean;
+  multiUser?: boolean;
   permissions?: any;
   dashboardName?: string;
 }> => {
@@ -74,14 +76,15 @@ export const getPublicConfig = async (): Promise<{
     if (data.success) {
       return {
         skipAuth: data.data?.skipAuth === true,
+        multiUser: data.data?.multiUser === true,
         permissions: data.data?.permissions || {},
         dashboardName: data.data?.dashboardName,
       };
     }
-    return { skipAuth: true }; // Default to skipAuth for desktop
+    return { skipAuth: true, multiUser: false }; // Default to skipAuth for desktop
   } catch (error) {
     console.debug('Failed to get public config:', error);
-    return { skipAuth: true }; // Default to skipAuth for desktop
+    return { skipAuth: true, multiUser: false }; // Default to skipAuth for desktop
   }
 };
 

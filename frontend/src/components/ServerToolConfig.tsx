@@ -10,6 +10,8 @@ import { getToolDescriptionInfo } from '@/utils/toolDescription';
 
 /** Smart Routing meta tools — never shareable into groups (exclusive to $smart). */
 const SMART_META_TOOLS = ['smart_route_search', 'smart_route_describe', 'smart_route_call'];
+/** Code Mode entry points — same $smart exclusivity. */
+const CODE_MODE_TOOLS = ['smart_code_execute', 'smart_code_execute_read'];
 
 type CapabilityKey = 'tools' | 'prompts' | 'resources';
 
@@ -251,7 +253,7 @@ export const ServerToolConfig: React.FC<ServerToolConfigProps> = ({
         // never offered in the group tool-selection UI (backend filters them
         // from group scopes too, but hiding them here avoids confusing
         // snapshots in group config).
-        .filter((tool) => !SMART_META_TOOLS.includes(tool.name))
+        .filter((tool) => !SMART_META_TOOLS.includes(tool.name) && !CODE_MODE_TOOLS.includes(tool.name))
         .map((tool: Tool) => ({
           key: tool.name,
           value: normalizeNamedCapability(server.name, tool.name),

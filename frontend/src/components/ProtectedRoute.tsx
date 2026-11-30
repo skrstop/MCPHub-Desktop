@@ -1,7 +1,7 @@
 import React from 'react';
 import { Navigate, Outlet } from 'react-router-dom';
-import { useTranslation } from 'react-i18next';
 import { useAuth } from '../contexts/AuthContext';
+import AppLoading from './ui/AppLoading';
 import type { NavigationUser } from '../utils/navigationPermissions';
 
 interface ProtectedRouteProps {
@@ -15,15 +15,10 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({
   canAccess,
   unauthorizedRedirectPath = '/',
 }) => {
-  const { t } = useTranslation();
   const { auth } = useAuth();
 
   if (auth.loading) {
-    return (
-      <div className="flex items-center justify-center h-screen text-gray-900 dark:text-white">
-        {t('app.loading')}
-      </div>
-    );
+    return <AppLoading fullScreen />;
   }
 
   if (!auth.isAuthenticated) {

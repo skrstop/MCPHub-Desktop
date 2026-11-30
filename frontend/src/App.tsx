@@ -1,5 +1,6 @@
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Route, Routes, Navigate, useParams } from 'react-router-dom';
+import i18n from './i18n';
 import { AuthProvider } from './contexts/AuthContext';
 import { ToastProvider } from './contexts/ToastContext';
 import { ThemeProvider } from './contexts/ThemeContext';
@@ -12,6 +13,7 @@ import { RagDataProvider } from './hooks/useRagData';
 import { SkillDataProvider } from './hooks/useSkillData';
 import MainLayout from './layouts/MainLayout';
 import ProtectedRoute from './components/ProtectedRoute';
+import AppLoading from './components/ui/AppLoading';
 import { HttpServerStatusProvider } from './components/HttpServerStatusListener';
 import { UpdateCheckProvider } from './contexts/UpdateCheckContext';
 import {
@@ -39,7 +41,7 @@ class AppErrorBoundary extends React.Component<
     if (this.state.hasError) {
       return (
         <div style={{ padding: 32, color: '#fff', background: '#111827', minHeight: '100vh' }}>
-          <h2>Something went wrong</h2>
+          <h2>{i18n.t('common.somethingWentWrong')}</h2>
           <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12, opacity: 0.7 }}>
             {String(this.state.error)}
           </pre>
@@ -74,11 +76,7 @@ const CloudRedirect: React.FC = () => {
   return <Navigate to={`/market/${serverName}`} replace />;
 };
 
-const RouteFallback: React.FC = () => (
-  <div className="flex min-h-screen items-center justify-center text-sm text-gray-500">
-    Loading...
-  </div>
-);
+const RouteFallback: React.FC = () => <AppLoading fullScreen />;
 
 function App() {
   const basename = getBasePath();

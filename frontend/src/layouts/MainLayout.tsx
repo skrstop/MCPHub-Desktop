@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router-dom';
 import Header from '@/components/layout/Header';
 import Sidebar from '@/components/layout/Sidebar';
 import Content from '@/components/layout/Content';
+import AppLoading from '@/components/ui/AppLoading';
 import { EmbeddingSyncProvider } from '@/contexts/EmbeddingSyncContext';
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'mcphub_sidebar_collapsed';
@@ -19,14 +20,7 @@ const readInitialCollapsed = (): boolean => {
   }
 };
 
-const PageFallback: React.FC = () => (
-  <div
-    className="flex h-full min-h-[240px] items-center justify-center text-sm"
-    style={{ color: 'var(--hub-ink-3)' }}
-  >
-    Loading...
-  </div>
-);
+const PageFallback: React.FC = () => <AppLoading />;
 
 const MainLayout: React.FC = () => {
   const location = useLocation();

@@ -30,23 +30,23 @@ describe('getPublicConfig', () => {
     });
     const out = await getPublicConfig();
     expect(mockedGet).toHaveBeenCalledWith('/public-config');
-    expect(out).toEqual({ skipAuth: true, permissions: { a: 1 }, dashboardName: 'Hub' });
+    expect(out).toEqual({ skipAuth: true, multiUser: false, permissions: { a: 1 }, dashboardName: 'Hub' });
   });
 
   it('coerces non-true skipAuth to false and defaults permissions to {}', async () => {
     mockedGet.mockResolvedValue({ success: true, data: { skipAuth: 'yes' } });
     const out = await getPublicConfig();
-    expect(out).toEqual({ skipAuth: false, permissions: {}, dashboardName: undefined });
+    expect(out).toEqual({ skipAuth: false, multiUser: false, permissions: {}, dashboardName: undefined });
   });
 
   it('defaults to skipAuth:true when the response is unsuccessful', async () => {
     mockedGet.mockResolvedValue({ success: false, message: 'nope' });
-    await expect(getPublicConfig()).resolves.toEqual({ skipAuth: true });
+    await expect(getPublicConfig()).resolves.toEqual({ skipAuth: true, multiUser: false });
   });
 
   it('defaults to skipAuth:true when the request throws', async () => {
     mockedGet.mockRejectedValue(new Error('offline'));
-    await expect(getPublicConfig()).resolves.toEqual({ skipAuth: true });
+    await expect(getPublicConfig()).resolves.toEqual({ skipAuth: true, multiUser: false });
   });
 });
 

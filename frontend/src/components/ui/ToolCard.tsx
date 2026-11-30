@@ -30,6 +30,8 @@ import { nextHiddenParams } from '@/utils/hiddenParams';
 
 /** Smart Routing meta tools (only exposed via /mcp/$smart). */
 const SMART_META_TOOLS = ['smart_route_search', 'smart_route_describe', 'smart_route_call'];
+/** Code Mode entry points (also $smart-only surfaces). */
+const CODE_MODE_TOOLS = ['smart_code_execute', 'smart_code_execute_read'];
 
 interface ToolCardProps {
   server: string;
@@ -134,14 +136,15 @@ const ToolCard = ({ tool, server, isNew = false, readOnly = false, onToggle, onD
       })
     : undefined;
 
-  // Generate a unique key for localStorage based on tool name and server
+  // Generate a unique key for sessionStorage based on tool name and server
+  // (R21: form values may be credentials — sessionStorage clears on close)
   const getStorageKey = useCallback(() => {
     return `mcphub_tool_form_${server ? `${server}_` : ''}${tool.name}`;
   }, [tool.name, server]);
 
-  // Clear form data from localStorage
+  // Clear form data from sessionStorage
   const clearStoredFormData = useCallback(() => {
-    localStorage.removeItem(getStorageKey());
+    sessionStorage.removeItem(getStorageKey());
   }, [getStorageKey]);
 
   const handleToggle = (enabled: boolean) => {
@@ -303,15 +306,37 @@ const ToolCard = ({ tool, server, isNew = false, readOnly = false, onToggle, onD
             {toolDisplayName}
           </span>
           {isNew && <span className="hub-tag accent">{t('tool.new')}</span>}
-          {/* Smart Routing meta tools: highlighted so users see they belong to
-              the $smart access point, not the server's own toolset. */}
-          {SMART_META_TOOLS.includes(toolDisplayName) && (
+          {/* Smart Routing meta tools + Code Mode entry points: highlighted so
+              users see they belong to the $smart access point, not the
+              server's own toolset. */}
+          {(SMART_META_TOOLS.includes(toolDisplayName) || CODE_MODE_TOOLS.includes(toolDisplayName)) && (
             <span
               className="hub-tag flex-shrink-0"
               style={{ background: 'var(--hub-accent-soft)', color: 'var(--hub-accent)' }}
               title={t('server.smartMetaTooltip')}
             >
               {t('server.smartBadge')}
+            </span>
+          )}
+          {/* Builtin capability tags: RAG and decision-support tools ride the
+              builtin "mcphub-desktop" server — label them so they don't look
+              like untagged strays next to the Smart badge. */}
+          {toolDisplayName.startsWith('rag_') && (
+            <span
+              className="hub-tag flex-shrink-0"
+              style={{ background: 'var(--hub-accent-soft)', color: 'var(--hub-accent)' }}
+              title={t('server.ragBadgeTooltip')}
+            >
+              {t('server.ragBadge')}
+            </span>
+          )}
+          {toolDisplayName.startsWith('decision_') && (
+            <span
+              className="hub-tag flex-shrink-0"
+              style={{ background: 'var(--hub-accent-soft)', color: 'var(--hub-accent)' }}
+              title={t('server.decisionBadgeTooltip')}
+            >
+              {t('server.decisionBadge')}
             </span>
           )}
           <button

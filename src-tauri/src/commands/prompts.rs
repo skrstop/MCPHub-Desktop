@@ -24,7 +24,7 @@ pub async fn create_builtin_prompt(
 ) -> Result<BuiltinPrompt, String> {
     // Write op: shared builtin prompts are exposed to every MCP client —
     // non-admin sessions must not create them (review round 8, 2026-10-04).
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "prompts.manage").await?;
     prompt_service::create(&payload)
         .await
         .map_err(|e| e.to_string())
@@ -36,7 +36,7 @@ pub async fn update_builtin_prompt(
     id: String,
     payload: BuiltinPromptPayload,
 ) -> Result<BuiltinPrompt, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "prompts.manage").await?;
     prompt_service::update(&id, &payload)
         .await
         .map_err(|e| e.to_string())?
@@ -48,7 +48,7 @@ pub async fn delete_builtin_prompt(
     session: State<'_, SessionState>,
     id: String,
 ) -> Result<bool, String> {
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "prompts.manage").await?;
     prompt_service::delete(&id)
         .await
         .map_err(|e| e.to_string())

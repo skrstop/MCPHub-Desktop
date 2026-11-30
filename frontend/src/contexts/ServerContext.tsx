@@ -98,31 +98,74 @@ export const ServerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   };
 
+  // R29: reconcile polled data against the previous list — reuse object
+  // identities for value-identical servers and skip setState entirely when
+  // nothing changed. Without this, every 3s poll shipped fresh object
+  // identities and re-rendered every (unmemoized-able) ServerCard.
+  const prevListsRef = useRef<{ paginated: Server[]; all: Server[] }>({ paginated: [], all: [] });
+  const prevPaginationRef = useRef<ServerListResponse['pagination'] | null>(null);
+
   const applyServerResponse = useCallback(
     (paginatedData: ServerListResponse | Server[], allData: ServerListResponse | Server[]) => {
+      const reconcile = (prev: Server[], next: Server[]): { list: Server[]; changed: boolean } => {
+        const prevByName = new Map(prev.map((s) => [s.name, s]));
+        let changed = prev.length !== next.length;
+        const list = next.map((s) => {
+          const p = prevByName.get(s.name);
+          if (p && JSON.stringify(p) === JSON.stringify(s)) return p;
+          changed = true;
+          return s;
+        });
+        return { list, changed };
+      };
+
+      let nextPaginated: Server[];
+      let paginatedChanged = true;
+      let paginationNext: ServerListResponse['pagination'] | null = null;
       if (
         paginatedData &&
         !Array.isArray(paginatedData) &&
         paginatedData.success &&
         Array.isArray(paginatedData.data)
       ) {
-        setServers(paginatedData.data);
-        setPagination(paginatedData.pagination ?? null);
+        const rec = reconcile(prevListsRef.current.paginated, paginatedData.data);
+        nextPaginated = rec.list;
+        paginatedChanged = rec.changed;
+        paginationNext = paginatedData.pagination ?? null;
       } else if (Array.isArray(paginatedData)) {
-        setServers(paginatedData);
-        setPagination(null);
+        const rec = reconcile(prevListsRef.current.paginated, paginatedData);
+        nextPaginated = rec.list;
+        paginatedChanged = rec.changed;
       } else {
         console.error('Invalid server data format', { paginatedData });
-        setServers([]);
-        setPagination(null);
+        nextPaginated = [];
       }
 
+      let nextAll: Server[];
+      let allChanged = true;
       if (allData && !Array.isArray(allData) && allData.success && Array.isArray(allData.data)) {
-        setAllServers(allData.data);
+        const rec = reconcile(prevListsRef.current.all, allData.data);
+        nextAll = rec.list;
+        allChanged = rec.changed;
       } else if (Array.isArray(allData)) {
-        setAllServers(allData);
+        const rec = reconcile(prevListsRef.current.all, allData);
+        nextAll = rec.list;
+        allChanged = rec.changed;
       } else {
-        setAllServers([]);
+        nextAll = [];
+      }
+
+      prevListsRef.current = { paginated: nextPaginated, all: nextAll };
+      const paginationChanged =
+        paginationNext !== null &&
+        JSON.stringify(paginationNext) !== JSON.stringify(prevPaginationRef.current);
+      prevPaginationRef.current = paginationNext;
+      if (paginatedChanged || (paginationNext !== null && paginationChanged)) {
+        setServers(nextPaginated);
+        setPagination(paginationNext);
+      }
+      if (allChanged) {
+        setAllServers(nextAll);
       }
     },
     [],

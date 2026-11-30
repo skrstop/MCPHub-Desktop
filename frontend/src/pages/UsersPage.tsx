@@ -5,13 +5,15 @@ import { useUserData } from '@/hooks/useUserData';
 import { useAuth } from '@/contexts/AuthContext';
 import AddUserForm from '@/components/AddUserForm';
 import EditUserForm from '@/components/EditUserForm';
-import { Edit3, Trash2, User as UserIcon, Plus, AlertCircle, X, RefreshCw } from 'lucide-react';
+import UserPermissionsDialog from '@/components/UserPermissionsDialog';
+import { mapUserError } from '@/utils/userErrors';
+import { Edit3, Trash2, User as UserIcon, Plus, AlertCircle, X, RefreshCw, Ban, CircleCheck, Shield } from 'lucide-react';
 import DeleteDialog from '@/components/ui/DeleteDialog';
 import { StatusDot } from '@/components/ui/StatusDot';
 
 const UsersPage: React.FC = () => {
   const { t } = useTranslation();
-  const { auth } = useAuth();
+  const { auth, reloadAuth } = useAuth();
   const currentUser = auth.user;
   const {
     users,
@@ -19,10 +21,12 @@ const UsersPage: React.FC = () => {
     error: userError,
     setError: setUserError,
     deleteUser,
+    setUserSuspended,
     triggerRefresh,
   } = useUserData();
 
   const [editingUser, setEditingUser] = useState<User | null>(null);
+  const [permUser, setPermUser] = useState<User | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
   const [userToDelete, setUserToDelete] = useState<string | null>(null);
 
@@ -112,7 +116,7 @@ const UsersPage: React.FC = () => {
         <div className="hub-card overflow-hidden">
           <div
             className="hub-row head hub-mono"
-            style={{ gridTemplateColumns: '1.6fr 1.2fr 100px 100px' }}
+            style={{ gridTemplateColumns: '1.6fr 1.2fr 100px 130px' }}
           >
             <div>{t('users.username')}</div>
             <div>{t('users.email')}</div>
@@ -125,7 +129,7 @@ const UsersPage: React.FC = () => {
               <div
                 key={user.username}
                 className="hub-row hover"
-                style={{ gridTemplateColumns: '1.6fr 1.2fr 100px 100px' }}
+                style={{ gridTemplateColumns: '1.6fr 1.2fr 100px 130px' }}
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <div
@@ -154,6 +158,14 @@ const UsersPage: React.FC = () => {
                       {t('users.currentUser')}
                     </span>
                   )}
+                  {user.suspended && (
+                    <span
+                      className="hub-tag"
+                      style={{ fontSize: 10, color: 'var(--hub-err)', borderColor: 'var(--hub-err)' }}
+                    >
+                      {t('users.suspendedTag')}
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-center min-w-0">
                   <span
@@ -170,6 +182,30 @@ const UsersPage: React.FC = () => {
                   />
                 </div>
                 <div className="flex justify-end gap-1">
+                  {!user.isAdmin && (
+                    <button
+                      onClick={() => setPermUser(user)}
+                      className="hub-icon-btn sm"
+                      title={t('users.perm.dialogTitle')}
+                    >
+                      <Shield size={13} />
+                    </button>
+                  )}
+                  {!isCurrentUser && (
+                    <button
+                      onClick={async () => {
+                        const result = await setUserSuspended(user.username, !user.suspended);
+                        if (!result?.success) {
+                          setUserError(mapUserError(result?.message, t) || t('users.suspendError'));
+                        }
+                      }}
+                      className="hub-icon-btn sm"
+                      title={user.suspended ? t('users.unsuspend') : t('users.suspend')}
+                      style={user.suspended ? { color: 'var(--hub-ok)' } : { color: 'var(--hub-warn)' }}
+                    >
+                      {user.suspended ? <CircleCheck size={13} /> : <Ban size={13} />}
+                    </button>
+                  )}
                   <button
                     onClick={() => setEditingUser(user)}
                     className="hub-icon-btn sm"
@@ -215,6 +251,19 @@ const UsersPage: React.FC = () => {
         />
       )}
 
+      {permUser && (
+        <UserPermissionsDialog
+          user={permUser}
+          onClose={() => setPermUser(null)}
+          onSaved={() => {
+            setPermUser(null);
+            triggerRefresh();
+            // 编辑的是当前登录用户自己 → 立即刷新档案，菜单显隐实时生效
+            if (permUser.username === currentUser?.username) void reloadAuth();
+          }}
+        />
+      )}
+
       <DeleteDialog
         isOpen={!!userToDelete}
         onClose={() => setUserToDelete(null)}
@@ -222,7 +271,7 @@ const UsersPage: React.FC = () => {
           if (userToDelete) {
             const result = await deleteUser(userToDelete);
             if (!result?.success) {
-              setUserError(result?.message || t('users.deleteError'));
+              setUserError(mapUserError(result?.message, t) || t('users.deleteError'));
             }
             setUserToDelete(null);
           }

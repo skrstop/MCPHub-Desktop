@@ -63,6 +63,27 @@ pub struct OpenapiTransport {
 }
 
 impl OpenapiTransport {
+    /// R25: shared allowedCidrs read for both SSRF-guarded hops (spec fetch
+    /// AND the spec-declared base_url — a public spec can otherwise declare
+    /// `servers: [{url: "http://169.254.169.254/..."}]` and turn the app
+    /// into an internal-network proxy).
+    async fn ssrf_allowed_cidrs() -> Vec<String> {
+        crate::services::config_service::get()
+            .await
+            .ok()
+            .and_then(|c| {
+                c.get("network")
+                    .and_then(|n| n.get("allowedCidrs"))
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                            .collect::<Vec<String>>()
+                    })
+            })
+            .unwrap_or_default()
+    }
+
     pub fn new(server_name: impl Into<String>, config: OpenApiConfig) -> Self {
         Self {
             config,
@@ -83,26 +104,19 @@ impl OpenapiTransport {
 
         if let Some(ref url) = self.config.spec_url {
             // Fetch spec from URL (bounded: 30s total + 32MB body cap).
-            log::info!("[{}] Fetching OpenAPI spec from URL: {}", self.server_name, url);
+            // R21: spec URLs commonly carry ?api_key=... — scrub userinfo
+            // before the message lands in app_log + FTS.
+            log::info!(
+                "[{}] Fetching OpenAPI spec from URL: {}",
+                self.server_name,
+                crate::rag::git::scrub_credentials(url)
+            );
             // SSRF guard (origin #1300/#1294 mirror): validate scheme + every
             // resolved IP against the internal-range blocklist, with
             // system_config.network.allowedCidrs carve-outs, then PIN the
             // validated IPs so a rebinding DNS answer between validation and
             // connect cannot bypass the check. Fail closed.
-            let allowed_cidrs: Vec<String> = crate::services::config_service::get()
-                .await
-                .ok()
-                .and_then(|c| {
-                    c.get("network")
-                        .and_then(|n| n.get("allowedCidrs"))
-                        .and_then(|v| v.as_array())
-                        .map(|a| {
-                            a.iter()
-                                .filter_map(|x| x.as_str().map(|s| s.to_string()))
-                                .collect::<Vec<String>>()
-                        })
-                })
-                .unwrap_or_default();
+            let allowed_cidrs = Self::ssrf_allowed_cidrs().await;
             let pinned = match crate::services::ssrf_guard::assert_safe_url(url, &allowed_cidrs)
                 .await
             {
@@ -165,7 +179,13 @@ impl OpenapiTransport {
             }
 
             let resp = req.send().await.map_err(|e| {
-                log::error!("[{}] Failed to fetch OpenAPI spec: {}", self.server_name, e);
+                // R25: reqwest error Display embeds the full URL — scrub
+                // before it lands in app_log + FTS.
+                log::error!(
+                    "[{}] Failed to fetch OpenAPI spec: {}",
+                    self.server_name,
+                    crate::rag::git::scrub_credentials(&e.to_string())
+                );
                 e
             })?;
 
@@ -174,7 +194,7 @@ impl OpenapiTransport {
             if !resp.status().is_success() {
                 return Err(anyhow!(
                     "Failed to fetch OpenAPI spec from {}: HTTP {}",
-                    url,
+                    crate::rag::git::scrub_credentials(url),
                     resp.status()
                 ));
             }
@@ -186,7 +206,7 @@ impl OpenapiTransport {
                 if len as usize > MAX_SPEC_BYTES {
                     return Err(anyhow!(
                         "OpenAPI spec from {} exceeds the {}MB size limit ({} bytes)",
-                        url,
+                        crate::rag::git::scrub_credentials(url),
                         MAX_SPEC_BYTES / (1024 * 1024),
                         len
                     ));
@@ -201,7 +221,7 @@ impl OpenapiTransport {
                 if body.len() + chunk.len() > MAX_SPEC_BYTES {
                     return Err(anyhow!(
                         "OpenAPI spec from {} exceeds the {}MB size limit (>{} bytes streamed)",
-                        url,
+                        crate::rag::git::scrub_credentials(url),
                         MAX_SPEC_BYTES / (1024 * 1024),
                         body.len() + chunk.len()
                     ));
@@ -307,7 +327,12 @@ impl OpenapiTransport {
     /// 1. OpenAPI 3.x: `servers[0].url`
     /// 2. Swagger 2.0: `schemes[0] + host + basePath`
     /// 3. Falls back to `http://localhost` if nothing found
-    fn extract_base_url(spec: &Value) -> Option<Url> {
+    /// R25: `spec_url` anchors relative server URLs (OpenAPI spec: relative
+    /// URLs resolve against the spec's own host) — the previous
+    /// `http://localhost` fallback sent every tool call at arbitrary local
+    /// ports. Unresolvable (inline schema + relative URL) → None → connect
+    /// fails closed with the "no base URL" error.
+    fn extract_base_url(spec: &Value, spec_url: Option<&str>) -> Option<Url> {
         // Strategy 1: OpenAPI 3.x servers array
         if let Some(servers) = spec.get("servers").and_then(|v| v.as_array()) {
             if let Some(first) = servers.first() {
@@ -328,10 +353,23 @@ impl OpenapiTransport {
                             }
                         }
 
-                        // Handle relative URLs (e.g. "/api/v1")
+                        // Handle relative URLs (e.g. "/api/v1"): resolve
+                        // against the spec source host (R25).
                         if resolved_url.starts_with('/') {
-                            return Url::parse("http://localhost").ok()
-                                .and_then(|mut u| { u.set_path(&resolved_url); Some(u) });
+                            let origin = spec_url
+                                .and_then(|u| Url::parse(u).ok())
+                                .and_then(|u| {
+                                    if u.host_str().is_some() {
+                                        Some(u)
+                                    } else {
+                                        None
+                                    }
+                                })?;
+                            let mut u = origin;
+                            u.set_path(&resolved_url);
+                            u.set_query(None);
+                            u.set_fragment(None);
+                            return Some(u);
                         }
                         if let Ok(parsed) = Url::parse(&resolved_url) {
                             return Some(parsed);
@@ -402,11 +440,27 @@ impl McpTransport for OpenapiTransport {
         crate::services::openapi_schema::normalize_spec_nullable(&mut spec_value);
 
         // 2. Extract base URL
-        let base_url = Self::extract_base_url(&spec_value)
+        let base_url = Self::extract_base_url(&spec_value, self.config.spec_url.as_deref())
             .ok_or_else(|| anyhow!(
                 "OpenAPI spec for '{}' has no base URL. Add one of:\n  - servers: [{{url: \"https://api.example.com\"}}]\n  - host + basePath (Swagger 2.0)\n  - x-base-url extension",
                 self.server_name
             ))?;
+        // R25: the spec-declared base_url drives EVERY outbound tool call —
+        // run it through the same SSRF guard as the spec fetch. A public
+        // spec declaring `servers: [{url: "http://169.254.169.254/..."}]`
+        // must not turn the app into an internal-network/IMDS proxy.
+        {
+            let allowed_cidrs = Self::ssrf_allowed_cidrs().await;
+            if let Err(reason) =
+                crate::services::ssrf_guard::assert_safe_url(base_url.as_str(), &allowed_cidrs)
+                    .await
+            {
+                return Err(anyhow!(
+                    "UNSAFE_URL: OpenAPI base_url '{}' blocked by SSRF guard ({reason}); configure system_config.network.allowedCidrs to allow internal ranges",
+                    base_url
+                ));
+            }
+        }
         log::info!("[{}] OpenAPI base_url: {}", self.server_name, base_url);
 
         // 3. Create the rmcp-openapi server with real outbound credentials:
@@ -599,7 +653,7 @@ mod tests {
                 }
             }]
         });
-        let url = OpenapiTransport::extract_base_url(&spec).expect("should resolve");
+        let url = OpenapiTransport::extract_base_url(&spec, None).expect("should resolve");
         assert_eq!(url.as_str(), "https://api.example.com/api/v1");
     }
 
@@ -608,17 +662,33 @@ mod tests {
         let spec = json!({
             "servers": [{ "url": "https://api.example.com/v2" }]
         });
-        let url = OpenapiTransport::extract_base_url(&spec).expect("should resolve");
+        let url = OpenapiTransport::extract_base_url(&spec, None).expect("should resolve");
         assert_eq!(url.as_str(), "https://api.example.com/v2");
     }
 
     #[test]
-    fn extract_base_url_handles_relative_server_url() {
+    fn extract_base_url_resolves_relative_against_spec_host() {
+        // R25: relative server URLs resolve against the spec source host
+        // (OpenAPI spec semantics), NOT http://localhost.
         let spec = json!({
             "servers": [{ "url": "/api/v1" }]
         });
-        let url = OpenapiTransport::extract_base_url(&spec).expect("should resolve");
-        assert_eq!(url.path(), "/api/v1");
+        let url = OpenapiTransport::extract_base_url(
+            &spec,
+            Some("https://specs.example.com/x/openapi.json"),
+        )
+        .expect("should resolve");
+        assert_eq!(url.as_str(), "https://specs.example.com/api/v1");
+    }
+
+    #[test]
+    fn extract_base_url_relative_without_spec_url_fails_closed() {
+        // R25: inline schema + relative server URL is unresolvable — no
+        // http://localhost fallback (local-port scan/interaction primitive).
+        let spec = json!({
+            "servers": [{ "url": "/api/v1" }]
+        });
+        assert!(OpenapiTransport::extract_base_url(&spec, None).is_none());
     }
 
     #[test]
@@ -628,7 +698,7 @@ mod tests {
             "basePath": "/v3",
             "schemes": ["https"]
         });
-        let url = OpenapiTransport::extract_base_url(&spec).expect("should resolve");
+        let url = OpenapiTransport::extract_base_url(&spec, None).expect("should resolve");
         assert_eq!(url.as_str(), "https://api.example.com/v3");
     }
 }

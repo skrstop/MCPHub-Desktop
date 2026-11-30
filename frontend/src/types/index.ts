@@ -675,6 +675,10 @@ export interface ServerConfig {
   type?: 'stdio' | 'sse' | 'streamable-http' | 'openapi' | 'builtin';
   description?: string;
   tags?: string[];
+  /** Optional link to the server's source repository (origin #1495). */
+  repositoryUrl?: string;
+  /** Optional link to the server's documentation (origin #1495). */
+  documentationUrl?: string;
   url?: string;
   command?: string;
   args?: string[];
@@ -849,6 +853,8 @@ export interface ServerFormData {
   name: string;
   description?: string;
   tags?: string[];
+  repositoryUrl?: string;
+  documentationUrl?: string;
   url: string;
   command: string;
   arguments: string;
@@ -959,6 +965,10 @@ export interface BearerKey {
   allowedServers?: string[];
   excludedGroups?: string[];
   excludedServers?: string[];
+  /** Optional expiry timestamp (ISO-8601 UTC). Absent = never expires (origin #1580). */
+  expiresAt?: string | null;
+  /** Isolated last-used timestamp (ISO-8601 UTC). Absent = never used (origin #1580). */
+  lastUsedAt?: string | null;
 }
 
 // Auth types
@@ -966,6 +976,8 @@ export interface IUser {
   username: string;
   isAdmin?: boolean;
   permissions?: string[];
+  /** 权限点勾选数组（多用户体系，如 ["dashboard","servers","rag"]）；admin 隐式全权。 */
+  domainPermissions?: string[];
 }
 
 // User management types
@@ -973,6 +985,9 @@ export interface User {
   username: string;
   isAdmin: boolean;
   email?: string;
+  suspended?: boolean;
+  /** 权限点勾选数组。 */
+  permissions?: string[];
 }
 
 export interface UserFormData {
@@ -980,12 +995,18 @@ export interface UserFormData {
   password: string;
   isAdmin: boolean;
   email?: string;
+  /** 权限点勾选数组；管理员忽略。 */
+  permissions?: string[];
 }
 
 export interface UserUpdateData {
   isAdmin?: boolean;
   newPassword?: string;
   email?: string;
+  /** 改名：新用户名（唯一即可；自改名会返回重签的会话 token）。 */
+  newUsername?: string;
+  /** 权限点勾选数组；管理员忽略（后端不落库）。 */
+  permissions?: string[];
 }
 
 export interface UserStats {
@@ -1000,6 +1021,8 @@ export interface AuthState {
   loading: boolean;
   error: string | null;
   skipAuth?: boolean;
+  /** Multi-user mode: login page shows an editable username field. */
+  multiUser?: boolean;
 }
 
 export interface LoginCredentials {

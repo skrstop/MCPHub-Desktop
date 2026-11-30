@@ -45,8 +45,13 @@ export const useCostData = (revision = '') => {
   // issues a fresh request (the dedupe would otherwise return the stale
   // promise of a request that started before the data changed).
   const refetchForce = useCallback(() => {
-    inFlight.current = loadCosts().finally(() => {
-      inFlight.current = null;
+    const p = loadCosts();
+    inFlight.current = p;
+    // R38: only clear the slot if THIS promise still owns it — a force
+    // refresh overwriting an older in-flight request must not let the old
+    // promise's finally null out the new one (duplicate request leak).
+    p.finally(() => {
+      if (inFlight.current === p) inFlight.current = null;
     });
     return inFlight.current;
   }, [loadCosts]);

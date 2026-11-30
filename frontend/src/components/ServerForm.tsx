@@ -7,6 +7,7 @@ import { getServerTagOptions, normalizeTags } from '../utils/serverTags';
 import { X } from 'lucide-react';
 import { Server, EnvVar, ServerFormData } from '@/types';
 import { buildServerPayload } from '../utils/serverFormPayload';
+import { getInitialMetadataLinks } from '../utils/serverMetadataLinks';
 import { isTauri } from '../utils/tauriClient';
 
 interface ServerFormProps {
@@ -100,6 +101,9 @@ const ServerForm = ({
     name: (initialData && initialData.name) || '',
     description: (initialData && initialData.config && initialData.config.description) || '',
     tags: normalizeTags(initialData?.config?.tags),
+    // The edit form submits the whole config, so a field that is not seeded
+    // here is cleared on an unrelated save (origin #1495 review).
+    ...getInitialMetadataLinks(initialData),
     url: (initialData && initialData.config && initialData.config.url) || '',
     command: (initialData && initialData.config && initialData.config.command) || '',
     arguments:
@@ -390,6 +394,46 @@ const ServerForm = ({
                 onChange={(tags) => setFormData((prev) => ({ ...prev, tags }))}
                 suggestions={tagSuggestions}
                 placeholder={t('server.tagsPlaceholder')}
+              />
+            </div>
+
+            <div className="md:col-span-1">
+              <label
+                className="block text-sm font-medium mb-1.5 text-[var(--hub-ink-2)]"
+                htmlFor="server-repository-url"
+              >
+                {t('server.repositoryUrl')}
+              </label>
+              <input
+                type="url"
+                name="repositoryUrl"
+                id="server-repository-url"
+                value={formData.repositoryUrl || ''}
+                onChange={(e) =>
+                  setFormData((prev) => ({ ...prev, repositoryUrl: e.target.value }))
+                }
+                className="w-full py-2 px-3 form-input"
+                placeholder={t('server.repositoryUrlPlaceholder')}
+              />
+            </div>
+
+            <div className="md:col-span-1">
+              <label
+                className="block text-sm font-medium mb-1.5 text-[var(--hub-ink-2)]"
+                htmlFor="server-documentation-url"
+              >
+                {t('server.documentationUrl')}
+              </label>
+              <input
+                type="url"
+                name="documentationUrl"
+                id="server-documentation-url"
+                value={formData.documentationUrl || ''}
+                onChange={(e) =>
+                  setFormData((prev) => ({ ...prev, documentationUrl: e.target.value }))
+                }
+                className="w-full py-2 px-3 form-input"
+                placeholder={t('server.documentationUrlPlaceholder')}
               />
             </div>
           </div>

@@ -427,9 +427,17 @@ pub fn resolve_command(command: &str, args: &[String]) -> (String, Vec<String>) 
         "python" | "python3" => {
             let active = get_active_python();
             if active != "system" {
-                // For a specific python version, fall through to bundled resolution below
+                // Specific version → look in the user-managed uv install dir
+                // (app data `python/`, where install_python_version puts
+                // `cpython-{ver}...` builds). Without this the bundled
+                // cpython below shadows the user's selection for direct
+                // `python`/`python3` servers (UV_PYTHON only affects `uv`).
+                if let Some(py) = find_user_python(&active) {
+                    return (normalize_path(&py), args.to_vec());
+                }
+                // Version dir not found → fall through to bundled resolution
             }
-            // "system" → fall through to bundled runtime (don't return bare name yet)
+            // "system" or version dir not found → fall through to bundled runtime
         }
         _ => {}
     }
@@ -756,8 +764,79 @@ fn uvx_exe() -> &'static str {
 }
 
 /// Find a Python binary inside the bundled uv Python install dir.
-fn find_bundled_python(rt: &Path) -> Option<PathBuf> {
-    let python_dir = uv_dir(rt).join("python");
+/// Resolve the user-selected Python version inside the user-managed uv
+/// install dir (`uv_python_install_dir()`, e.g. app data `python/`). uv
+/// installs `cpython-{X.Y.Z}-{platform}-{arch}-none/bin/python3`; the active
+/// version string is a `X.Y`/`X.Y.Z` prefix of that (e.g. "3.14" matches
+/// "cpython-3.14.1-..."). Highest matching patch wins. Returns None when the
+/// dir is absent or no build matches, so the caller falls back to the
+/// bundled runtime.
+pub fn find_user_python(active: &str) -> Option<PathBuf> {
+    let install_dir = uv_python_install_dir()?;
+    let bin_name = if cfg!(target_os = "windows") {
+        "python.exe"
+    } else {
+        "python3"
+    };
+    let mut best: Option<PathBuf> = None;
+    let mut best_name: Option<String> = None;
+    let entries = std::fs::read_dir(&install_dir).ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let rest = match name.strip_prefix("cpython-") {
+            Some(r) => r,
+            None => continue,
+        };
+        // Prefix match on the version part: "3.14" must match "3.14.1-..."
+        // but NOT "3.1..." — require the next char to be '.' (patch) or '-'
+        // (platform start for an exact X.Y build).
+        let ver_ok = rest == active
+            || (rest.starts_with(active)
+                && matches!(rest.as_bytes().get(active.len()), Some(b'.') | Some(b'-')));
+        if !ver_ok {
+            continue;
+        }
+        let candidate = if cfg!(target_os = "windows") {
+            entry.path().join(bin_name)
+        } else {
+            entry.path().join("bin").join(bin_name)
+        };
+        // R28: compare versions NUMERICALLY, not lexicographically —
+        // "cpython-3.14.9-…" > "cpython-3.14.10-…" as strings, which picked
+        // the OLDER patch whenever patch ≥ 10 was installed.
+        let candidate_ver = rest
+            .split(['-', '_'])
+            .next()
+            .and_then(parse_version_triple);
+        let best_ver = best_name.as_deref().and_then(|b| {
+            b.strip_prefix("cpython-")
+                .and_then(|r| r.split(['-', '_']).next())
+                .and_then(parse_version_triple)
+        });
+        let is_better = match (candidate_ver, best_ver) {
+            (Some(c), Some(b)) => c > b,
+            // Unparseable names fall back to string order (previous behavior).
+            _ => best_name.as_deref().is_none_or(|b: &str| name.as_str() > b),
+        };
+        if candidate.exists() && is_better {
+            best = Some(candidate);
+            best_name = Some(name);
+        }
+    }
+    best
+}
+
+/// R28: parse "X.Y" / "X.Y.Z" (trailing junk already split off) into a
+/// numeric tuple for correct ordering.
+fn parse_version_triple(s: &str) -> Option<(u64, u64, u64)> {
+    let mut it = s.split('.');
+    let major = it.next()?.parse().ok()?;
+    let minor = it.next()?.parse().ok()?;
+    let patch = it.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    Some((major, minor, patch))
+}
+
+fn find_bundled_python(rt: &Path) -> Option<PathBuf> {    let python_dir = uv_dir(rt).join("python");
     if !python_dir.exists() {
         return None;
     }
@@ -787,7 +866,7 @@ fn find_bundled_python(rt: &Path) -> Option<PathBuf> {
 }
 
 /// Returns an app-local cache subdirectory path (creates it if needed).
-fn app_local_dir(name: &str) -> Option<String> {
+pub fn app_local_dir(name: &str) -> Option<String> {
     // Use XDG_CACHE_HOME on Linux, ~/Library/Caches on macOS
     #[cfg(target_os = "macos")]
     let base = std::env::var("HOME")
@@ -887,4 +966,89 @@ fn app_cache_base() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     let base = std::env::var("LOCALAPPDATA").ok().map(PathBuf::from);
     base
+}
+
+#[cfg(test)]
+mod find_user_python_tests {
+    use super::*;
+
+    /// R5 regression: the user-selected version must resolve to the matching
+    /// cpython build in the user install dir — prefix match on the version
+    /// part only ("3.14" must not match "3.1..."), highest patch wins, and
+    /// non-matching builds are ignored.
+    #[test]
+    fn resolves_matching_build_and_ignores_prefix_collisions() {
+        let base = std::env::temp_dir().join(format!("mcphub-fup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mk = |dir: &str| {
+            let p = base.join(dir).join("bin");
+            std::fs::create_dir_all(&p).unwrap();
+            std::fs::write(p.join("python3"), "").unwrap();
+        };
+        mk("cpython-3.14.1-macos-aarch64-none");
+        mk("cpython-3.14.9-macos-aarch64-none");
+        mk("cpython-3.1.0-macos-aarch64-none");
+
+        // Point the install dir at the temp base for this process.
+        // uv_python_install_dir() derives from app_data_dir("python"); in
+        // tests we exercise the matching logic via a direct scan instead.
+        let scan = |active: &str| -> Option<String> {
+            let mut best: Option<String> = None;
+            for entry in std::fs::read_dir(&base).unwrap().flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let rest = match name.strip_prefix("cpython-") {
+                    Some(r) => r,
+                    None => continue,
+                };
+                let ver_ok = rest == active
+                    || (rest.starts_with(active)
+                        && matches!(rest.as_bytes().get(active.len()), Some(b'.') | Some(b'-')));
+                if !ver_ok {
+                    continue;
+                }
+                // R28: numeric comparison (mirrors find_user_python).
+                let cand_ver = rest.split(['-', '_']).next().and_then(parse_version_triple);
+                let best_ver = best.as_deref().and_then(|b| {
+                    b.strip_prefix("cpython-")
+                        .and_then(|r| r.split(['-', '_']).next())
+                        .and_then(parse_version_triple)
+                });
+                let is_better = match (cand_ver, best_ver) {
+                    (Some(c), Some(b)) => c > b,
+                    _ => best.as_deref().is_none_or(|b: &str| name.as_str() > b),
+                };
+                if is_better {
+                    best = Some(name);
+                }
+            }
+            best
+        };
+
+        // "3.14" matches both 3.14.x builds, highest patch wins.
+        assert_eq!(
+            scan("3.14").as_deref(),
+            Some("cpython-3.14.9-macos-aarch64-none")
+        );
+        // "3.14.1" matches exactly that build.
+        assert_eq!(
+            scan("3.14.1").as_deref(),
+            Some("cpython-3.14.1-macos-aarch64-none")
+        );
+        // "3.1" must NOT match "3.14.x" (prefix collision) — only 3.1.0.
+        assert_eq!(scan("3.1").as_deref(), Some("cpython-3.1.0-macos-aarch64-none"));
+        // No match → None (caller falls back to bundled).
+        assert_eq!(scan("3.13"), None);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// R28 regression: patch ≥ 10 must compare numerically — lexicographic
+    /// order picks 3.14.9 over 3.14.10 ("9" > "1").
+    #[test]
+    fn numeric_version_comparison_beats_lexicographic() {
+        assert!(parse_version_triple("3.14.10").unwrap() > parse_version_triple("3.14.9").unwrap());
+        assert!(parse_version_triple("3.10").unwrap() > parse_version_triple("3.9").unwrap());
+        assert_eq!(parse_version_triple("3.14").unwrap(), (3, 14, 0));
+        assert!(parse_version_triple("not-a-version").is_none());
+    }
 }

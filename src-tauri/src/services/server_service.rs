@@ -5,6 +5,7 @@ use crate::{
 use anyhow::{anyhow, Result};
 use sqlx::Row;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use uuid::Uuid;
 
 fn decode_server_type(s: &str) -> ServerType {
@@ -30,7 +31,7 @@ fn encode_server_type(t: &ServerType) -> &'static str {
 
 pub async fn list_all_enabled() -> Result<Vec<ServerConfig>> {
     let rows = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, enabled
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled
          FROM servers WHERE enabled = 1",
     )
     .fetch_all(db::pool())
@@ -40,7 +41,7 @@ pub async fn list_all_enabled() -> Result<Vec<ServerConfig>> {
 
 pub async fn list_all() -> Result<Vec<ServerConfig>> {
     let rows = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, enabled
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled
          FROM servers ORDER BY name",
     )
     .fetch_all(db::pool())
@@ -56,7 +57,7 @@ pub async fn search_configs(search_key: &str) -> Result<Vec<ServerConfig>> {
     let key = search_key.trim();
     if key.is_empty() {
         let rows = sqlx::query(
-            "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, enabled \
+            "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled \
              FROM servers ORDER BY name",
         )
         .fetch_all(db::pool())
@@ -78,7 +79,7 @@ pub async fn search_configs(search_key: &str) -> Result<Vec<ServerConfig>> {
             let counts: std::collections::HashMap<String, i64> =
                 weighted.into_iter().collect();
             let all = sqlx::query(
-                "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, enabled \
+                "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled \
                  FROM servers ORDER BY name",
             )
             .fetch_all(db::pool())
@@ -111,7 +112,7 @@ async fn like_search(key: &str) -> Result<Vec<ServerConfig>> {
             .replace('_', "\\_")
     );
     let rows = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, enabled \
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled \
          FROM servers \
          WHERE LOWER(name) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(description, '')) LIKE ? ESCAPE '\\' \
          OR LOWER(COALESCE(tags, '[]')) LIKE ? ESCAPE '\\' \
@@ -127,7 +128,7 @@ async fn like_search(key: &str) -> Result<Vec<ServerConfig>> {
 
 pub async fn get_by_name(name: &str) -> Result<Option<ServerConfig>> {
     let row = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, enabled
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled
          FROM servers WHERE name = ?",
     )
     .bind(name)
@@ -222,6 +223,21 @@ fn tags_normalized_json(cfg: &ServerConfig) -> Result<Option<Vec<String>>> {
     }
 }
 
+/// Validate the optional metadata links (origin #1495 parity): both must be
+/// absolute http(s) URLs within [`METADATA_URL_MAX_LENGTH`]. Purely
+/// informational fields, but a bad value is rejected on write so the stored
+/// row always round-trips cleanly.
+fn validate_metadata_links(cfg: &ServerConfig) -> Result<()> {
+    crate::models::server::normalize_metadata_url("repositoryUrl", cfg.repository_url.as_deref())
+        .map_err(anyhow::Error::msg)?;
+    crate::models::server::normalize_metadata_url(
+        "documentationUrl",
+        cfg.documentation_url.as_deref(),
+    )
+    .map_err(anyhow::Error::msg)?;
+    Ok(())
+}
+
 pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {
     // The name "RAG" is reserved for the builtin RAG server (see
     // rag::service::BUILTIN_SERVER_NAME). Reject custom servers using it so a
@@ -232,6 +248,7 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {
     validate_server_name(&cfg.name)?;
     validate_combination(cfg)?;
     validate_protocol_negotiation(cfg)?;
+    validate_metadata_links(cfg)?;
     let id = Uuid::new_v4().to_string();
     let args = cfg.args.as_ref().map(serde_json::to_string).transpose()?;
     let env = cfg.env.as_ref().map(serde_json::to_string).transpose()?;
@@ -263,8 +280,8 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {
 
     let mut tx = db::pool().begin().await?;
     sqlx::query(
-        "INSERT INTO servers (id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, enabled)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO servers (id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&cfg.name)
@@ -287,6 +304,8 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {
     .bind(&passthrough_headers)
     .bind(&oauth)
     .bind(&tags_json)
+    .bind(&cfg.repository_url)
+    .bind(&cfg.documentation_url)
     .bind(enabled)
     .execute(&mut *tx)
     .await
@@ -327,6 +346,7 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
     validate_server_name(&cfg.name)?;
     validate_combination(cfg)?;
     validate_protocol_negotiation(cfg)?;
+    validate_metadata_links(cfg)?;
     let args = cfg.args.as_ref().map(serde_json::to_string).transpose()?;
     let env = cfg.env.as_ref().map(serde_json::to_string).transpose()?;
     let headers = cfg.headers.as_ref().map(serde_json::to_string).transpose()?;
@@ -355,10 +375,13 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
 
     let fts_text = server_fts_text(&cfg.name, cfg.description.as_deref(), tags.as_deref());
 
+    // R27: connect-lock keys to forget after commit (rename path).
+    let mut forget_after_commit: Vec<String> = Vec::new();
+
     let mut tx = db::pool().begin().await?;
     let result = sqlx::query(
         "UPDATE servers SET name=?, server_type=?, description=?, command=?, args=?, env=?, url=?,
-         headers=?, options=?, openapi=?, per_session_client=?, start_on_demand=?, idle_timeout_ms=?, proxy=?, enable_keep_alive=?, keep_alive_interval=?, protocol_negotiation=?, passthrough_headers=?, oauth=?, tags=?, enabled=?, updated_at=datetime('now') WHERE name=?",
+         headers=?, options=?, openapi=?, per_session_client=?, start_on_demand=?, idle_timeout_ms=?, proxy=?, enable_keep_alive=?, keep_alive_interval=?, protocol_negotiation=?, passthrough_headers=?, oauth=?, tags=?, repositoryUrl=?, documentationUrl=?, enabled=?, updated_at=datetime('now') WHERE name=?",
     )
     .bind(&cfg.name)
     .bind(server_type)
@@ -380,6 +403,8 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
     .bind(&passthrough_headers)
     .bind(&oauth)
     .bind(&tags_json)
+    .bind(&cfg.repository_url)
+    .bind(&cfg.documentation_url)
     .bind(enabled)
     .bind(name)
     .execute(&mut *tx)
@@ -426,9 +451,20 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
         // or the renamed server loses its restored sleeping tools (#1384).
         crate::services::capability_snapshot_service::rename_snapshot_tx(&mut tx, name, &cfg.name)
             .await?;
+        // R49: oauth_upstream_tokens is name-keyed too — carry the row to the
+        // new name (same server, same upstream) or it becomes a permanent
+        // orphan holding a refresh token.
+        sqlx::query("UPDATE oauth_upstream_tokens SET server_name=? WHERE server_name=?")
+            .bind(&cfg.name)
+            .bind(name)
+            .execute(&mut *tx)
+            .await?;
         // Drop the old name's connect-lock entry (renamed → old key orphaned).
+        // R27: called synchronously AFTER commit — a detached spawn gave no
+        // ordering guarantee vs the transaction (and raced a recovery pass
+        // reading the old name, re-minting an orphan lock entry).
         let old_name = name.to_string();
-        tokio::spawn(async move { crate::mcp::pool::forget_connect_lock(&old_name).await });
+        forget_after_commit.push(old_name);
     }
     crate::services::fts_service::sync_upsert_tx(
         &mut tx,
@@ -438,6 +474,10 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
     )
     .await?;
     tx.commit().await?;
+
+    for old_name in forget_after_commit {
+        crate::mcp::pool::forget_connect_lock(&old_name).await;
+    }
 
     let out = get_by_name(&cfg.name).await?.ok_or_else(|| anyhow!("Server not found after update"));
     // A3: command/env/args changes reconnect (tool set may change);
@@ -479,7 +519,41 @@ pub async fn delete(name: &str) -> Result<()> {
     // Last-known tool snapshots are keyed by server NAME — drop the row or a
     // recreated server with the same name would resurrect stale tools (#1384).
     crate::services::capability_snapshot_service::delete_snapshot_tx(&mut tx, name).await?;
+    // R49: upstream OAuth tokens are name-keyed as well — a recreated server
+    // with the same name (pointing at a DIFFERENT upstream) must not inherit
+    // the old upstream's access/refresh token (credential cross-host leak).
+    sqlx::query("DELETE FROM oauth_upstream_tokens WHERE server_name=?")
+        .bind(name)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
+
+    // R44: reclaim on-disk artifacts keyed by server NAME — the MCPB extract
+    // dir (uploads/mcpb/server-{name}) and the per-server npm/uv cache dirs.
+    // Previously only DB rows were cascaded, so install/uninstall cycles
+    // accumulated server code + caches on disk forever. Best-effort: a
+    // cleanup failure must not fail the delete (warn only). Name is
+    // validated (no separators/'..'), so the joins are safe.
+    if validate_server_name(name).is_ok() {
+        let mcpb_dir = crate::services::runtime_env::app_data_dir("uploads/mcpb")
+            .map(|p| p.join(format!("server-{name}")));
+        let cache_names = [
+            format!("npm-cache-{name}"),
+            format!("uv-cache-{name}"),
+            format!("uv-tools-{name}"),
+        ];
+        let cache_dirs = cache_names
+            .iter()
+            .filter_map(|c| crate::services::runtime_env::app_local_dir(c).map(PathBuf::from));
+        for dir in mcpb_dir.into_iter().chain(cache_dirs) {
+            if dir.exists() {
+                if let Err(e) = std::fs::remove_dir_all(&dir) {
+                    log::warn!("[delete] failed to remove {}: {e}", dir.display());
+                }
+            }
+        }
+    }
+
     // Connect-lock entry is keyed by NAME and never contended again — drop it
     // or the map grows without bound over a long session (rename/delete).
     crate::mcp::pool::forget_connect_lock(name).await;
@@ -698,37 +772,43 @@ pub async fn toggle_enabled(name: &str) -> Result<ServerConfig> {
 // ---------------------------------------------------------------------------
 // Row mapper (shared by all SELECT queries)
 // ---------------------------------------------------------------------------
+/// R49: lenient JSON column read (tags/metadata-url parity) — one corrupted
+/// column must not fail the whole row (and through `list_all`'s collect, the
+/// entire server list). Parse failure logs a warning and yields None.
+fn lenient_json_col<T: serde::de::DeserializeOwned>(
+    r: &sqlx::sqlite::SqliteRow,
+    col: &'static str,
+) -> Option<T> {
+    let raw: Option<String> = match r.try_get(col) {
+        Ok(v) => v,
+        Err(e) => {
+            log::warn!("[servers] failed to read {} column ({}), treated as unset", col, e);
+            return None;
+        }
+    };
+    match raw.as_deref().map(serde_json::from_str::<T>) {
+        Some(Ok(v)) => Some(v),
+        Some(Err(e)) => {
+            let name = r.try_get::<String, _>("name").unwrap_or_default();
+            log::warn!(
+                "[servers] invalid {} column for server \"{}\" ({}), treated as unset",
+                col,
+                name,
+                e
+            );
+            None
+        }
+        None => None,
+    }
+}
+
 fn map_row(r: sqlx::sqlite::SqliteRow) -> Result<ServerConfig> {
-    let args: Option<Vec<String>> = r
-        .try_get::<Option<String>, _>("args")?
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()?;
-    let env: Option<HashMap<String, String>> = r
-        .try_get::<Option<String>, _>("env")?
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()?;
-    let headers: Option<HashMap<String, String>> = r
-        .try_get::<Option<String>, _>("headers")?
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()?;
-    let options: Option<ServerOptions> = r
-        .try_get::<Option<String>, _>("options")?
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()?;
-    let openapi: Option<OpenApiConfig> = r
-        .try_get::<Option<String>, _>("openapi")?
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()?;
-    let proxy: Option<ProxychainsConfig> = r
-        .try_get::<Option<String>, _>("proxy")?
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()?;
+    let args: Option<Vec<String>> = lenient_json_col(&r, "args");
+    let env: Option<HashMap<String, String>> = lenient_json_col(&r, "env");
+    let headers: Option<HashMap<String, String>> = lenient_json_col(&r, "headers");
+    let options: Option<ServerOptions> = lenient_json_col(&r, "options");
+    let openapi: Option<OpenApiConfig> = lenient_json_col(&r, "openapi");
+    let proxy: Option<ProxychainsConfig> = lenient_json_col(&r, "proxy");
     let enable_keep_alive = r
         .try_get::<Option<i64>, _>("enable_keep_alive")?
         .map(|v| v != 0);
@@ -736,16 +816,8 @@ fn map_row(r: sqlx::sqlite::SqliteRow) -> Result<ServerConfig> {
         .try_get::<Option<i64>, _>("keep_alive_interval")?
         .map(|v| v as u64);
     let protocol_negotiation = r.try_get::<Option<String>, _>("protocol_negotiation")?;
-    let passthrough_headers: Option<Vec<String>> = r
-        .try_get::<Option<String>, _>("passthrough_headers")?
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()?;
-    let oauth: Option<crate::models::server::ServerOauthConfig> = r
-        .try_get::<Option<String>, _>("oauth")?
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()?;
+    let passthrough_headers: Option<Vec<String>> = lenient_json_col(&r, "passthrough_headers");
+    let oauth: Option<crate::models::server::ServerOauthConfig> = lenient_json_col(&r, "oauth");
     // Defensive read (origin readStoredServerTags parity): one row of bad
     // JSON must not make every server vanish from all lists.
     let tags: Option<Vec<String>> = r
@@ -758,6 +830,26 @@ fn map_row(r: sqlx::sqlite::SqliteRow) -> Result<ServerConfig> {
         })
         .ok()
         .flatten();
+    // Lenient metadata-link reads (origin readStoredMetadataUrl parity): one
+    // hand-edited bad URL must not make the server unreadable — drop the
+    // field with a warning instead of failing the row.
+    let read_metadata_url = |field: &'static str| -> Option<String> {
+        match r.try_get::<Option<String>, _>(field) {
+            Ok(value) => match crate::models::server::normalize_metadata_url(field, value.as_deref()) {
+                Ok(normalized) => normalized,
+                Err(e) => {
+                    log::warn!("[servers] ignoring invalid {} for server \"{}\": {}", field, r.try_get::<String, _>("name").unwrap_or_default(), e);
+                    None
+                }
+            },
+            Err(e) => {
+                log::warn!("[servers] failed to read {} column ({}), treated as unset", field, e);
+                None
+            }
+        }
+    };
+    let repository_url = read_metadata_url("repositoryUrl");
+    let documentation_url = read_metadata_url("documentationUrl");
     Ok(ServerConfig {
         id: r.try_get("id")?,
         name: r.try_get("name")?,
@@ -777,6 +869,8 @@ fn map_row(r: sqlx::sqlite::SqliteRow) -> Result<ServerConfig> {
         passthrough_headers,
         oauth,
         tags,
+        repository_url,
+        documentation_url,
         per_session_client: Some(r.try_get::<i64, _>("per_session_client")? != 0),
         start_on_demand: Some(r.try_get::<i64, _>("start_on_demand")? != 0),
         idle_timeout_ms: {
@@ -811,6 +905,8 @@ mod protocol_negotiation_tests {
             passthrough_headers: None,
             oauth: None,
             tags: None,
+            repository_url: None,
+            documentation_url: None,
             per_session_client: None,
             start_on_demand: None,
             idle_timeout_ms: None,
@@ -870,6 +966,7 @@ mod protocol_negotiation_tests {
             allowed_servers: vec![old.clone(), "keep-a".to_string()],
             excluded_groups: vec!["grp".to_string()],
             excluded_servers: vec![old.clone(), "keep-b".to_string()],
+            expires_in_days: None,
         };
         let key = crate::services::bearer_key_service::create(&p).await.unwrap();
         p.name = format!("k2-{suffix}");
@@ -910,6 +1007,7 @@ mod protocol_negotiation_tests {
             allowed_servers: vec![doomed.clone(), "keep-a".to_string()],
             excluded_groups: vec!["grp".to_string()],
             excluded_servers: vec![doomed.clone(), "keep-b".to_string()],
+            expires_in_days: None,
         };
         let key = crate::services::bearer_key_service::create(&p).await.unwrap();
 

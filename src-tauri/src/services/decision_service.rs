@@ -419,6 +419,19 @@ pub async fn decide_and_record(
     if !is_enabled() {
         return Err(anyhow!("decision support is not enabled"));
     }
+    // Single enforcement point for the noul contract (R12): the MCP arg
+    // parser forces the fixed [false, true] pair, but the Tauri command path
+    // reaches the models directly — and the families disagreed (modernbert/
+    // statim hard-error, ggmlc/jev silently substituted the pair while still
+    // echoing the user's original option text). Validate here so every model
+    // family shares one contract.
+    if req.decision_type == DecisionType::Noul
+        && req.options != vec!["false".to_string(), "true".to_string()]
+    {
+        return Err(anyhow!(
+            "noul decisions require exactly the option pair [\"false\", \"true\"]"
+        ));
+    }
     let _permit = try_begin_decide()?;
     // Start timing BEFORE model resolution: a cold cache load (mmap + tokenizer
     // init of a multi-hundred-MB gguf) can take seconds and is part of the
@@ -541,7 +554,7 @@ pub async fn list_history(limit: i64, offset: i64) -> Result<Vec<DecisionHistory
     )>(
         "SELECT id, created_at, decision_type, state, question, options_json, scores_json, \
          probabilities_json, selected_index, selected_option, duration_ms, source, model \
-         FROM decision_history ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+         FROM decision_history ORDER BY rowid DESC LIMIT ? OFFSET ?",
     )
     .bind(limit)
     .bind(offset)
@@ -702,7 +715,7 @@ const HISTORY_MAX_ROWS: i64 = 100_000;
 async fn prune_history_row_cap() -> Result<u64> {
     let r = sqlx::query(
         "DELETE FROM decision_history WHERE rowid NOT IN (
-             SELECT rowid FROM decision_history ORDER BY created_at DESC, id DESC LIMIT ?
+             SELECT rowid FROM decision_history ORDER BY rowid DESC LIMIT ?
          )",
     )
     .bind(HISTORY_MAX_ROWS)

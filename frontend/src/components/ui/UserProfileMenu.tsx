@@ -151,9 +151,13 @@ const UserProfileMenu: React.FC<UserProfileMenuProps> = ({ collapsed, onNavigate
               <div className="truncate text-[13px] font-medium leading-tight text-[var(--hub-ink)]">
                 {displayName}
               </div>
-              {auth.user?.isAdmin && (
+              {auth.user?.isAdmin ? (
                 <div className="truncate text-[11px] leading-tight text-[var(--hub-ink-3)]">
                   {t('users.admin')}
+                </div>
+              ) : (
+                <div className="truncate text-[11px] leading-tight text-[var(--hub-ink-3)]">
+                  {t('users.userRole')}
                 </div>
               )}
             </div>

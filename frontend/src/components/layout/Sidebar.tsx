@@ -25,7 +25,8 @@ import { useGroupData } from '@/hooks/useGroupData';
 import { useSkillData } from '@/hooks/useSkillData';
 import { useRagData } from '@/hooks/useRagData';
 import { isTauri } from '@/utils/tauriClient';
-import { canViewActivity, canViewSystemLogs, canManageSkills } from '@/utils/navigationPermissions';
+import { canViewActivity } from '@/utils/navigationPermissions';
+import { useDomainAccess } from '@/utils/domainAccess';
 import { usePermissionCheck } from '../PermissionChecker';
 import { PERMISSIONS } from '@/constants/permissions';
 import UserProfileMenu from '@/components/ui/UserProfileMenu';
@@ -91,43 +92,71 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed, mobileOpen = false, onClos
   const hasManageUsersPermission = usePermissionCheck(PERMISSIONS.USERS_MANAGE);
   const userCanManageUsers = !!auth.user?.isAdmin && hasManageUsersPermission;
 
+  // 多用户体系：按功能域权限显隐菜单（admin/免登录恒为 rw）。
+  // Hooks must be called UNCONDITIONALLY (see comment above).
+  const serversAccess = useDomainAccess('servers');
+  const groupsAccess = useDomainAccess('groups');
+  const promptsAccess = useDomainAccess('prompts');
+  const resourcesAccess = useDomainAccess('resources');
+  const skillsAccess = useDomainAccess('skills');
+  const ragAccess = useDomainAccess('rag');
+  const decisionAccess = useDomainAccess('decision');
+  const logsAccess = useDomainAccess('logs');
+  const activityAccess = useDomainAccess('activity');
+  const settingsAccess = useDomainAccess('settings');
+  const marketAccess = useDomainAccess('market');
+
   const workspaceItems: MenuItem[] = [
     { path: '/', label: t('nav.dashboard'), icon: <LayoutGrid className="h-4 w-4" />, end: true },
-    {
-      path: '/servers',
-      label: t('nav.servers'),
-      icon: <ServerIcon className="h-4 w-4" />,
-      badge: allServers.length || undefined,
-    },
-    {
-      path: '/groups',
-      label: t('nav.groups'),
-      icon: <RouteIcon className="h-4 w-4" />,
-      badge: groups.length || undefined,
-    },
-    { path: '/prompts', label: t('nav.prompts'), icon: <MessageSquare className="h-4 w-4" />, badge: prompts.length || undefined },
-    { path: '/resources', label: t('nav.resources'), icon: <FileText className="h-4 w-4" />, badge: resources.length || undefined },
-    ...(canManageSkills(auth.user)
+    ...(serversAccess.canRead
+      ? [{
+          path: '/servers',
+          label: t('nav.servers'),
+          icon: <ServerIcon className="h-4 w-4" />,
+          badge: allServers.length || undefined,
+        }]
+      : []),
+    ...(groupsAccess.canRead
+      ? [{
+          path: '/groups',
+          label: t('nav.groups'),
+          icon: <RouteIcon className="h-4 w-4" />,
+          badge: groups.length || undefined,
+        }]
+      : []),
+    ...(promptsAccess.canRead
+      ? [{ path: '/prompts', label: t('nav.prompts'), icon: <MessageSquare className="h-4 w-4" />, badge: prompts.length || undefined }]
+      : []),
+    ...(resourcesAccess.canRead
+      ? [{ path: '/resources', label: t('nav.resources'), icon: <FileText className="h-4 w-4" />, badge: resources.length || undefined }]
+      : []),
+    ...(skillsAccess.canRead
       ? [{ path: '/skills', label: t('nav.skills'), icon: <Wrench className="h-4 w-4" />, badge: skills.length || undefined }]
       : []),
-    { path: '/rag', label: t('nav.rag'), icon: <Library className="h-4 w-4" />, badge: ragDocs.length || undefined, beta: true },
-    ...(isTauri()
+    ...(ragAccess.canRead
+      ? [{ path: '/rag', label: t('nav.rag'), icon: <Library className="h-4 w-4" />, badge: ragDocs.length || undefined, beta: true }]
+      : []),
+    ...(isTauri() && decisionAccess.canRead
       ? [{ path: '/decision', label: t('nav.decision'), icon: <BrainCircuit className="h-4 w-4" />, beta: true }]
       : []),
-    { path: '/market', label: t('nav.market'), icon: <Store className="h-4 w-4" /> },
+    ...(marketAccess.canRead
+      ? [{ path: '/market', label: t('nav.market'), icon: <Store className="h-4 w-4" /> }]
+      : []),
   ];
 
   const systemItems: MenuItem[] = [
     ...(userCanManageUsers
       ? [{ path: '/users', label: t('nav.users'), icon: <UsersIcon className="h-4 w-4" /> }]
       : []),
-    ...(activityAvailable && auth.user?.isAdmin
+    ...(activityAvailable && activityAccess.canRead
       ? [{ path: '/activity', label: t('nav.activity'), icon: <Activity className="h-4 w-4" /> }]
       : []),
-    ...(canViewSystemLogs(auth.user)
+    ...(logsAccess.canRead
       ? [{ path: '/logs', label: t('nav.logs'), icon: <ScrollText className="h-4 w-4" /> }]
       : []),
-    { path: '/settings', label: t('nav.settings'), icon: <SettingsIcon className="h-4 w-4" /> },
+    ...(settingsAccess.canRead
+      ? [{ path: '/settings', label: t('nav.settings'), icon: <SettingsIcon className="h-4 w-4" /> }]
+      : []),
   ];
 
   // Mobile drawer is always rendered in expanded mode so labels remain readable.

@@ -2391,15 +2391,25 @@ mod session_override_tests {
 mod publish_and_truncation_tests {
     use super::*;
 
+    // Shared across all tests in this module: per-test statics would each
+    // start at 0 and collide on one temp dir.
+    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    fn unique_tmp_dir(tag: &str) -> std::path::PathBuf {
+        // macOS SystemTime::now() has ~1µs resolution: two parallel tests can
+        // read the identical "nanos" value and share one temp dir, so add a
+        // process-unique counter to guarantee uniqueness.
+        std::env::temp_dir().join(format!(
+            "mcphub-{}-test-{}-{}",
+            tag,
+            std::process::id(),
+            TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ))
+    }
+
     #[tokio::test]
     async fn publish_temp_renames_when_target_missing() {
-        let dir = std::env::temp_dir().join(format!(
-            "mcphub-pub-test-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let dir = unique_tmp_dir("pub");
         std::fs::create_dir_all(&dir).unwrap();
         let temp = dir.join("model.gguf.downloadtemp");
         let final_path = dir.join("model.gguf");
@@ -2413,13 +2423,7 @@ mod publish_and_truncation_tests {
 
     #[tokio::test]
     async fn publish_temp_atomically_overwrites_existing_target() {
-        let dir = std::env::temp_dir().join(format!(
-            "mcphub-pub-test-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let dir = unique_tmp_dir("pub");
         std::fs::create_dir_all(&dir).unwrap();
         let temp = dir.join("model.gguf.downloadtemp");
         let final_path = dir.join("model.gguf");

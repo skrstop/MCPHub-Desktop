@@ -969,6 +969,10 @@ async fn run_source_sync(app: &AppHandle, added: Vec<SourceSyncAdd>, removed: Ve
 /// is reclaimed a moment later without blocking the UI refresh.
 static PRUNE_PENDING: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+/// R35: set by CAS losers while a prune is running. When the running prune
+/// finishes it re-arms itself if this is set — otherwise deletes arriving
+/// mid-prune would wait for the NEXT delete to trigger reclaim.
+static PRUNE_MISSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Wakes the parked prune task when a fresh delete/overwrite arrives after the
 /// coalesce delay has already elapsed but before the task re-checks the gate.
 static PRUNE_NOTIFY: OnceLock<tokio::sync::Notify> = OnceLock::new();
@@ -996,6 +1000,8 @@ fn schedule_deferred_prune(app: &AppHandle) {
         )
         .is_err()
     {
+        // R35: record the miss so the running prune re-arms for us.
+        PRUNE_MISSED.store(true, std::sync::atomic::Ordering::SeqCst);
         return; // a prune is already queued/running — nothing to do
     }
     // Move the AppHandle into the spawned task so it owns 'static data (kept
@@ -1027,6 +1033,10 @@ fn schedule_deferred_prune(app: &AppHandle) {
             // a reset's drop_table; no orphan vectors are left queryable (the
             // delete already wrote a version omitting them).
             PRUNE_PENDING.store(false, std::sync::atomic::Ordering::SeqCst);
+            // R35: same re-arm contract as the success path below.
+            if PRUNE_MISSED.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                schedule_deferred_prune(&_app);
+            }
             return;
         };
         if let Err(e) = rt.db.optimize().await {
@@ -1039,6 +1049,11 @@ fn schedule_deferred_prune(app: &AppHandle) {
         // If a delete arrived during the prune (lost CAS, still pending), wake
         // so the next armed task doesn't sit through the full coalesce delay.
         prune_notify().notify_one();
+        // R35: re-arm for deletes that lost the CAS mid-prune — previously
+        // they waited for the NEXT delete to trigger any reclaim.
+        if PRUNE_MISSED.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            schedule_deferred_prune(&_app);
+        }
     });
 }
 
@@ -2486,6 +2501,8 @@ pub async fn builtin_server_info() -> Option<crate::models::server::ServerInfo> 
             passthrough_headers: None,
             oauth: None,
             tags: None,
+            repository_url: None,
+            documentation_url: None,
             enabled: true,
         },
         status: ServerStatus {
@@ -7595,19 +7612,37 @@ pub async fn search(query: String, tags: Vec<String>) -> Result<Vec<RagSearchRes
     // title/kw bonus dead and the target doc absent from results). Score =
     // (matched title terms / query terms) * 0.35, applied to every chunk of
     // the doc. DocMeta read failures fall back to the filename stem.
+    // R35: per-doc memo — `merged` can hold ~4800 (doc, chunk) entries and
+    // hundreds of chunks of the SAME doc re-read the same meta file without
+    // this (blocking file I/O inside the async search path).
+    let title_cache: std::sync::Mutex<HashMap<String, String>> =
+        std::sync::Mutex::new(HashMap::new());
     let title_bonus_of = |doc_id: &str, doc_name: &str| -> f32 {
-        let title: String = files_dir_opt
-            .as_deref()
-            .and_then(|dir| std::fs::read(meta_path_for(&dir, doc_id)).ok())
-            .and_then(|b| serde_json::from_slice::<DocMeta>(&b).ok())
-            .and_then(|m| m.title.filter(|t| !t.trim().is_empty()))
-            .unwrap_or_else(|| {
-                doc_name
-                    .rsplit_once('.')
-                    .map(|(stem, _)| stem)
-                    .unwrap_or(doc_name)
-                    .to_string()
-            });
+        let cached = title_cache
+            .lock()
+            .ok()
+            .and_then(|c| c.get(doc_id).cloned());
+        let title = match cached {
+            Some(t) => t,
+            None => {
+                let t: String = files_dir_opt
+                    .as_deref()
+                    .and_then(|dir| std::fs::read(meta_path_for(&dir, doc_id)).ok())
+                    .and_then(|b| serde_json::from_slice::<DocMeta>(&b).ok())
+                    .and_then(|m| m.title.filter(|t| !t.trim().is_empty()))
+                    .unwrap_or_else(|| {
+                        doc_name
+                            .rsplit_once('.')
+                            .map(|(stem, _)| stem)
+                            .unwrap_or(doc_name)
+                            .to_string()
+                    });
+                if let Ok(mut c) = title_cache.lock() {
+                    c.insert(doc_id.to_string(), t.clone());
+                }
+                t
+            }
+        };
         // Generic basename discount: git repos ship many same-named docs
         // (19 README.md, 2 package.json in the real index) whose meta title
         // is just the directory name — a single-word hit on 「设计」 floods a
@@ -7767,7 +7802,11 @@ pub async fn get_settings() -> Result<RagSettings> {
             .get("maxResults")
             .and_then(|v| v.as_u64())
             .map(|v| v as u32)
-            .unwrap_or(d.max_results),
+            .unwrap_or(d.max_results)
+            // R35: clamp like the sibling fields — a hand-edited huge value
+            // would be passed straight to lancedb .limit() and materialize
+            // unbounded rows on both channels.
+            .clamp(1, 100),
         score_threshold: rag
             .get("scoreThreshold")
             .and_then(|v| v.as_f64())
@@ -8176,10 +8215,13 @@ mod doc_history_tests {
     struct TempDir(std::path::PathBuf);
     impl TempDir {
         fn new() -> Self {
+            // Counter suffix: macOS clock resolution is ~1µs, so parallel
+            // tests can read identical "nanos" and collide on one dir.
+            static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let p = std::env::temp_dir().join(format!(
                 "mcphub-rag-hist-test-{}-{}",
                 std::process::id(),
-                chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default()
+                SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             ));
             std::fs::create_dir_all(&p).unwrap();
             TempDir(p)

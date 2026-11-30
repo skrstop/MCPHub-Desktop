@@ -1,8 +1,10 @@
-import { useState, useRef, useEffect, useMemo, type CSSProperties, type ReactNode } from 'react';
+import { useState, useRef, useEffect, useMemo, memo, type CSSProperties, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   ChevronRight,
   AlertCircle,
+  BookOpen,
+  Code2,
   Copy,
   CopyPlus,
   Check,
@@ -48,6 +50,8 @@ import {
 
 /** Smart Routing meta tools — exposed only via /mcp/$smart. */
 const SMART_META_TOOLS = ['smart_route_search', 'smart_route_describe', 'smart_route_call'];
+/** Code Mode entry points — same $smart exclusivity. */
+const CODE_MODE_TOOLS = ['smart_code_execute', 'smart_code_execute_read'];
 
 interface ServerCardProps {
   server: Server;
@@ -644,7 +648,7 @@ const ServerCard = ({
   // their only HTTP access point is /mcp/$smart (non-$smart /mcp|/api paths
   // filter them out server-side).
   const smartRoutingEnabled = server.name === 'mcphub-desktop'
-    && (server.tools ?? []).some((t) => SMART_META_TOOLS.includes(t.name));
+    && (server.tools ?? []).some((t) => SMART_META_TOOLS.includes(t.name) || CODE_MODE_TOOLS.includes(t.name));
 
   const copyEndpoint = async (value: string) => {
     const ok = await copyText(value);
@@ -659,6 +663,25 @@ const ServerCard = ({
     server.visibility ?? server.config?.visibility,
   );
   const visibilityOptions = getServerVisibilityOptions(translateVisibility, visibility.value);
+  // Optional repository/documentation links (origin #1495). Missing links
+  // render nothing at all, so a server without metadata keeps the row height.
+  const serverLinks: Array<{ key: string; href: string; label: string; Icon: LucideIcon }> = [];
+  if (server.config?.repositoryUrl) {
+    serverLinks.push({
+      key: 'repository',
+      href: server.config.repositoryUrl,
+      label: t('server.repositoryLink'),
+      Icon: Code2,
+    });
+  }
+  if (server.config?.documentationUrl) {
+    serverLinks.push({
+      key: 'documentation',
+      href: server.config.documentationUrl,
+      label: t('server.documentationLink'),
+      Icon: BookOpen,
+    });
+  }
   const capabilitySummaries: CapabilitySummary[] = [
     {
       key: 'tools',
@@ -865,6 +888,7 @@ const ServerCard = ({
                 status={server.status}
                 enabled={server.enabled}
                 startOnDemand={server.config?.startOnDemand === true}
+                error={server.error}
                 onAuthClick={handleOAuth}
                 className="hub-server-card-status"
               />
@@ -937,6 +961,27 @@ const ServerCard = ({
               </span>
             );
           })}
+
+          {/* Optional repository / documentation links (origin #1495) */}
+          {serverLinks.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2" style={{ marginTop: 3 }}>
+              {serverLinks.map(({ key, href, label, Icon }) => (
+                <a
+                  key={key}
+                  className="inline-flex items-center gap-1 text-[11.5px] hover:underline"
+                  style={{ color: 'var(--hub-ink-2)' }}
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={href}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <Icon size={11} aria-hidden="true" />
+                  {label}
+                </a>
+              ))}
+            </div>
+          )}
 
           {/* Context Footprint stat */}
           {cost ? (
@@ -1461,4 +1506,8 @@ const ServerCard = ({
   );
 };
 
-export default ServerCard;
+// R29: memoize — the 3s status poll would otherwise re-render this ~1500-line
+// component (and its ToolCard subtree) for every server even when nothing
+// changed. Context handlers are useCallback-stable; server identities are
+// reused by ServerContext's reconcile when value-identical.
+export default memo(ServerCard);

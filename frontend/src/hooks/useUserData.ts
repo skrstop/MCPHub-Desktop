@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { User, ApiResponse, UserFormData, UserUpdateData } from '@/types';
 import { apiDelete, apiGet, apiPost, apiPut } from '../utils/fetchInterceptor';
+import { setToken } from '../services/authService';
+import { mapUserError } from '../utils/userErrors';
 
 export const useUserData = () => {
   const { t } = useTranslation();
@@ -56,7 +58,15 @@ export const useUserData = () => {
   // Update an existing user
   const updateUser = async (username: string, data: UserUpdateData) => {
     try {
-      const result: ApiResponse<User> = await apiPut(`/users/${username}`, data);
+      const result: ApiResponse<User> & { token?: string } = await apiPut(
+        `/users/${encodeURIComponent(username)}`,
+        data,
+      );
+      // Self-rename: the backend re-issued the session token (session_version
+      // embeds the username) — swap it in or every later call 401s.
+      if (result?.success && result.token) {
+        setToken(result.token);
+      }
       triggerRefresh();
       return result || null;
     } catch (err) {
@@ -68,9 +78,9 @@ export const useUserData = () => {
   // Delete a user
   const deleteUser = async (username: string) => {
     try {
-      const result = await apiDelete(`/users/${username}`);
+      const result = await apiDelete(`/users/${encodeURIComponent(username)}`);
       if (!result?.success) {
-        setError(result?.message || t('users.deleteError'));
+        setError(mapUserError(result?.message, t) || t('users.deleteError'));
         return result;
       }
 
@@ -79,6 +89,25 @@ export const useUserData = () => {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete user');
       return false;
+    }
+  };
+
+  // Reversibly suspend / unsuspend a user (origin #1588 parity)
+  const setUserSuspended = async (username: string, suspended: boolean) => {
+    try {
+      const result: ApiResponse<User> = await apiPut(
+        `/users/${encodeURIComponent(username)}`,
+        { suspended },
+      );
+      if (!result?.success) {
+        setError(mapUserError(result?.message, t) || t('users.suspendError'));
+        return result;
+      }
+      triggerRefresh();
+      return result;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('users.suspendError'));
+      return null;
     }
   };
 
@@ -96,5 +125,6 @@ export const useUserData = () => {
     createUser,
     updateUser,
     deleteUser,
+    setUserSuspended,
   };
 };

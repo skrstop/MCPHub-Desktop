@@ -251,7 +251,11 @@ async fn ensure_on_demand_client(
         );
     }
     // Mark the pool placeholder awake so status + cached tools reflect reality.
-    pool::mark_on_demand_awake(server_name, tools, server_version, protocol_version).await;
+    // Fingerprint from the cfg actually spawned (R24): never re-read the DB,
+    // or a mid-cold-start edit could pair a new fingerprint with old tools.
+    let launch_fp = crate::services::capability_snapshot_service::launch_fingerprint(&cfg);
+    pool::mark_on_demand_awake(server_name, tools, server_version, protocol_version, launch_fp)
+        .await;
 
     // Release the connect lock BEFORE the caller runs the operation: the
     // self-heal retry inside run_call/run_read re-enters the public entry
@@ -368,6 +372,15 @@ async fn run_call(
             }
             entry.last_used = Instant::now();
             entry.in_flight += 1;
+        } else {
+            // The entry was lifecycle-torn-down (disable/reload/delete won the
+            // connect-lock race between `ensure_on_demand_client` dropping its
+            // guard and this counting block) and NOT rebuilt. Calling the now-
+            // disconnected client would fail with a connection error the user
+            // would have to retry manually — re-enter the cold-start path
+            // instead (same bounded transparent retry as the rebuilt case).
+            log::debug!("[on-demand] '{}' entry removed during call setup; retrying", server_name);
+            return Box::pin(call_tool_on_demand(server_name, tool, arguments)).await;
         }
     }
     // NOTE: no await between the increment above and the guard construction
@@ -504,6 +517,12 @@ async fn run_read(
             }
             entry.last_used = Instant::now();
             entry.in_flight += 1;
+        } else {
+            // Lifecycle-torn-down and not rebuilt (see run_call's else branch
+            // for the race window and rationale) — transparent cold-start
+            // retry instead of failing on the disconnected client.
+            log::debug!("[on-demand] '{}' entry removed during read setup; retrying", server_name);
+            return Box::pin(read_resource_on_demand(server_name, uri)).await;
         }
     }
     // No await between the increment and the guard (see run_call).

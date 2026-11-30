@@ -11,6 +11,7 @@ interface RoutingConfig {
   enableGlobalRoute: boolean;
   enableGroupNameRoute: boolean;
   skipAuth: boolean;
+  multiUser: boolean;
   jsonBodyLimit: string | number;
   exposeHttp: boolean;
   mcpStrictValidation: boolean;
@@ -33,6 +34,7 @@ interface RouteConfigSectionProps {
       | 'bearerAuthHeaderName'
       | 'jsonBodyLimit'
       | 'skipAuth'
+      | 'multiUser'
       | 'exposeHttp'
       | 'httpPort'
       | 'mcpStrictValidation',
@@ -131,6 +133,18 @@ const RouteConfigSection: React.FC<RouteConfigSectionProps> = ({
                 disabled={loading}
                 checked={routingConfig.skipAuth}
                 onCheckedChange={(checked) => onRoutingConfigChange('skipAuth', checked)}
+              />
+            </div>
+
+            <div className="flex items-center justify-between p-3 bg-gray-50 dark:bg-[var(--hub-item)] rounded-md">
+              <div>
+                <h3 className="font-medium text-gray-700">{t('settings.multiUser')}</h3>
+                <p className="text-sm text-gray-500">{t('settings.multiUserDescription')}</p>
+              </div>
+              <Switch
+                disabled={loading || routingConfig.skipAuth}
+                checked={!routingConfig.skipAuth && routingConfig.multiUser}
+                onCheckedChange={(checked) => onRoutingConfigChange('multiUser', checked)}
               />
             </div>
 

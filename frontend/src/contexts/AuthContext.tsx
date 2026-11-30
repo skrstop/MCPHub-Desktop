@@ -48,7 +48,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     try {
       setAuth((prev) => ({ ...prev, loading: true }));
       // First check if authentication should be skipped
-      const { skipAuth, permissions } = await getPublicConfig();
+      const { skipAuth, multiUser, permissions } = await getPublicConfig();
 
       if (skipAuth) {
         // If authentication is disabled, set user as authenticated with a dummy user
@@ -56,6 +56,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           isAuthenticated: true,
           loading: false,
           skipAuth: true,
+          multiUser: false,
           user: {
             // i18n: this name renders in UserProfileMenu — never hardcode
             // locale-specific text here.
@@ -72,9 +73,12 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       const token = authService.getToken();
 
       if (!token) {
+        // No token yet (login page): keep the multiUser flag — the login form
+        // needs it to decide whether the username field is editable.
         setAuth({
           ...initialState,
           loading: false,
+          multiUser,
         });
         return;
       }
@@ -86,27 +90,30 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           setAuth({
             isAuthenticated: true,
             loading: false,
+            multiUser,
             user: response.user,
             error: null,
           });
         } else {
           authService.removeToken();
-          setAuth({
+          setAuth((prev) => ({
             ...initialState,
             loading: false,
-          });
+            multiUser: prev.multiUser,
+          }));
         }
       } catch (error) {
         authService.removeToken();
-        setAuth({
+        setAuth((prev) => ({
           ...initialState,
           loading: false,
-        });
+          multiUser: prev.multiUser,
+        }));
       }
     } catch (outerError) {
       // Safety net: ensure loading is always cleared even if unexpected error occurs
       console.error('Unexpected error in loadUser:', outerError);
-      setAuth({ ...initialState, loading: false });
+      setAuth((prev) => ({ ...initialState, loading: false, multiUser: prev.multiUser }));
     }
   }, [t]);
 
@@ -124,30 +131,46 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       const response = await authService.login({ username, password });
 
       if (response.success && response.token && response.user) {
-        setAuth({
+        // login 响应已携带 permissions（LoginResponse）——直接使用；仅在缺失时
+        // 回退拉一次完整档案，避免二次请求失败导致菜单全隐藏。
+        let loggedInUser = response.user;
+        if (!loggedInUser.domainPermissions) {
+          try {
+            const full = await authService.getCurrentUser();
+            if (full.success && full.user) loggedInUser = full.user;
+          } catch {
+            // fallback: login 响应的精简 user（无权限表 → 按域门控视为无授权）
+          }
+        }
+        setAuth((prev) => ({
           isAuthenticated: true,
           loading: false,
-          user: response.user,
+          multiUser: prev.multiUser,
+          user: loggedInUser,
           error: null,
-        });
+        }));
         return {
           success: true,
           isUsingDefaultPassword: response.isUsingDefaultPassword,
         };
       } else {
-        setAuth({
+        setAuth((prev) => ({
           ...initialState,
           loading: false,
+          // Keep the multiUser flag: the login form stays editable after a
+          // failed attempt (a blind reset would freeze the username readonly).
+          multiUser: prev.multiUser,
           error: response.message || 'Authentication failed',
-        });
+        }));
         return { success: false, message: response.message };
       }
     } catch (error) {
-      setAuth({
+      setAuth((prev) => ({
         ...initialState,
         loading: false,
+        multiUser: prev.multiUser,
         error: 'Authentication failed',
-      });
+      }));
       return { success: false, message: error instanceof Error ? error.message : undefined };
     }
   };
@@ -170,19 +193,21 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         });
         return true;
       } else {
-        setAuth({
+        setAuth((prev) => ({
           ...initialState,
           loading: false,
+          multiUser: prev.multiUser,
           error: response.message || 'Registration failed',
-        });
+        }));
         return false;
       }
     } catch (error) {
-      setAuth({
+      setAuth((prev) => ({
         ...initialState,
         loading: false,
+        multiUser: prev.multiUser,
         error: 'Registration failed',
-      });
+      }));
       return false;
     }
   };
@@ -190,10 +215,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   // Logout function
   const logout = (): void => {
     authService.logout();
-    setAuth({
-      ...initialState,
-      loading: false,
-    });
+    // Re-run loadUser instead of resetting to initialState: the login page
+    // needs the fresh `multiUser` flag from public config to decide whether
+    // the username field is editable (a blind reset would freeze it readonly
+    // after toggling multi-user mode + logging out).
+    void loadUser();
   };
 
   // Exit guest mode: disable `skipAuth` on the server so the dashboard
@@ -206,16 +232,25 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         try {
           await apiPut('/system-config', { routing: { skipAuth: false } });
         } catch (error) {
+          // R37: a failed skipAuth write must NOT silently log out — the
+          // server would still have skipAuth=true and loadUser would rebuild
+          // the guest admin session on refresh, while the user believes
+          // authentication is now enforced. Surface the error and stay put.
           console.debug('Failed to disable skipAuth on exit', { error });
+          setAuth((prev) => ({
+            ...prev,
+            loading: false,
+            error: t('errors.failedToUpdateSystemConfig'),
+          }));
+          return;
         }
       }
       await authService.logout();
-      setAuth({
-        ...initialState,
-        loading: false,
-      });
+      // Same rationale as logout(): re-derive auth (incl. multiUser) from
+      // public config instead of a blind initialState reset.
+      await loadUser();
     },
-    [],
+    [t, loadUser],
   );
 
   return (

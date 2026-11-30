@@ -68,12 +68,18 @@ vi.mock('@tauri-apps/api/event', () => ({
 export const authState = {
   auth: {
     isAuthenticated: true,
-    user: { id: 1, username: 'admin', isAdmin: true, permissions: ['*'] },
+    user: {
+      id: 1,
+      username: 'admin',
+      isAdmin: true,
+      permissions: ['*'],
+      domainPermissions: [] as string[],
+    },
     skipAuth: false,
   },
   reloadAuth: vi.fn(),
   exitGuestMode: vi.fn(),
-};
+} as any;
 
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => authState,

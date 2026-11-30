@@ -29,11 +29,24 @@ const LoginPage: React.FC = () => {
   const { t } = useTranslation();
   const { dashboardTitle } = useBranding();
   const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('');
+  const [password, setPassword] = useState('admin');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [showDefaultPasswordWarning, setShowDefaultPasswordWarning] = useState(false);
   const { login, auth } = useAuth();
+  // Multi-user mode (settings): no credentials prefilled — the username field
+  // is editable and both fields start empty. The default single-user mode
+  // keeps the fixed readonly "admin" with the seeded admin/admin prefilled.
+  const multiUser = auth.multiUser === true;
+  useEffect(() => {
+    if (multiUser) {
+      setUsername('');
+      setPassword('');
+    } else {
+      setUsername('admin');
+      setPassword('admin');
+    }
+  }, [multiUser]);
   const location = useLocation();
   const navigate = useNavigate();
   const returnUrl = useMemo(() => {
@@ -109,7 +122,13 @@ const LoginPage: React.FC = () => {
         else redirectAfterLogin();
       } else {
         const message = result.message;
-        setError(isServerUnavailableError(message) ? t('auth.serverUnavailable') : t('auth.loginFailed'));
+        if (isServerUnavailableError(message)) {
+          setError(t('auth.serverUnavailable'));
+        } else if (message?.includes('Account is suspended')) {
+          setError(t('users.perm.accountSuspended'));
+        } else {
+          setError(t('auth.loginFailed'));
+        }
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : undefined;
@@ -222,8 +241,9 @@ const LoginPage: React.FC = () => {
                   className="hub-input"
                   placeholder={t('auth.username')}
                   value={username}
-                  readOnly
-                  style={{ opacity: 0.7, cursor: 'not-allowed' }}
+                  onChange={(e) => setUsername(e.target.value)}
+                  readOnly={!multiUser}
+                  style={multiUser ? undefined : { opacity: 0.7, cursor: 'not-allowed' }}
                 />
               </div>
               <div>
@@ -275,12 +295,14 @@ const LoginPage: React.FC = () => {
             </form>
 
 
+              {!multiUser && (
               <p
                 className="text-center mt-3"
                 style={{ fontSize: 12, color: 'var(--hub-ink-3)' }}
               >
-                {t('auth.defaultPasswordHint', '默认密码: admin')}
+                {t('auth.defaultPasswordHint', '默认账户: admin，密码: admin')}
               </p>
+              )}
 
 
           </div>

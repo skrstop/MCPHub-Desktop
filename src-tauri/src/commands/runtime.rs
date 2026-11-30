@@ -937,6 +937,39 @@ pub async fn install_python_version(
         return Err(msg);
     }
 
+    // R44: post-install health check (parity with the node path) — uv can
+    // exit 0 with an incomplete product (disk-full truncation, interrupted
+    // unpack); without this the version is marked installed while the
+    // interpreter is unusable, and nothing self-heals on reuse.
+    let py_bin = runtime_env::find_user_python(&version);
+    let healthy = match py_bin {
+        Some(bin) => {
+            let mut c = tokio::process::Command::new(&bin);
+            c.arg("--version");
+            #[cfg(windows)]
+            { c.creation_flags(0x0800_0000); } // CREATE_NO_WINDOW
+            matches!(c.output().await, Ok(o) if o.status.success())
+        }
+        None => false,
+    };
+    if !healthy {
+        let msg = format!("Python {version} 安装后校验失败（解释器不可用），已清理重试");
+        emit_error(&app, "python", &version, &msg);
+        if let Some(base) = runtime_env::uv_python_install_dir() {
+            for entry in std::fs::read_dir(&base)
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                let n = entry.file_name().to_string_lossy().into_owned();
+                if n.starts_with(&format!("cpython-{version}")) {
+                    let _ = std::fs::remove_dir_all(entry.path());
+                }
+            }
+        }
+        return Err(msg);
+    }
+
     emit_progress(
         &app,
         RuntimeProgress {

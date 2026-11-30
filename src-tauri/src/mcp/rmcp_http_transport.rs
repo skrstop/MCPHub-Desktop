@@ -305,9 +305,12 @@ impl RmcpHttpTransport {
 impl McpTransport for RmcpHttpTransport {
     async fn connect(&mut self) -> Result<()> {
         let connect_start = std::time::Instant::now();
+        // R21: scrub userinfo credentials before the message lands in
+        // app_log + FTS (parity with sse_transport / git.rs).
         let conn_msg = format!(
             "[{}] Connecting to HTTP endpoint: {}",
-            self.server_name, self.url
+            self.server_name,
+            crate::rag::git::scrub_credentials(&self.url)
         );
         log::info!("{}", conn_msg);
         app_logger::log_to_db("info", &conn_msg);

@@ -109,7 +109,10 @@ All servers will be imported in a single efficient batch operation.`;
           );
         }
 
-        if (successCount > 0) {
+        // R20: with a partial failure the dialog must stay open so the
+        // per-server error details set above are actually visible — closing
+        // (and clearing the input) destroyed them immediately.
+        if (successCount > 0 && failureCount === 0) {
           setJsonInput('');
           onSuccess();
         }
@@ -231,7 +234,7 @@ All servers will be imported in a single efficient batch operation.`;
 
             <div className="flex justify-end space-x-4">
               <button
-                onClick={() => { setPreviewServers(null); setJsonInput(''); }}
+                onClick={() => { setPreviewServers(null); }}
                 disabled={isImporting}
                 className="hub-btn"
               >

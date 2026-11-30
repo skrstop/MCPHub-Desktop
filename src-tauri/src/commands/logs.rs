@@ -8,16 +8,13 @@ use crate::{
 
 /// Activity logs carry tool-call arguments verbatim (API keys/tokens appear
 /// in inputs); reads and clears are admin-gated (skipAuth short-circuits).
-async fn require_admin(session: &SessionState) -> Result<(), String> {
-    crate::commands::config::require_admin(session).await
-}
 
 #[tauri::command]
 pub async fn get_logs(
     session: State<'_, SessionState>,
     query: LogQuery,
 ) -> Result<Vec<LogEntry>, String> {
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "logs.view").await?;
     log_service::query_logs(&query)
         .await
         .map_err(|e| e.to_string())
@@ -25,7 +22,7 @@ pub async fn get_logs(
 
 #[tauri::command]
 pub async fn clear_logs(session: State<'_, SessionState>) -> Result<(), String> {
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "logs.manage").await?;
     log_service::clear_logs().await.map_err(|e| e.to_string())
 }
 
@@ -71,7 +68,7 @@ pub async fn get_activity_available() -> Result<serde_json::Value, String> {
 pub async fn get_activity_filters(session: State<'_, SessionState>) -> Result<Vec<String>, String> {
     // Admin-gated (matches get_activity_stats/get_tool_activities): the
     // candidate lists enumerate server/tool/bearer-key display names.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "activity.view").await?;
     log_service::get_activity_filters()
         .await
         .map_err(|e| e.to_string())
@@ -86,7 +83,7 @@ pub async fn get_activity_stats(
     group_name: Option<String>,
     key_name: Option<String>,
 ) -> Result<ActivityStats, String> {
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "activity.view").await?;
     log_service::get_activity_stats(
         server.as_deref(),
         status.as_deref(),
@@ -110,7 +107,7 @@ pub async fn get_tool_activities(
     key_name: Option<String>,
 ) -> Result<ActivityPage, String> {
     // Activity rows carry tool-call arguments verbatim — admin-gated read.
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "activity.view").await?;
     let q = ActivityQuery {
         page,
         page_size,
@@ -135,7 +132,7 @@ pub async fn get_activity_filter_options(
     page_size: Option<u32>,
 ) -> Result<crate::models::log::ActivityFilterOptionsPage, String> {
     // Admin-gated (matches the other activity reads).
-    crate::commands::config::require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "activity.view").await?;
     log_service::get_activity_filter_options(
         &field,
         search.as_deref(),
@@ -150,7 +147,7 @@ pub async fn get_activity_filter_options(
 pub async fn clear_tool_activities(
     session: State<'_, SessionState>,
 ) -> Result<serde_json::Value, String> {
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "activity.manage").await?;
     let deleted = log_service::clear_activities()
         .await
         .map_err(|e| e.to_string())?;
@@ -164,7 +161,7 @@ pub async fn clear_tool_activities(
 pub async fn cleanup_old_logs(
     session: State<'_, SessionState>,
 ) -> Result<serde_json::Value, String> {
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "logs.manage").await?;
     let (app_deleted, activity_deleted, vacuum_done, size_before, size_after) = log_service::cleanup_old_logs()
         .await
         .map_err(|e| e.to_string())?;
@@ -181,9 +178,33 @@ pub async fn cleanup_old_logs(
         })
         .map(|d| d.clamp(1, 3650))
         .unwrap_or(15);
-    let decision_deleted = crate::services::decision_service::cleanup_history(decision_days)
+    let decision_deleted = match crate::services::decision_service::cleanup_history(decision_days)
         .await
-        .unwrap_or(0);
+    {
+        Ok(n) => n,
+        // R28: a failed sub-step must not masquerade as a successful cleanup
+        // — mark the summary so the "last cleanup" timestamp stays honest.
+        Err(e) => {
+            let summary = format!(
+                "Manual cleanup PARTIAL FAILURE (decision_history step failed: {e}); deleted {} app_log + {} activity_log, DB {} -> {}",
+                app_deleted,
+                activity_deleted,
+                log_service::format_size(size_before),
+                log_service::format_size(size_after),
+            );
+            log_service::record_cleanup_run("manual", &summary).await;
+            return Err(e.to_string());
+        }
+    };
+    let summary = format!(
+        "Manual cleanup: deleted {} app_log + {} activity_log + {} decision_history, DB {} -> {}",
+        app_deleted,
+        activity_deleted,
+        decision_deleted,
+        log_service::format_size(size_before),
+        log_service::format_size(size_after),
+    );
+    log_service::record_cleanup_run("manual", &summary).await;
     Ok(serde_json::json!({
         "appLogDeleted": app_deleted,
         "activityLogDeleted": activity_deleted,
@@ -194,6 +215,22 @@ pub async fn cleanup_old_logs(
     }))
 }
 
+/// Last data-cleanup run timestamps (periodic + manual), for the
+/// Data Cleanup section header. Null fields = never ran in this DB.
+#[tauri::command]
+pub async fn get_last_cleanup_time(
+    session: State<'_, SessionState>,
+) -> Result<serde_json::Value, String> {
+    crate::commands::config::require_access(&session, "logs.view").await?;
+    let runs = log_service::get_last_cleanup_runs()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({
+        "periodic": runs.get("periodic"),
+        "manual": runs.get("manual"),
+    }))
+}
+
 /// Delete activity log entries older than `days_old` days.
 /// Returns { deletedCount, cutoffDate }.
 #[tauri::command]
@@ -201,7 +238,7 @@ pub async fn cleanup_activity_logs(
     session: State<'_, SessionState>,
     days_old: Option<i64>,
 ) -> Result<serde_json::Value, String> {
-    require_admin(&session).await?;
+    crate::commands::config::require_access(&session, "activity.manage").await?;
     let days = days_old.unwrap_or(30);
     let (deleted, cutoff_date) = log_service::cleanup_by_days(days)
         .await
