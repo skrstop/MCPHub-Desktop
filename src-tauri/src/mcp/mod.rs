@@ -9,5 +9,6 @@ pub mod pool;
 pub mod progress;
 pub mod recovery;
 pub mod session_pool;
+pub mod principal_pool;
 pub mod on_demand;
 pub mod time;

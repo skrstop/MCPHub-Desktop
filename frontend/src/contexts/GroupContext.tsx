@@ -28,6 +28,11 @@ export interface GroupContextType {
     description?: string,
     servers?: string[] | IGroupServerConfig[],
     instructions?: string,
+    ownership?: {
+      visibility?: 'private' | 'group' | 'public';
+      sharedWithUsers?: string[];
+      sharedWithUserGroups?: string[];
+    },
   ) => Promise<ApiResponse<Group> | null>;
   updateGroup: (
     id: string,
@@ -36,6 +41,9 @@ export interface GroupContextType {
       description?: string;
       instructions?: string;
       servers?: string[] | IGroupServerConfig[];
+      visibility?: 'private' | 'group' | 'public';
+      sharedWithUsers?: string[];
+      sharedWithUserGroups?: string[];
     },
   ) => Promise<ApiResponse<Group> | null>;
   updateGroupServers: (
@@ -129,13 +137,14 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [auth.isAuthenticated, auth.user?.username, refreshKey]);
 
   const createGroup: GroupContextType['createGroup'] = useCallback(
-    async (name, description, servers = [], instructions) => {
+    async (name, description, servers = [], instructions, ownership) => {
       try {
         const result: ApiResponse<Group> = await apiPost('/groups', {
           name,
           description,
           servers,
           instructions,
+          ...ownership,
         });
         console.log('Group created successfully:', result);
 

@@ -18,6 +18,7 @@ import {
   Trash2,
   DownloadCloud,
   LogOut,
+  Link2,
   Loader2,
   type LucideIcon,
 } from 'lucide-react';
@@ -256,6 +257,55 @@ const ServerCard = ({
   const supportsOAuthDisconnect = Boolean(
     (server.oauth?.connected || oauthConnected) && onOAuthDisconnect,
   );
+
+  // P3-6 personal upstream OAuth: any logged-in user may connect their own
+  // account to an OAuth-configured remote server. Status is fetched lazily
+  // with the shared status above.
+  const isPersonalEligible =
+    !!auth.user &&
+    !auth.user.isAdmin &&
+    !auth.skipAuth &&
+    !!server.config?.url &&
+    !!server.config?.oauth;
+  const [personalConnected, setPersonalConnected] = useState(false);
+  const [personalBusy, setPersonalBusy] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    if (isPersonalEligible && expandedTab === 'tools') {
+      import('@/services/serverOAuthService')
+        .then(({ getPersonalOAuthStatus }) => getPersonalOAuthStatus(server.name))
+        .then((st) => {
+          if (!cancelled) setPersonalConnected(st === 'connected');
+        })
+        .catch(() => {});
+    }
+    return () => { cancelled = true; };
+  }, [expandedTab, server.name, isPersonalEligible]);
+
+  const handlePersonalOAuthConnect = () => {
+    setPersonalBusy(true);
+    import('@/services/serverOAuthService')
+      .then(({ connectPersonalOAuth }) => connectPersonalOAuth(server.name))
+      .then(() => showToast(t('server.personalOAuth.connectStarted'), 'info'))
+      .catch((err: { message?: string }) => {
+        showToast(err?.message || t('server.personalOAuth.connectFailed'), 'error');
+      })
+      .finally(() => setPersonalBusy(false));
+  };
+
+  const handlePersonalOAuthDisconnect = () => {
+    setPersonalBusy(true);
+    import('@/services/serverOAuthService')
+      .then(({ disconnectPersonalOAuth }) => disconnectPersonalOAuth(server.name))
+      .then(() => {
+        setPersonalConnected(false);
+        showToast(t('server.personalOAuth.disconnectSuccess'), 'success');
+      })
+      .catch((err: { message?: string }) => {
+        showToast(err?.message || t('server.personalOAuth.disconnectFailed'), 'error');
+      })
+      .finally(() => setPersonalBusy(false));
+  };
   // Live install/download progress + update-available info (event-driven).
   const installProgress = getProgress(server.name);
   const isDownloading = isInstalling(server.name);
@@ -1155,6 +1205,37 @@ const ServerCard = ({
                   >
                     <DownloadCloud size={13} /> {t('server.reinstall')}
                   </button>
+                )}
+                {isPersonalEligible && (
+                  personalConnected ? (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowMenu(false);
+                        if (personalBusy) return;
+                        handlePersonalOAuthDisconnect();
+                      }}
+                      disabled={personalBusy}
+                      className="flex items-center gap-2 w-full px-2.5 py-1.5 text-[13px] rounded-md hover:bg-[var(--hub-surface-hover)] text-left disabled:opacity-50 disabled:cursor-not-allowed"
+                      style={{ color: 'var(--hub-ink)' }}
+                    >
+                      <LogOut size={13} /> {t('server.personalOAuth.disconnect')}
+                    </button>
+                  ) : (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowMenu(false);
+                        if (personalBusy) return;
+                        handlePersonalOAuthConnect();
+                      }}
+                      disabled={personalBusy}
+                      className="flex items-center gap-2 w-full px-2.5 py-1.5 text-[13px] rounded-md hover:bg-[var(--hub-surface-hover)] text-left disabled:opacity-50 disabled:cursor-not-allowed"
+                      style={{ color: 'var(--hub-ink)' }}
+                    >
+                      <Link2 size={13} /> {t('server.personalOAuth.connect')}
+                    </button>
+                  )
                 )}
                 {supportsOAuthDisconnect && (
                   <button

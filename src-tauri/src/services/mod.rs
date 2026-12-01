@@ -1,4 +1,7 @@
 pub mod app_logger;
+pub mod data_scope;
+pub mod user_prefs;
+pub mod skill_discover;
 pub mod mcp_manager;
 pub mod runtime_env;
 pub mod server_service;

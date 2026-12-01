@@ -192,11 +192,11 @@
     "mcpApp": "MCP App — 此服务器暴露交互式 UI 资源",
     "visibility": "可见性",
     "visibilityPrivateShort": "私有",
-    "visibilityPrivate": "私有 — 仅所有者和管理员可见",
+    "visibilityPrivate": "私有（仅自己和管理员）",
     "visibilityPublicShort": "公开",
-    "visibilityPublic": "公开 — 所有已登录用户可见",
+    "visibilityPublic": "所有登录用户",
     "visibilityGroupShort": "共享",
-    "visibilityGroup": "共享 — 仅选中的用户可见",
+    "visibilityGroup": "指定用户/组",
     "visibilityDescription": "控制哪些非管理员用户可以发现并调用此服务器。管理员始终拥有访问权限。",
     "shareWithUsers": "共享给用户",
     "shareWithUsersDescription": "选中的用户可以发现并调用此服务器，但不能管理其配置。",
@@ -443,7 +443,20 @@
     "adding": "添加中…",
     "newToolsCount": "{{count}} 个新工具",
     "newToolsSinceLastReview": "自上次查看以来的新工具：{{count}} 个",
-    "markToolsSeen": "标记为已查看"
+    "markToolsSeen": "标记为已查看",
+    "visibilityHint": "多用户体系下其他用户能看到此条目的范围；免登录模式等同管理员不受限",
+    "sharedUsers": "分享给用户",
+    "sharedUsersPlaceholder": "用户名，逗号分隔",
+    "sharedUserGroups": "分享给用户组",
+    "sharedUserGroupsPlaceholder": "组名，逗号分隔",
+    "personalOAuth": {
+      "connect": "连接我的账号",
+      "disconnect": "断开我的授权",
+      "connectStarted": "个人授权已开始——请在浏览器中完成",
+      "connectFailed": "启动个人授权失败",
+      "disconnectSuccess": "已断开个人授权",
+      "disconnectFailed": "断开个人授权失败"
+    }
   },
   "status": {
     "sleeping": "休眠",
@@ -1534,7 +1547,7 @@
     "bearerKeyKind": "密钥类型",
     "bearerKeyKindSystem": "系统级",
     "bearerKeyKindUser": "用户级",
-    "bearerKeyOwner": "所属用户",
+    "bearerKeyOwner": "归属",
     "bearerKeySelectOwner": "请选择用户...",
     "bearerKeyAccessUserVisibility": "继承用户可见性",
     "bearerKeyShownOnce": "请立即复制此密钥，之后将不再显示。",
@@ -1942,7 +1955,9 @@
     "decisionDeviceSaved": "决策设备已保存",
     "searchNoResults": "未找到匹配的设置分区",
     "mustBePositiveNumber": "{{label}} 必须为正数",
-    "oauthClientId": "客户端 ID"
+    "oauthClientId": "客户端 ID",
+    "bearerKeyPersonal": "个人",
+    "credentialsTitle": "我的凭据"
   },
   "mcpb": {
     "upload": "上传",
@@ -2117,7 +2132,9 @@
     },
     "usernameExists": "用户名 '{{name}}' 已存在",
     "permissionDenied": "权限不足",
-    "adminRenameLocked": "系统保留账户，不可改名"
+    "adminRenameLocked": "系统保留账户，不可改名",
+    "suspendUntilPrompt": "封禁时长：天数（如 7）或截止日期（如 2026-12-31），留空=永久",
+    "suspendUntilInvalid": "无效的封禁时长/日期"
   },
   "api": {
     "errors": {
@@ -2311,7 +2328,8 @@
     "cleanupSuccess": "已清除所有活动记录",
     "cleanupError": "清除活动记录失败",
     "notAvailable": "活动跟踪功能仅在数据库模式下可用",
-    "responseContent": "输出原文"
+    "responseContent": "输出原文",
+    "operator": "操作者"
   },
   "template": {
     "exportButton": "导出模板",
@@ -2456,7 +2474,12 @@
     "selectFolder": "选择文件夹",
     "manualSelection": "手动选择",
     "noSkillFound": "未找到 Skill(无 SKILL.md)",
-    "manualSelectSkills": "手动选择skill(s)"
+    "manualSelectSkills": "手动选择skill(s)",
+    "discoverTitle": "发现技能",
+    "discoverSearchPlaceholder": "搜索 skills.sh 或粘贴 GitHub / skills.sh 链接…",
+    "discoverInstall": "安装",
+    "discoverInstalls": "{{count}} 次安装",
+    "discoverNothingToInstall": "该链接未找到可导入的技能"
   },
   "clientConfig": {
     "title": "复制 MCP 配置",
@@ -2527,32 +2550,22 @@
     }
   },
   "credentials": {
-    "title": "凭据",
-    "missing": "服务器“{{serverName}}”需要个人凭据。请在控制台 → 凭据中绑定所有必需字段。",
-    "description": "为共享服务器绑定自己的凭据。每次请求使用当前调用用户的凭据。",
-    "slots": "个人凭据字段",
-    "slotsHint": "仅声明字段名。所有字段均需用户绑定，缺失时不会回退到组织凭据。",
-    "target": "凭据目标",
-    "argsHint": "参数字段请在参数中使用 {{placeholder}}，将 API_KEY 替换为字段名。值按原样传入，无需 shell。",
-    "fieldName": "字段名",
-    "label": "显示名称（可选）",
-    "addSlot": "添加字段",
-    "removeSlot": "移除字段",
-    "personalBadge": "个人凭据",
-    "manage": "管理",
-    "configured": "已绑定",
-    "required": "需要绑定",
-    "writeOnly": "已保存的值无法查看。替换绑定时，请为所有字段填写新值。",
-    "replaceValue": "输入替换值",
-    "enterValue": "输入凭据",
-    "save": "保存绑定",
-    "delete": "删除绑定",
-    "saved": "绑定已保存",
-    "deleted": "绑定已删除",
-    "failed": "无法管理凭据",
-    "showAll": "显示所有服务器",
-    "loading": "加载中…",
-    "empty": "暂无需要个人凭据的共享服务器。"
+    "title": "我的凭据",
+    "add": "新增",
+    "server": "服务器",
+    "name": "凭据名",
+    "value": "值",
+    "serverPlaceholder": "服务器名（如 github）",
+    "namePlaceholder": "凭据名（如 API_KEY）",
+    "valuePlaceholder": "凭据值",
+    "empty": "暂无凭据",
+    "missingFields": "服务器/凭据名/值均不能为空",
+    "saved": "凭据已保存",
+    "deleteConfirm": "确定删除该凭据？",
+    "copyPrompt": "复制到目标服务器名：",
+    "copied": "已复制 {count} 条凭据",
+    "copyToServer": "复制到其他服务器",
+    "hint": "凭据按用户隔离存储；列表仅显示掩码（尾 4 位）。多用户关闭时仅管理员可用。"
   },
   "accessUrl": {
     "title": "服务访问地址",

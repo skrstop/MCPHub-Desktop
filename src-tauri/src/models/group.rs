@@ -36,7 +36,19 @@ pub struct Group {
     pub instructions: Option<String>,
     pub servers: Vec<JsonValue>,  // Can be string[] or GroupServerConfig[]
     pub created_at: String,
+    /// 数据归属（多用户体系）：创建者 username；存量回填 'admin'。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// 可见性：private（默认）/ group（点名分享）/ public。
+    #[serde(default = "default_group_visibility")]
+    pub visibility: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_with_users: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_with_user_groups: Option<Vec<String>>,
 }
+
+fn default_group_visibility() -> String { "private".to_string() }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +58,15 @@ pub struct GroupPayload {
     #[serde(default)]
     pub instructions: Option<String>,
     pub servers: Vec<JsonValue>,  // Can be string[] or GroupServerConfig[]
+    /// 归属字段（多用户体系）：owner 由命令层注入；visibility 缺省 private。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    #[serde(default)]
+    pub visibility: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_with_users: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_with_user_groups: Option<Vec<String>>,
 }
 
 /// A page of group-search results (searchable group dropdown / list search).

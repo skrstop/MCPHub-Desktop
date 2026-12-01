@@ -15,7 +15,16 @@ pub async fn list_servers(session: tauri::State<'_, SessionState>) -> Result<Vec
     // gates and redacts. skipAuth (desktop default) short-circuits, so the
     // single-user UI is unaffected (round 14 review).
     crate::commands::config::require_access(&session, "servers.view").await?;
+    let principal = crate::services::data_scope::principal_from_session(&session)
+        .await
+        .map_err(|e| e.to_string())?;
     let configs = server_service::list_all().await.map_err(|e| e.to_string())?;
+    let configs = match &principal {
+        // admin/免登录全可见；非 admin 按归属过滤（多用户体系第二层门控）
+        Some(p) if p.is_admin => configs,
+        Some(p) => configs.into_iter().filter(|c| crate::services::data_scope::server_visible(p, c)).collect(),
+        None => Vec::new(),
+    };
     let mut result = Vec::new();
 
     for cfg in configs {
@@ -97,9 +106,17 @@ pub async fn search_servers(
 
     // SQL prefilter on name/description (indexed ORDER BY; LIKE on the two
     // persisted searchable fields). Tool-name matching is added below.
+    let principal = crate::services::data_scope::principal_from_session(&session)
+        .await
+        .map_err(|e| e.to_string())?;
     let mut candidates = server_service::search_configs(&search)
         .await
         .map_err(|e| e.to_string())?;
+    if let Some(p) = &principal {
+        if !p.is_admin {
+            candidates.retain(|c| crate::services::data_scope::server_visible(p, c));
+        }
+    }
     let mut matched_names: std::collections::HashSet<String> =
         candidates.iter().map(|c| c.name.clone()).collect();
 
@@ -265,6 +282,17 @@ pub async fn get_server(session: tauri::State<'_, SessionState>, name: String) -
         .await
         .map_err(|e| e.to_string())?;
 
+    // 归属过滤：非 admin 不可见的服务器按不存在处理（多用户体系第二层门控）
+    if let Some(cfg) = &cfg {
+        if let Some(p) = crate::services::data_scope::principal_from_session(&session).await.map_err(|e| e.to_string())? {
+            if !crate::services::data_scope::server_visible(&p, cfg) {
+                return Ok(None);
+            }
+        } else {
+            return Ok(None);
+        }
+    }
+
     if let Some(cfg) = cfg {
         let (status, tools) = pool::get_entry_info(&name).await.unwrap_or_else(|| (
             ServerStatus {
@@ -303,6 +331,20 @@ pub async fn add_server(
     // Arbitrary command/args/env injection executes at app privileges on
     // next connect — admin-gated in multi-user mode (skipAuth short-circuits).
     crate::commands::config::require_access(&session, "servers.manage").await?;
+    // 归属注入：owner=创建者（admin/免登录创建的归 admin）。前端传来的
+    // owner 仅 admin 可指定（代管）；普通用户强制为本人。
+    let mut config = config;
+    let principal = crate::services::data_scope::principal_from_session(&session)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("Not authenticated")?;
+    if principal.is_admin {
+        if config.owner.is_none() {
+            config.owner = Some(principal.username.clone());
+        }
+    } else {
+        config.owner = Some(principal.username.clone());
+    }
     let saved = server_service::create(&config).await.map_err(|e| e.to_string())?;
     if saved.enabled {
         // Connect in background so the API returns immediately
@@ -330,7 +372,7 @@ pub async fn add_server(
 pub async fn update_server(
     session: State<'_, SessionState>,
     name: String,
-    config: ServerConfig,
+    mut config: ServerConfig,
 ) -> Result<ServerInfo, String> {
     crate::commands::config::require_access(&session, "servers.manage").await?;
     // Mirror of upstream #1055 ("avoid unnecessary runtime reloads when editing
@@ -343,6 +385,23 @@ pub async fn update_server(
     // covers the rename case: the old name's runtime is closed before the row is
     // rewritten to the new name, so no stdio child is orphaned).
     let existing = server_service::get_by_name(&name).await.map_err(|e| e.to_string())?;
+
+    // 归属守卫：仅 owner 或 admin 可改（权限点之外的第二道门）。普通用户
+    // 不能改归属（owner 强制保持原值）。
+    {
+        let principal = crate::services::data_scope::principal_from_session(&session)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("Not authenticated")?;
+        if let Some(prev) = &existing {
+            if !crate::services::data_scope::can_edit_server(&principal, prev) {
+                return Err("Permission denied".to_string());
+            }
+            if !principal.is_admin {
+                config.owner = prev.owner.clone();
+            }
+        }
+    }
 
     // A rename changes the pool key (old-name entry must be torn down + a new
     // one inserted under the new name), so it ALWAYS needs a reconnect even if
@@ -601,6 +660,18 @@ pub async fn delete_server(
     name: String,
 ) -> Result<(), String> {
     crate::commands::config::require_access(&session, "servers.manage").await?;
+    // 归属守卫：仅 owner 或 admin 可删（权限点之外的第二道门）
+    {
+        let principal = crate::services::data_scope::principal_from_session(&session)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("Not authenticated")?;
+        if let Some(cfg) = server_service::get_by_name(&name).await.map_err(|e| e.to_string())? {
+            if !crate::services::data_scope::can_edit_server(&principal, &cfg) {
+                return Err("Permission denied".to_string());
+            }
+        }
+    }
     pool::disconnect_server(&name).await.ok();
     server_service::delete(&name).await.map_err(|e| e.to_string())?;
     // Closing TOCTOU guard: between the pre-delete disconnect and the delete

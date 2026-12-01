@@ -162,8 +162,12 @@ const UsersPage: React.FC = () => {
                     <span
                       className="hub-tag"
                       style={{ fontSize: 10, color: 'var(--hub-err)', borderColor: 'var(--hub-err)' }}
+                      title={user.suspendedUntil || undefined}
                     >
                       {t('users.suspendedTag')}
+                      {user.suspendedUntil
+                        ? ` · ${new Date(user.suspendedUntil).toLocaleDateString()}`
+                        : ''}
                     </span>
                   )}
                 </div>
@@ -194,7 +198,32 @@ const UsersPage: React.FC = () => {
                   {!isCurrentUser && (
                     <button
                       onClick={async () => {
-                        const result = await setUserSuspended(user.username, !user.suspended);
+                        // suspended 增强：封禁时可选择截止时间（永久/7天/30天）
+                        let until: string | null = null;
+                        if (!user.suspended) {
+                          const choice = window.prompt(
+                            t('users.suspendUntilPrompt'),
+                            '',
+                          );
+                          if (choice === null) return;
+                          const trimmed = choice.trim();
+                          if (trimmed) {
+                            const days = Number(trimmed);
+                            if (Number.isFinite(days) && days > 0) {
+                              until = new Date(
+                                Date.now() + days * 86_400_000,
+                              ).toISOString();
+                            } else {
+                              const parsed = new Date(trimmed);
+                              if (Number.isNaN(parsed.getTime())) {
+                                setUserError(t('users.suspendUntilInvalid'));
+                                return;
+                              }
+                              until = parsed.toISOString();
+                            }
+                          }
+                        }
+                        const result = await setUserSuspended(user.username, !user.suspended, until);
                         if (!result?.success) {
                           setUserError(mapUserError(result?.message, t) || t('users.suspendError'));
                         }

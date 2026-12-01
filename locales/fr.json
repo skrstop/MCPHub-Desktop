@@ -192,11 +192,11 @@
     "mcpApp": "MCP App — ce serveur expose des ressources d'interface interactives",
     "visibility": "Visibilité",
     "visibilityPrivateShort": "Privé",
-    "visibilityPrivate": "Privé — uniquement le propriétaire et les administrateurs",
+    "visibilityPrivate": "Privé (propriétaire et admins uniquement)",
     "visibilityGroupShort": "Partagé",
-    "visibilityGroup": "Partagé — uniquement avec les utilisateurs sélectionnés",
+    "visibilityGroup": "Utilisateurs/groupes spécifiques",
     "visibilityPublicShort": "Public",
-    "visibilityPublic": "Public — tous les utilisateurs authentifiés",
+    "visibilityPublic": "Tous les utilisateurs connectés",
     "visibilityDescription": "Contrôle quels utilisateurs non administrateurs peuvent découvrir et appeler ce serveur. Les administrateurs ont toujours accès.",
     "shareWithUsers": "Partager avec des utilisateurs",
     "shareWithUsersDescription": "Les utilisateurs sélectionnés peuvent découvrir et appeler ce serveur, mais ne peuvent pas gérer sa configuration.",
@@ -443,7 +443,20 @@
     "adding": "Ajout…",
     "newToolsCount": "{{count}} nouveaux",
     "newToolsSinceLastReview": "Nouveaux outils depuis votre dernière consultation : {{count}}",
-    "markToolsSeen": "Marquer comme vus"
+    "markToolsSeen": "Marquer comme vus",
+    "visibilityHint": "Qui peut voir cette entrée en mode multi-utilisateur ; le mode sans connexion agit comme admin",
+    "sharedUsers": "Partagé avec les utilisateurs",
+    "sharedUsersPlaceholder": "Noms d'utilisateur, séparés par des virgules",
+    "sharedUserGroups": "Partagé avec les groupes d'utilisateurs",
+    "sharedUserGroupsPlaceholder": "Noms de groupes, séparés par des virgules",
+    "personalOAuth": {
+      "connect": "Connecter mon compte",
+      "disconnect": "Déconnecter mon autorisation",
+      "connectStarted": "Autorisation personnelle démarrée — terminez-la dans le navigateur",
+      "connectFailed": "Échec du démarrage de l'autorisation personnelle",
+      "disconnectSuccess": "Autorisation personnelle déconnectée",
+      "disconnectFailed": "Échec de la déconnexion de l'autorisation personnelle"
+    }
   },
   "status": {
     "sleeping": "En veille",
@@ -1942,7 +1955,9 @@
     "decisionDeviceSaved": "Périphérique de décision enregistré",
     "searchNoResults": "Aucune section de paramètres correspondante",
     "mustBePositiveNumber": "{{label}} doit être un nombre positif",
-    "oauthClientId": "ID client"
+    "oauthClientId": "ID client",
+    "bearerKeyPersonal": "Personnel",
+    "credentialsTitle": "Mes identifiants"
   },
   "mcpb": {
     "upload": "Télécharger",
@@ -2117,7 +2132,9 @@
     },
     "usernameExists": "Le nom d'utilisateur '{{name}}' existe déjà",
     "permissionDenied": "Permission refusée",
-    "adminRenameLocked": "Compte système réservé (renommage désactivé)"
+    "adminRenameLocked": "Compte système réservé (renommage désactivé)",
+    "suspendUntilPrompt": "Durée de suspension : jours (ex. 7) ou date de fin (ex. 2026-12-31), vide = permanent",
+    "suspendUntilInvalid": "Durée/date de suspension invalide"
   },
   "api": {
     "errors": {
@@ -2311,7 +2328,8 @@
     "cleanupSuccess": "Tous les enregistrements d'activité ont été supprimés",
     "cleanupError": "Échec de la suppression des enregistrements d'activité",
     "notAvailable": "Le suivi des activités est disponible uniquement en mode base de données",
-    "responseContent": "Sortie brute"
+    "responseContent": "Sortie brute",
+    "operator": "Opérateur"
   },
   "template": {
     "exportButton": "Exporter le modèle",
@@ -2456,7 +2474,12 @@
     "uninstallSuccess": "Désinstallé",
     "view": "Voir",
     "viewSkill": "Voir le skill",
-    "willInstall": "Installera"
+    "willInstall": "Installera",
+    "discoverTitle": "Découvrir des skills",
+    "discoverSearchPlaceholder": "Rechercher sur skills.sh ou coller un lien GitHub / skills.sh…",
+    "discoverInstall": "Installer",
+    "discoverInstalls": "{{count}} installations",
+    "discoverNothingToInstall": "Aucune skill importable trouvée à ce lien"
   },
   "clientConfig": {
     "title": "Copier la configuration MCP",
@@ -2527,32 +2550,22 @@
     }
   },
   "credentials": {
-    "title": "Identifiants",
-    "missing": "Des identifiants personnels sont requis pour « {{serverName}} ». Associez tous les champs requis dans Tableau de bord → Identifiants.",
-    "description": "Associez vos identifiants aux serveurs partagés. Chaque requête utilise les identifiants de son utilisateur.",
-    "slots": "Champs d’identifiants personnels",
-    "slotsHint": "Déclarez uniquement les noms des champs. Chaque champ est obligatoire, sans repli sur les identifiants de l’organisation.",
-    "target": "Destination du champ",
-    "argsHint": "Pour les champs d’argument, utilisez {{placeholder}} dans un argument en remplaçant API_KEY par le nom du champ. Les valeurs sont insérées littéralement sans shell.",
-    "fieldName": "Nom du champ",
-    "label": "Libellé (facultatif)",
-    "addSlot": "Ajouter un champ",
-    "removeSlot": "Retirer le champ",
-    "personalBadge": "Identifiants personnels",
-    "manage": "Gérer",
-    "configured": "Configuré",
-    "required": "Association requise",
-    "writeOnly": "Les valeurs enregistrées ne sont jamais affichées. Pour remplacer une association, renseignez tous les champs.",
-    "replaceValue": "Nouvelle valeur",
-    "enterValue": "Saisir l’identifiant",
-    "save": "Enregistrer",
-    "delete": "Supprimer l’association",
-    "saved": "Association enregistrée",
-    "deleted": "Association supprimée",
-    "failed": "Impossible de gérer les identifiants",
-    "showAll": "Afficher tous les serveurs",
-    "loading": "Chargement…",
-    "empty": "Aucun serveur partagé ne nécessite d’identifiants personnels."
+    "title": "Mes identifiants",
+    "add": "Ajouter",
+    "server": "Serveur",
+    "name": "Nom",
+    "value": "Valeur",
+    "serverPlaceholder": "Nom du serveur (ex. github)",
+    "namePlaceholder": "Nom de l'identifiant (ex. API_KEY)",
+    "valuePlaceholder": "Valeur de l'identifiant",
+    "empty": "Aucun identifiant",
+    "missingFields": "Serveur, nom et valeur sont requis",
+    "saved": "Identifiant enregistré",
+    "deleteConfirm": "Supprimer cet identifiant ?",
+    "copyPrompt": "Copier vers le serveur cible :",
+    "copied": "{count} identifiant(s) copié(s)",
+    "copyToServer": "Copier vers un autre serveur",
+    "hint": "Identifiants isolés par utilisateur ; liste masquée (4 derniers caractères). Admin seul si multi-utilisateur désactivé."
   },
   "accessUrl": {
     "title": "URL d'accès au service",

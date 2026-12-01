@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
+import { Search } from 'lucide-react';
 
 
 
@@ -30,6 +31,7 @@ import { apiGet } from '@/utils/fetchInterceptor';
 
 import SystemSettingsSection from '@/components/settings/SystemSettingsSection';
 import PasswordSection from '@/components/settings/PasswordSection';
+import CredentialsSection from '@/components/settings/CredentialsSection';
 import ExportConfigSection from '@/components/settings/ExportConfigSection';
 import McpRouterSection from '@/components/settings/McpRouterSection';
 import ToolResultCompressionSection from '@/components/settings/ToolResultCompressionSection';
@@ -392,20 +394,68 @@ const SettingsPage: React.FC = () => {
     [],
   );
 
+  // P4-4: upstream-parity layout — sticky left nav of visible sections;
+  // click expands (if collapsed) and scrolls to the section.
+  const navItems = useMemo(() => {
+    const items: Array<{ id: string; titleKey: string }> = [];
+    const push = (id: string, titleKey: string, visible: boolean) => {
+      if (visible) items.push({ id, titleKey });
+    };
+    push('toolPolicies', 'settings.toolPolicies.title', showSecToolPolicies);
+    push('bearerKeys', 'settings.bearerKeysSectionTitle', showSecBearerKeys);
+    push('smartRoutingConfig', 'pages.settings.smartRouting', showSecSmartRouting);
+    push('toolResultCompressionConfig', 'settings.toolResultCompressionTitle', showSecToolCompression);
+    push('oauthServerConfig', 'pages.settings.oauthServer', showSecOauth);
+    push('mcpRouterConfig', 'settings.mcpRouterConfig', showSecMcpRouter);
+    push('nameSeparator', 'settings.systemSettings', showSecNameSeparator);
+    push('modelVector', 'settings.mvTitle', isTauri() && showSecModels);
+    push('routingConfig', 'pages.settings.routeConfig', showSecRouting);
+    push('installConfig', 'settings.installConfig', showSecInstall);
+    push('password', 'auth.changePassword', true);
+    push('credentials', 'settings.credentialsTitle', true);
+    push('exportConfig', 'settings.exportMcpSettings', showSecExport);
+    push('dataCleanup', 'settings.dataCleanup.title', showSecDataCleanup);
+    return items.filter((it) => it.id === 'credentials' || it.id === 'password' || sectionShown(it.id as SettingsSectionId));
+  }, [showSecToolPolicies, showSecBearerKeys, showSecSmartRouting, showSecToolCompression, showSecOauth, showSecMcpRouter, showSecNameSeparator, showSecModels, showSecRouting, showSecInstall, showSecExport, showSecDataCleanup, sectionsVisible, settingsSearch]);
+
+  const handleNavClick = (id: string) => {
+    if (
+      id !== 'credentials' &&
+      id !== 'password' &&
+      id !== 'modelVector' &&
+      !sectionExpanded(id as SettingsSectionId, true)
+    ) {
+      toggleSection(id as Parameters<typeof toggleSection>[0]);
+    }
+    requestAnimationFrame(() => {
+      document.getElementById(`settings-sec-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
   return (
     <div>
       <SearchHighlightContext.Provider value={{ active: searchActive, tokens: searchTokens }}>
-      <div className="mb-6">
-        <h1 className="hub-h1">{t('pages.settings.title')}</h1>
-        <p className="hub-sub">{t('settings.subtitle') || ''}</p>
-        <input
-          type="search"
-          value={settingsSearch}
-          onChange={(e) => setSettingsSearch(e.target.value)}
-          aria-label={t('settings.searchPlaceholder', '搜索设置…') as string}
-          placeholder={t('settings.searchPlaceholder', '搜索设置…') as string}
-          className="mt-3 block w-full max-w-md py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
-        />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between mb-6">
+        <div>
+          <h1 className="hub-h1">{t('pages.settings.title')}</h1>
+          <p className="hub-sub">{t('settings.subtitle') || ''}</p>
+        </div>
+        <div className="relative w-full sm:w-72">
+          <Search
+            size={14}
+            aria-hidden="true"
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--hub-ink-3)]"
+          />
+          <input
+            type="search"
+            value={settingsSearch}
+            onChange={(e) => setSettingsSearch(e.target.value)}
+            aria-label={t('settings.searchPlaceholder', '搜索设置…') as string}
+            placeholder={t('settings.searchPlaceholder', '搜索设置…') as string}
+            className="hub-input"
+            style={{ paddingLeft: 32, paddingRight: 28 }}
+          />
+        </div>
       </div>
 
       {searchEmpty && (
@@ -414,7 +464,26 @@ const SettingsPage: React.FC = () => {
         </p>
       )}
 
-      {showSecToolPolicies && sectionShown('toolPolicies') && (
+      {/* P4-4: upstream-parity 2-column layout — sticky section nav + content */}
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[232px_minmax(0,1fr)]">
+        <aside className="sticky top-6 hidden lg:block">
+          <nav aria-label={t('pages.settings.title')} className="hub-card flex flex-col gap-0.5 p-1.5">
+            {navItems.map((it) => (
+              <button
+                key={it.id}
+                type="button"
+                onClick={() => handleNavClick(it.id)}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] text-[var(--hub-ink-2)] transition-colors hover:bg-[var(--hub-surface-hover)] hover:text-[var(--hub-ink)]"
+              >
+                <span className="min-w-0 flex-1 truncate">{t(it.titleKey)}</span>
+              </button>
+            ))}
+          </nav>
+        </aside>
+
+        <div className="min-w-0 space-y-4">
+
+      <div id="settings-sec-toolPolicies" className="scroll-mt-6">{showSecToolPolicies && sectionShown('toolPolicies') && (
         <ToolPolicyPanel
           nameSeparator={nameSeparator}
           rules={toolPolicies}
@@ -428,9 +497,9 @@ const SettingsPage: React.FC = () => {
           expanded={sectionExpanded('toolPolicies', sectionsVisible.toolPolicies)}
           onToggle={() => toggleSection('toolPolicies')}
         />
-      )}
+      )}</div>
 
-      {showSecBearerKeys && sectionShown('bearerKeys') && (
+      <div id="settings-sec-bearerKeys" className="scroll-mt-6">{showSecBearerKeys && sectionShown('bearerKeys') && (
       <BearerKeysSection
         isAdmin={isAdmin}
         loading={loading}
@@ -450,11 +519,11 @@ const SettingsPage: React.FC = () => {
         refreshBearerKeys={refreshBearerKeys}
         users={users}
       />
-      )}
+      )}</div>
 
 
 
-      {showSecSmartRouting && sectionShown('smartRoutingConfig') && (
+      <div id="settings-sec-smartRoutingConfig" className="scroll-mt-6">{showSecSmartRouting && sectionShown('smartRoutingConfig') && (
       <SmartRoutingSection
         loading={loading}
         expanded={sectionExpanded('smartRoutingConfig', sectionsVisible.smartRoutingConfig)}
@@ -467,11 +536,11 @@ const SettingsPage: React.FC = () => {
         routingConfig={routingConfig}
         bearerKeys={bearerKeys}
       />
-      )}
+      )}</div>
 
 
 
-      {showSecToolCompression && sectionShown('toolResultCompressionConfig') && (
+      <div id="settings-sec-toolResultCompressionConfig" className="scroll-mt-6">{showSecToolCompression && sectionShown('toolResultCompressionConfig') && (
       <ToolResultCompressionSection
         expanded={sectionExpanded('toolResultCompressionConfig', sectionsVisible.toolResultCompressionConfig)}
         onToggle={() => toggleSection('toolResultCompressionConfig')}
@@ -480,10 +549,10 @@ const SettingsPage: React.FC = () => {
         updateConfig={updateToolResultCompressionConfig}
         updateConfigBatch={updateToolResultCompressionConfigBatch}
       />
-      )}
+      )}</div>
 
 
-      {showSecOauth && sectionShown('oauthServerConfig') && (
+      <div id="settings-sec-oauthServerConfig" className="scroll-mt-6">{showSecOauth && sectionShown('oauthServerConfig') && (
       <OAuthServerSection
         loading={loading}
         expanded={sectionExpanded('oauthServerConfig', sectionsVisible.oauthServerConfig)}
@@ -493,11 +562,11 @@ const SettingsPage: React.FC = () => {
         updateOAuthServerConfig={updateOAuthServerConfig}
         updateSystemConfig={updateSystemConfig}
       />
-      )}
+      )}</div>
 
 
 
-      {showSecMcpRouter && sectionShown('mcpRouterConfig') && (
+      <div id="settings-sec-mcpRouterConfig" className="scroll-mt-6">{showSecMcpRouter && sectionShown('mcpRouterConfig') && (
       <McpRouterSection
         expanded={sectionExpanded('mcpRouterConfig', sectionsVisible.mcpRouterConfig)}
         onToggle={() => toggleSection('mcpRouterConfig')}
@@ -505,10 +574,10 @@ const SettingsPage: React.FC = () => {
         mcpRouterConfig={mcpRouterConfig}
         updateMCPRouterConfig={updateMCPRouterConfig}
       />
-      )}
+      )}</div>
 
 
-      {showSecNameSeparator && sectionShown('nameSeparator') && (
+      <div id="settings-sec-nameSeparator" className="scroll-mt-6">{showSecNameSeparator && sectionShown('nameSeparator') && (
       <SystemSettingsSection
         loading={loading}
         expanded={sectionExpanded('nameSeparator', sectionsVisible.nameSeparator)}
@@ -520,15 +589,15 @@ const SettingsPage: React.FC = () => {
         nameSeparator={nameSeparator}
         onUpdateNameSeparator={updateNameSeparator}
       />
-      )}
+      )}</div>
 
 
       {/* 模型和向量（桌面端专属）：共享的本地 embedding 模型与向量库运行时
           管理入口（单实例，RAG / Smart Routing 共享）。Web 模式无本地运行时，
           不渲染。见 doc/smart_routing_port_plan_20260925.md §3.4。 */}
-      {isTauri() && showSecModels && sectionShown('modelVector') && <ModelVectorSettings />}
+      <div id="settings-sec-modelVector" className="scroll-mt-6">{isTauri() && showSecModels && sectionShown('modelVector') && <ModelVectorSettings />}</div>
 
-      {showSecRouting && sectionShown('routingConfig') && (
+      <div id="settings-sec-routingConfig" className="scroll-mt-6">{showSecRouting && sectionShown('routingConfig') && (
       <RouteConfigSection
         expanded={sectionExpanded('routingConfig', sectionsVisible.routingConfig)}
         onToggle={() => toggleSection('routingConfig')}
@@ -540,10 +609,10 @@ const SettingsPage: React.FC = () => {
         allowedCidrs={allowedCidrs}
         updateAllowedCidrs={updateAllowedCidrs}
       />
-      )}
+      )}</div>
 
 
-      {showSecInstall && sectionShown('installConfig') && (
+      <div id="settings-sec-installConfig" className="scroll-mt-6">{showSecInstall && sectionShown('installConfig') && (
       <InstallConfigSection
         expanded={sectionExpanded('installConfig', sectionsVisible.installConfig)}
         onToggle={() => toggleSection('installConfig')}
@@ -552,35 +621,41 @@ const SettingsPage: React.FC = () => {
         onChange={handleInstallConfigChange}
         onSave={saveInstallConfig}
       />
-      )}
+      )}</div>
 
 
-      {sectionShown('password') && (
+      <div id="settings-sec-password" className="scroll-mt-6">{sectionShown('password') && (
       <PasswordSection
         skipAuth={auth.skipAuth}
         expanded={sectionExpanded('password', sectionsVisible.password)}
         onToggle={() => toggleSection('password')}
       />
-      )}
+      )}</div>
+
+      {/* 用户凭据（P3）：按用户隔离，登录用户均可用（免登录=admin） */}
+      <div id="settings-sec-credentials" className="scroll-mt-6"><CredentialsSection /></div>
 
 
-      {showSecExport && sectionShown('exportConfig') && (
+      <div id="settings-sec-exportConfig" className="scroll-mt-6">{showSecExport && sectionShown('exportConfig') && (
       <ExportConfigSection
         expanded={sectionExpanded('exportConfig', sectionsVisible.exportConfig)}
         onToggle={() => toggleSection('exportConfig')}
         exportMCPSettings={exportMCPSettings}
       />
-      )}
+      )}</div>
 
 
-      {showSecDataCleanup && sectionShown('dataCleanup') && (
+      <div id="settings-sec-dataCleanup" className="scroll-mt-6">{showSecDataCleanup && sectionShown('dataCleanup') && (
       <DataCleanupSection
         loading={loading}
         expanded={sectionExpanded('dataCleanup', sectionsVisible.dataCleanup)}
         onToggle={() => toggleSection('dataCleanup')}
       />
-      )}
+      )}</div>
 
+
+        </div>
+      </div>
 
       </SearchHighlightContext.Provider>
     </div>

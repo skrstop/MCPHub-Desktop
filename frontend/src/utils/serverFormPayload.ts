@@ -188,6 +188,13 @@ export const buildServerPayload = ({
     // stored link.
     repositoryUrl: formData.repositoryUrl?.trim() || undefined,
     documentationUrl: formData.documentationUrl?.trim() || undefined,
+    // 归属与可见性（多用户体系）：owner 由后端注入/守卫，这里只透传
+    // visibility 与分享列表。
+    visibility: formData.visibility ?? 'private',
+    sharedWithUsers: formData.sharedWithUsers?.length ? formData.sharedWithUsers : undefined,
+    sharedWithUserGroups: formData.sharedWithUserGroups?.length
+      ? formData.sharedWithUserGroups
+      : undefined,
     options,
   };
 

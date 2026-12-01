@@ -267,9 +267,26 @@ pub struct ServerConfig {
     pub documentation_url: Option<String>,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// 数据归属（多用户体系，origin #817/#1037/#1429 parity）：创建者的
+    /// username。admin 全见；普通用户按 visibility/分享过滤。存量行迁移时
+    /// 回填 'admin'。前端 camelCase。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// 可见性：private（默认，仅 owner/admin）/ group（点名分享）/ public
+    /// （所有登录用户可见）。
+    #[serde(default = "default_visibility")]
+    pub visibility: String,
+    /// visibility=group 时点名的用户名列表。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_with_users: Option<Vec<String>>,
+    /// visibility=group 时点名的用户组列表（组名，见 users.userGroups）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_with_user_groups: Option<Vec<String>>,
 }
 
 fn default_true() -> bool { true }
+
+fn default_visibility() -> String { "private".to_string() }
 
 /// Maximum length of a single tag (origin #1507 `SERVER_TAG_MAX_LENGTH`).
 pub const SERVER_TAG_MAX_LENGTH: usize = 64;

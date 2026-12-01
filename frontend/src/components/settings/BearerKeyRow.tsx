@@ -455,6 +455,14 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
     <tr className="hover:bg-gray-50 dark:bg-[var(--hub-item)] dark:hover:bg-[var(--hub-item-hover)]">
       <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
         {keyData.name}
+        {keyData.kind === 'user' && (
+          <span
+            className="ml-2 inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-blue-700 dark:border-blue-700/60 dark:bg-blue-900/20 dark:text-blue-300"
+            title={keyData.owner ? `${t('settings.bearerKeyOwner')}: ${keyData.owner}` : undefined}
+          >
+            {t('settings.bearerKeyPersonal')}
+          </span>
+        )}
       </td>
       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 font-mono">
         <div className="flex items-center gap-2">

@@ -2,6 +2,7 @@ import {
   Skill,
   SkillAgent,
   ScannedSkill,
+  SkillSearchResult,
   ExportResultItem,
   SkillPage,
   ApiResponse,
@@ -112,6 +113,36 @@ export const scanFolderForSkills = async (path: string): Promise<ScannedSkill[]>
     throw new Error(response.message || 'Failed to scan folder');
   }
   return response.data || [];
+};
+
+/**
+ * Search the skills.sh catalog (P4-1). Empty query = popular list.
+ */
+export const discoverSkills = async (query: string): Promise<SkillSearchResult[]> => {
+  const response: ApiResponse<SkillSearchResult[]> = await apiGet(
+    `/skills/discover?q=${encodeURIComponent(query)}`,
+  );
+  if (!response.success) {
+    throw new Error(response.message || 'Failed to search skills.sh');
+  }
+  return response.data || [];
+};
+
+/**
+ * Download a remote skill (GitHub tree URL or skills.sh URL) and scan it for
+ * import. Returns scanned skills ready to pass to importSkills.
+ */
+export const installRemoteSkill = async (url: string): Promise<ScannedSkill[]> => {
+  const response: ApiResponse<ScannedSkill[]> = await apiPost('/skills/install-remote', { url });
+  if (!response.success) {
+    throw new Error(response.message || 'Failed to download remote skill');
+  }
+  return response.data || [];
+};
+
+/** Remove the temp download dir created by installRemoteSkill. */
+export const cleanupRemoteSkill = async (): Promise<void> => {
+  await apiPost('/skills/install-remote/cleanup', {});
 };
 
 /**

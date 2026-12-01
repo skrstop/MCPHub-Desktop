@@ -24,6 +24,7 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
   // Normalize: strip leading slash and query string (Tauri commands don't use query params)
   const p = endpoint.replace(/^\//, '').split('?')[0];
   const segs = p.split('/');
+  const fullUrl = endpoint;
 
   // Public config (skipAuth check, no auth required)
   if (p === 'public-config' && m === 'GET')
@@ -127,6 +128,16 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
     return { command: 'oauth_disconnect', args: { serverName: decodeURIComponent(segs[1]) } };
   if (segs[0] === 'servers' && segs.length === 4 && segs[2] === 'oauth' && segs[3] === 'status' && m === 'GET')
     return { command: 'get_server_oauth_status', args: { serverName: decodeURIComponent(segs[1]) } };
+  // Personal upstream OAuth (P3-6): per-user grants under /oauth/personal/*.
+  if (segs[0] === 'servers' && segs.length === 5 && segs[2] === 'oauth' && segs[3] === 'personal' && segs[4] === 'connect' && m === 'POST')
+    return {
+      command: 'personal_oauth_connect',
+      args: { serverName: decodeURIComponent(segs[1]), challenge: (body as { challenge?: string } | null)?.challenge ?? null },
+    };
+  if (segs[0] === 'servers' && segs.length === 5 && segs[2] === 'oauth' && segs[3] === 'personal' && segs[4] === 'disconnect' && m === 'POST')
+    return { command: 'personal_oauth_disconnect', args: { serverName: decodeURIComponent(segs[1]) } };
+  if (segs[0] === 'servers' && segs.length === 5 && segs[2] === 'oauth' && segs[3] === 'personal' && segs[4] === 'status' && m === 'GET')
+    return { command: 'get_personal_oauth_status', args: { serverName: decodeURIComponent(segs[1]) } };
   // OAuth Provider client management (v1.1.1004 §B4).
   if (segs[0] === 'oauth-clients' && segs.length === 1 && m === 'GET')
     return { command: 'list_oauth_clients', args: {} };
@@ -264,6 +275,9 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
       description?: string;
       instructions?: string;
       servers?: Array<unknown>;
+      visibility?: 'private' | 'group' | 'public';
+      sharedWithUsers?: string[];
+      sharedWithUserGroups?: string[];
     } | null;
     return {
       command: 'add_group',
@@ -276,6 +290,9 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
           instructions: b?.instructions,
           servers: b?.servers ?? [],
           // Default [] = expose no builtins until the user explicitly selects.
+          visibility: b?.visibility,
+          sharedWithUsers: b?.sharedWithUsers,
+          sharedWithUserGroups: b?.sharedWithUserGroups,
         },
       },
     };
@@ -292,6 +309,9 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
       description?: string;
       instructions?: string;
       servers?: Array<unknown>;
+      visibility?: 'private' | 'group' | 'public';
+      sharedWithUsers?: string[];
+      sharedWithUserGroups?: string[];
     } | null;
     return {
       command: 'update_group',
@@ -304,6 +324,9 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
           // ANY group edit silently wiped the stored instructions.
           instructions: b?.instructions,
           servers: b?.servers ?? [],
+          visibility: b?.visibility,
+          sharedWithUsers: b?.sharedWithUsers,
+          sharedWithUserGroups: b?.sharedWithUserGroups,
         },
       },
     };
@@ -393,7 +416,11 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
     if (b && 'suspended' in b && b.isAdmin === undefined && b.newPassword === undefined) {
       return {
         command: 'set_user_suspended',
-        args: { username: decodeURIComponent(segs[1]), suspended: !!b.suspended },
+        args: {
+          username: decodeURIComponent(segs[1]),
+          suspended: !!b.suspended,
+          suspendedUntil: b.suspendedUntil ?? null,
+        },
       };
     }
     return {
@@ -748,6 +775,24 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
     if (segs[1] === 'scan-folder' && m === 'POST') {
       const b = body as { path?: string } | null;
       return { command: 'scan_folder_for_skills', args: { path: b?.path ?? '' } };
+    }
+
+    // GET /skills/discover?q= — search the skills.sh catalog (P4-1)
+    if (segs[1] === 'discover' && m === 'GET') {
+      const url = new URL(fullUrl, 'http://local');
+      return { command: 'discover_skills', args: { query: url.searchParams.get('q') ?? '' } };
+    }
+
+    // POST /skills/install-remote — download a remote skill (GitHub tree /
+    // skills.sh URL) into a temp dir and scan it for import (P4-1)
+    if (segs[1] === 'install-remote' && m === 'POST') {
+      const b = body as { url?: string } | null;
+      return { command: 'install_remote_skill', args: { url: b?.url ?? '' } };
+    }
+
+    // POST /skills/install-remote/cleanup — remove the temp download dir
+    if (segs[1] === 'install-remote' && segs[2] === 'cleanup' && m === 'POST') {
+      return { command: 'cleanup_remote_skill', args: {} };
     }
 
     // POST /skills/export — export skills to agents (Phase 2.4: real command)

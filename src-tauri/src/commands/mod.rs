@@ -22,3 +22,4 @@ pub mod rag;
 pub mod smart_routing;
 pub mod oauth;
 pub mod mcpb;
+pub mod user_prefs;

@@ -253,6 +253,10 @@ pub async fn import_from_json(json: &str) -> Result<ImportSummary> {
                 start_on_demand: raw.start_on_demand,
                 idle_timeout_ms: raw.idle_timeout_ms,
                 enabled: !raw.disabled.unwrap_or(false),
+        owner: None,
+        visibility: "private".to_string(),
+        shared_with_users: None,
+        shared_with_user_groups: None,
             };
 
             match server_service::create(&cfg).await {
@@ -278,6 +282,7 @@ pub async fn import_from_json(json: &str) -> Result<ImportSummary> {
                         Some(UserRole::User)
                     },
                     permissions: None,
+                    user_groups: None,
                 };
                 match user_service::create(&payload).await {
                     Ok(_) => summary.users_imported += 1,

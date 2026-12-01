@@ -8,6 +8,13 @@ pub struct BearerKey {
     pub name: String,
     pub token: String,
     pub enabled: bool,
+    /// 'system'（admin 管理，可走 dashboard API）| 'user'（个人 key，归属
+    /// owner；multiUser 关闭时拒绝对外鉴权）。origin #874 parity。
+    #[serde(default = "default_key_kind")]
+    pub kind: String,
+    /// 个人 key 的归属用户；system key 恒为 'admin'。
+    #[serde(default = "default_key_owner")]
+    pub owner: String,
     /// "all" | "groups" | "servers" | "custom" | "exclude"
     pub access_type: String,
     pub allowed_groups: Vec<String>,
@@ -36,6 +43,12 @@ pub struct BearerKeyPayload {
     pub name: String,
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+    /// 创建/更新时的 key 类别；缺省 system。普通用户强制 user 且 owner=本人。
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// owner 仅 admin 可指定（代管）；普通用户强制本人。
+    #[serde(default)]
+    pub owner: Option<String>,
     #[serde(default = "default_access_type")]
     pub access_type: String,
     #[serde(default)]
@@ -102,6 +115,14 @@ pub fn is_expired(key: &BearerKey, now: chrono::DateTime<chrono::Utc>) -> bool {
 
 fn default_enabled() -> bool {
     true
+}
+
+fn default_key_kind() -> String {
+    "system".to_string()
+}
+
+fn default_key_owner() -> String {
+    "admin".to_string()
 }
 
 fn default_access_type() -> String {

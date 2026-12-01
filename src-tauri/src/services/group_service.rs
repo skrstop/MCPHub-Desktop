@@ -14,10 +14,25 @@ fn row_to_group(r: &sqlx::sqlite::SqliteRow) -> Result<Group> {
         instructions: r.try_get("instructions").ok().flatten(),
         servers,
         created_at: r.try_get("created_at")?,
+        owner: r.try_get::<Option<String>, _>("owner").unwrap_or(None),
+        visibility: r
+            .try_get::<Option<String>, _>("visibility")
+            .unwrap_or(None)
+            .unwrap_or_else(|| "public".to_string()),
+        shared_with_users: r
+            .try_get::<Option<String>, _>("shared_with_users")
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::from_str(&v).ok()),
+        shared_with_user_groups: r
+            .try_get::<Option<String>, _>("shared_with_user_groups")
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::from_str(&v).ok()),
     })
 }
 
-const SELECT_COLS: &str = "id, name, description, instructions, servers, created_at";
+const SELECT_COLS: &str = "id, name, description, instructions, servers, created_at, owner, visibility, shared_with_users, shared_with_user_groups";
 
 pub async fn list_all() -> Result<Vec<Group>> {
     let rows = sqlx::query(sqlx::AssertSqlSafe(&*format!(
@@ -163,14 +178,18 @@ pub async fn create(payload: &GroupPayload) -> Result<Group> {
 
     let mut tx = db::pool().begin().await?;
     sqlx::query(
-        "INSERT INTO groups (id, name, description, instructions, servers) \
-         VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO groups (id, name, description, instructions, servers, owner, visibility, shared_with_users, shared_with_user_groups) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&payload.name)
     .bind(&payload.description)
     .bind(&payload.instructions)
     .bind(&servers_json)
+    .bind(payload.owner.clone().unwrap_or_else(|| "admin".to_string()))
+    .bind(payload.visibility.clone().unwrap_or_else(|| "private".to_string()))
+    .bind(payload.shared_with_users.as_ref().map(serde_json::to_string).transpose()?.as_deref().unwrap_or("[]"))
+    .bind(payload.shared_with_user_groups.as_ref().map(serde_json::to_string).transpose()?.as_deref().unwrap_or("[]"))
     .execute(&mut *tx)
     .await
     .map_err(|e| {
@@ -220,12 +239,16 @@ pub async fn update(id: &str, payload: &GroupPayload) -> Result<Group> {
         .await?
         .and_then(|r| r.try_get("name").ok());
     let result = sqlx::query(
-        "UPDATE groups SET name=?, description=?, instructions=?, servers=? WHERE id=?",
+        "UPDATE groups SET name=?, description=?, instructions=?, servers=?, owner=?, visibility=?, shared_with_users=?, shared_with_user_groups=? WHERE id=?",
     )
     .bind(&payload.name)
     .bind(&payload.description)
     .bind(&payload.instructions)
     .bind(&servers_json)
+    .bind(payload.owner.clone().unwrap_or_else(|| "admin".to_string()))
+    .bind(payload.visibility.clone().unwrap_or_else(|| "private".to_string()))
+    .bind(payload.shared_with_users.as_ref().map(serde_json::to_string).transpose()?.as_deref().unwrap_or("[]"))
+    .bind(payload.shared_with_user_groups.as_ref().map(serde_json::to_string).transpose()?.as_deref().unwrap_or("[]"))
     .bind(id)
     .execute(&mut *tx)
     .await
@@ -396,6 +419,10 @@ mod tests {
             description: Some("test group".to_string()),
             instructions: instructions.map(|s| s.to_string()),
             servers: vec![json!({"name": "srv-a", "tools": "all"})],
+            owner: None,
+            visibility: None,
+            shared_with_users: None,
+            shared_with_user_groups: None,
         }
     }
 
@@ -473,7 +500,9 @@ mod tests {
             excluded_groups: vec![old.clone(), "keep-b".to_string()],
             excluded_servers: vec!["srv".to_string()],
             expires_in_days: None,
-        };
+                kind: None,
+        owner: None,
+};
         let key = crate::services::bearer_key_service::create(&p).await.unwrap();
         // A second key that must stay untouched.
         p.name = format!("k2-{suffix}");

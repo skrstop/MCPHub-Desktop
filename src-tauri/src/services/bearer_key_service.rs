@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 pub async fn list_all() -> Result<Vec<BearerKey>> {
     let rows = sqlx::query(
-        "SELECT k.id, k.name, k.token, k.enabled, k.access_type, k.allowed_groups, k.allowed_servers, \
+        "SELECT k.id, k.name, k.token, k.enabled, k.kind, k.owner, k.access_type, k.allowed_groups, k.allowed_servers, \
          k.excluded_groups, k.excluded_servers, k.created_at, k.expires_at, u.last_used_at \
          FROM bearer_keys k \
          LEFT JOIN bearer_key_usage u ON u.key_id = k.id \
@@ -26,6 +26,8 @@ pub async fn list_all() -> Result<Vec<BearerKey>> {
                 name: r.try_get("name")?,
                 token: r.try_get("token")?,
                 enabled: enabled != 0,
+                kind: r.try_get::<Option<String>, _>("kind").unwrap_or(Some("system".into())).unwrap_or_else(|| "system".into()),
+                owner: r.try_get::<Option<String>, _>("owner").unwrap_or(Some("admin".into())).unwrap_or_else(|| "admin".into()),
                 access_type: r.try_get("access_type")?,
                 allowed_groups: serde_json::from_str(&groups_json).unwrap_or_default(),
                 allowed_servers: serde_json::from_str(&servers_json).unwrap_or_default(),
@@ -112,13 +114,15 @@ pub async fn create(payload: &BearerKeyPayload) -> Result<BearerKey> {
     };
 
     sqlx::query(
-        "INSERT INTO bearer_keys (id, name, token, enabled, access_type, allowed_groups, allowed_servers, excluded_groups, excluded_servers, expires_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO bearer_keys (id, name, token, enabled, kind, owner, access_type, allowed_groups, allowed_servers, excluded_groups, excluded_servers, expires_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&payload.name)
     .bind(&token)
     .bind(payload.enabled as i64)
+    .bind(payload.kind.clone().unwrap_or_else(|| "system".to_string()))
+    .bind(payload.owner.clone().unwrap_or_else(|| "admin".to_string()))
     .bind(&payload.access_type)
     .bind(&groups_json)
     .bind(&servers_json)
@@ -138,6 +142,8 @@ pub async fn create(payload: &BearerKeyPayload) -> Result<BearerKey> {
         name: payload.name.clone(),
         token,
         enabled: payload.enabled,
+        kind: payload.kind.clone().unwrap_or_else(|| "system".to_string()),
+        owner: payload.owner.clone().unwrap_or_else(|| "admin".to_string()),
         access_type: payload.access_type.clone(),
         allowed_groups: payload.allowed_groups.clone(),
         allowed_servers: payload.allowed_servers.clone(),
@@ -220,7 +226,7 @@ pub async fn update(id: &str, payload: &BearerKeyPayload) -> Result<Option<Beare
     }
 
     let row = sqlx::query(
-        "SELECT id, name, token, enabled, access_type, allowed_groups, allowed_servers, \
+        "SELECT id, name, token, enabled, kind, owner, access_type, allowed_groups, allowed_servers, \
          excluded_groups, excluded_servers, created_at, expires_at, NULL AS last_used_at \
          FROM bearer_keys WHERE id = ?",
     )
@@ -241,6 +247,8 @@ pub async fn update(id: &str, payload: &BearerKeyPayload) -> Result<Option<Beare
                 name: r.try_get("name")?,
                 token: r.try_get("token")?,
                 enabled: enabled != 0,
+                kind: r.try_get::<Option<String>, _>("kind").unwrap_or(Some("system".into())).unwrap_or_else(|| "system".into()),
+                owner: r.try_get::<Option<String>, _>("owner").unwrap_or(Some("admin".into())).unwrap_or_else(|| "admin".into()),
                 access_type: r.try_get("access_type")?,
                 allowed_groups: serde_json::from_str(&groups_json).unwrap_or_default(),
                 allowed_servers: serde_json::from_str(&servers_json).unwrap_or_default(),
@@ -288,6 +296,8 @@ mod expiry_tests {
             created_at: String::new(),
             expires_at: raw.map(|s| s.to_string()),
             last_used_at: None,
+            kind: "system".to_string(),
+            owner: "admin".to_string(),
         }
     }
 
@@ -355,6 +365,8 @@ mod tests {
             excluded_groups: Vec::new(),
             excluded_servers: Vec::new(),
             expires_in_days: None,
+            kind: None,
+            owner: None,
         }
     }
 

@@ -241,6 +241,9 @@ pub struct ToolPolicy {
     failed: bool,
     rules: Vec<ToolPolicyRule>,
     subject_key_id: Option<String>,
+    /// 请求主体用户名（多用户体系）：user key → 其 owner；system key/免登录
+    /// → 'admin'。username 选择器规则据此生效（此前恒 None 永不命中）。
+    subject_username: Option<String>,
     group_id: Option<String>,
     /// server name → id (origin resolves ids per authorize; the desktop
     /// snapshots the map once per request).
@@ -284,7 +287,7 @@ impl ToolPolicy {
         evaluate_tool_policy(
             &self.rules,
             SubjectRef {
-                username: None,
+                username: self.subject_username.as_deref(),
                 key_id: self.subject_key_id.as_deref(),
             },
             TargetRef {
@@ -321,6 +324,7 @@ impl ToolPolicy {
             failed: true,
             rules: Vec::new(),
             subject_key_id: None,
+            subject_username: None,
             group_id: None,
             server_ids: Default::default(),
         }
@@ -372,12 +376,24 @@ pub async fn get_tool_policy(route: Option<&str>, key_id: Option<&str>) -> ToolP
         },
     };
     let subject_key_id = key_id.map(str::to_string);
+    // 主体用户名：user key → owner；system key/无 key 上下文 → 'admin'
+    //（免登录就是不需要登录的 admin）。
+    let subject_username = match key_id {
+        Some(kid) => crate::services::bearer_key_service::list_all()
+            .await
+            .ok()
+            .and_then(|keys| keys.into_iter().find(|k| k.id == kid))
+            .map(|k| if k.kind == "user" { k.owner } else { "admin".to_string() })
+            .or_else(|| Some("admin".to_string())),
+        None => Some("admin".to_string()),
+    };
     if rules.is_empty() {
         return ToolPolicy {
             active: false,
             failed: false,
             rules,
             subject_key_id,
+            subject_username,
             group_id: None,
             server_ids: Default::default(),
         };
@@ -423,6 +439,7 @@ pub async fn get_tool_policy(route: Option<&str>, key_id: Option<&str>) -> ToolP
         failed: false,
         rules,
         subject_key_id,
+        subject_username,
         group_id,
         server_ids,
     }
@@ -863,6 +880,7 @@ mod tests {
             failed: false,
             rules: parsed,
             subject_key_id: None,
+            subject_username: None,
             group_id: None,
             server_ids: [("srv".to_string(), "srv-id".to_string())].into_iter().collect(),
         };

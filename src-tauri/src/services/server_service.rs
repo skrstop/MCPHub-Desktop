@@ -31,7 +31,7 @@ fn encode_server_type(t: &ServerType) -> &'static str {
 
 pub async fn list_all_enabled() -> Result<Vec<ServerConfig>> {
     let rows = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups
          FROM servers WHERE enabled = 1",
     )
     .fetch_all(db::pool())
@@ -41,7 +41,7 @@ pub async fn list_all_enabled() -> Result<Vec<ServerConfig>> {
 
 pub async fn list_all() -> Result<Vec<ServerConfig>> {
     let rows = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups
          FROM servers ORDER BY name",
     )
     .fetch_all(db::pool())
@@ -57,7 +57,7 @@ pub async fn search_configs(search_key: &str) -> Result<Vec<ServerConfig>> {
     let key = search_key.trim();
     if key.is_empty() {
         let rows = sqlx::query(
-            "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled \
+            "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups \
              FROM servers ORDER BY name",
         )
         .fetch_all(db::pool())
@@ -79,7 +79,7 @@ pub async fn search_configs(search_key: &str) -> Result<Vec<ServerConfig>> {
             let counts: std::collections::HashMap<String, i64> =
                 weighted.into_iter().collect();
             let all = sqlx::query(
-                "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled \
+                "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups \
                  FROM servers ORDER BY name",
             )
             .fetch_all(db::pool())
@@ -112,7 +112,7 @@ async fn like_search(key: &str) -> Result<Vec<ServerConfig>> {
             .replace('_', "\\_")
     );
     let rows = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled \
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups \
          FROM servers \
          WHERE LOWER(name) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(description, '')) LIKE ? ESCAPE '\\' \
          OR LOWER(COALESCE(tags, '[]')) LIKE ? ESCAPE '\\' \
@@ -128,7 +128,7 @@ async fn like_search(key: &str) -> Result<Vec<ServerConfig>> {
 
 pub async fn get_by_name(name: &str) -> Result<Option<ServerConfig>> {
     let row = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups
          FROM servers WHERE name = ?",
     )
     .bind(name)
@@ -275,13 +275,19 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {
     let per_session_client = cfg.per_session_client.unwrap_or(false) as i64;
     let start_on_demand = cfg.start_on_demand.unwrap_or(false) as i64;
     let idle_timeout_ms = cfg.idle_timeout_ms.unwrap_or(0) as i64;
+    // 归属字段（多用户体系）：owner 由命令层注入当前用户；visibility 缺省
+    // private（上游对齐）；分享列表序列化为 JSON。
+    let owner = cfg.owner.clone().unwrap_or_else(|| "admin".to_string());
+    let visibility = if cfg.visibility.is_empty() { "private".to_string() } else { cfg.visibility.clone() };
+    let shared_users_json = cfg.shared_with_users.as_ref().map(serde_json::to_string).transpose()?;
+    let shared_groups_json = cfg.shared_with_user_groups.as_ref().map(serde_json::to_string).transpose()?;
 
     let fts_text = server_fts_text(&cfg.name, cfg.description.as_deref(), tags.as_deref());
 
     let mut tx = db::pool().begin().await?;
     sqlx::query(
-        "INSERT INTO servers (id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO servers (id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&cfg.name)
@@ -307,6 +313,10 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {
     .bind(&cfg.repository_url)
     .bind(&cfg.documentation_url)
     .bind(enabled)
+    .bind(&owner)
+    .bind(&visibility)
+    .bind(shared_users_json.as_deref().unwrap_or("[]"))
+    .bind(shared_groups_json.as_deref().unwrap_or("[]"))
     .execute(&mut *tx)
     .await
     .map_err(|e| {
@@ -381,7 +391,7 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
     let mut tx = db::pool().begin().await?;
     let result = sqlx::query(
         "UPDATE servers SET name=?, server_type=?, description=?, command=?, args=?, env=?, url=?,
-         headers=?, options=?, openapi=?, per_session_client=?, start_on_demand=?, idle_timeout_ms=?, proxy=?, enable_keep_alive=?, keep_alive_interval=?, protocol_negotiation=?, passthrough_headers=?, oauth=?, tags=?, repositoryUrl=?, documentationUrl=?, enabled=?, updated_at=datetime('now') WHERE name=?",
+         headers=?, options=?, openapi=?, per_session_client=?, start_on_demand=?, idle_timeout_ms=?, proxy=?, enable_keep_alive=?, keep_alive_interval=?, protocol_negotiation=?, passthrough_headers=?, oauth=?, tags=?, repositoryUrl=?, documentationUrl=?, enabled=?, owner=?, visibility=?, shared_with_users=?, shared_with_user_groups=?, updated_at=datetime('now') WHERE name=?",
     )
     .bind(&cfg.name)
     .bind(server_type)
@@ -406,6 +416,10 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
     .bind(&cfg.repository_url)
     .bind(&cfg.documentation_url)
     .bind(enabled)
+    .bind(cfg.owner.clone().unwrap_or_else(|| "admin".to_string()))
+    .bind(if cfg.visibility.is_empty() { "private".to_string() } else { cfg.visibility.clone() })
+    .bind(cfg.shared_with_users.as_ref().map(serde_json::to_string).transpose()?.as_deref().unwrap_or("[]"))
+    .bind(cfg.shared_with_user_groups.as_ref().map(serde_json::to_string).transpose()?.as_deref().unwrap_or("[]"))
     .bind(name)
     .execute(&mut *tx)
     .await
@@ -878,6 +892,13 @@ fn map_row(r: sqlx::sqlite::SqliteRow) -> Result<ServerConfig> {
             if ms > 0 { Some(ms as u64) } else { None }
         },
         enabled: r.try_get::<i64, _>("enabled")? != 0,
+        owner: r.try_get::<Option<String>, _>("owner").unwrap_or(None),
+        visibility: r
+            .try_get::<Option<String>, _>("visibility")
+            .unwrap_or(None)
+            .unwrap_or_else(|| "public".to_string()),
+        shared_with_users: lenient_json_col(&r, "shared_with_users"),
+        shared_with_user_groups: lenient_json_col(&r, "shared_with_user_groups"),
     })
 }
 
@@ -911,6 +932,10 @@ mod protocol_negotiation_tests {
             start_on_demand: None,
             idle_timeout_ms: None,
             enabled: true,
+        owner: None,
+        visibility: "private".to_string(),
+        shared_with_users: None,
+        shared_with_user_groups: None,
         }
     }
 
@@ -967,7 +992,9 @@ mod protocol_negotiation_tests {
             excluded_groups: vec!["grp".to_string()],
             excluded_servers: vec![old.clone(), "keep-b".to_string()],
             expires_in_days: None,
-        };
+                kind: None,
+        owner: None,
+};
         let key = crate::services::bearer_key_service::create(&p).await.unwrap();
         p.name = format!("k2-{suffix}");
         p.allowed_groups = Vec::new();
@@ -1008,7 +1035,9 @@ mod protocol_negotiation_tests {
             excluded_groups: vec!["grp".to_string()],
             excluded_servers: vec![doomed.clone(), "keep-b".to_string()],
             expires_in_days: None,
-        };
+                kind: None,
+        owner: None,
+};
         let key = crate::services::bearer_key_service::create(&p).await.unwrap();
 
         let mut tx = db::pool().begin().await.unwrap();

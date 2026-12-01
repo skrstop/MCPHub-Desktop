@@ -93,11 +93,15 @@ export const useUserData = () => {
   };
 
   // Reversibly suspend / unsuspend a user (origin #1588 parity)
-  const setUserSuspended = async (username: string, suspended: boolean) => {
+  const setUserSuspended = async (
+    username: string,
+    suspended: boolean,
+    suspendedUntil?: string | null,
+  ) => {
     try {
       const result: ApiResponse<User> = await apiPut(
         `/users/${encodeURIComponent(username)}`,
-        { suspended },
+        { suspended, ...(suspended ? { suspendedUntil: suspendedUntil ?? null } : {}) },
       );
       if (!result?.success) {
         setError(mapUserError(result?.message, t) || t('users.suspendError'));

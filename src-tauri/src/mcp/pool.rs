@@ -53,6 +53,14 @@ fn pool() -> &'static Pool {
 
 /// Build a McpClient from a ServerConfig
 pub(crate) async fn build_client(cfg: &ServerConfig) -> Result<McpClient> {
+    build_client_for(cfg, "admin").await
+}
+
+/// Personal variant (P3-6): OAuth headers resolve against the token row owned
+/// by `username` ('admin' = the pre-personal global grant). Non-admin users
+/// without a personal grant get no injected header — the upstream 401 drives
+/// the oauth_required state machine; another principal's token is never reused.
+pub(crate) async fn build_client_for(cfg: &ServerConfig, username: &str) -> Result<McpClient> {
     let name = cfg.name.clone();
     match cfg.server_type {
         ServerType::Stdio => {
@@ -77,7 +85,7 @@ pub(crate) async fn build_client(cfg: &ServerConfig) -> Result<McpClient> {
                 .to_string();
             let mut headers = cfg.headers.clone().unwrap_or_default();
             // OAuth (v1.1.1004 §A3): inject flow/static token credentials.
-            let oauth_header = crate::services::oauth_upstream::resolve_authorization_header(cfg)
+            let oauth_header = crate::services::oauth_upstream::resolve_authorization_header_for(cfg, username)
                 .await
                 .map_err(|e| anyhow!(e))?;
             crate::services::oauth_upstream::merge_authorization_header(&mut headers, oauth_header);
@@ -92,7 +100,7 @@ pub(crate) async fn build_client(cfg: &ServerConfig) -> Result<McpClient> {
                 .to_string();
             let mut headers = cfg.headers.clone().unwrap_or_default();
             // OAuth (v1.1.1004 §A3): inject flow/static token credentials.
-            let oauth_header = crate::services::oauth_upstream::resolve_authorization_header(cfg)
+            let oauth_header = crate::services::oauth_upstream::resolve_authorization_header_for(cfg, username)
                 .await
                 .map_err(|e| anyhow!(e))?;
             crate::services::oauth_upstream::merge_authorization_header(&mut headers, oauth_header);
@@ -173,7 +181,7 @@ pub(crate) async fn build_client(cfg: &ServerConfig) -> Result<McpClient> {
                 headers: {
                     let mut headers = cfg.headers.clone().unwrap_or_default();
                     let oauth_header =
-                        crate::services::oauth_upstream::resolve_authorization_header(cfg)
+                        crate::services::oauth_upstream::resolve_authorization_header_for(cfg, username)
                             .await
                             .map_err(|e| anyhow!(e))?;
                     crate::services::oauth_upstream::merge_authorization_header(
@@ -627,6 +635,9 @@ pub(crate) async fn disconnect_server_inner(name: &str) -> Result<()> {
     // they'd leak on delete/disable/reload/update/reinstall). No-op for
     // shared-pool servers (read-lock fast path inside).
     super::session_pool::cleanup_server(name).await;
+    // P3-6: tear down per-principal clients too (personal OAuth grants die
+    // with the server's config/lifecycle).
+    super::principal_pool::cleanup_server(name).await;
     // Tear down any live on-demand client (awake stdio server) so its child
     // process is reaped on disable/reload/delete/update. No-op when the server
     // is sleeping or not on-demand.
@@ -665,6 +676,7 @@ pub async fn disconnect_all() {
     // servers; clearing them avoids killing the shared client out from under an
     // in-flight isolated call (though at shutdown that's moot anyway).
     super::session_pool::cleanup_all().await;
+    super::principal_pool::cleanup_all().await;
     // On-demand clients live in a separate store; reap them too so their child
     // processes are killed via kill_process_tree rather than relying on
     // kill_on_drop at process exit.

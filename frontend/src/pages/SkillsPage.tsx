@@ -23,10 +23,12 @@ import {
   ListChecks,
   RefreshCw,
   Check,
+  Globe,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import Pagination from '@/components/ui/Pagination';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import DiscoverDialog from '@/components/skills/DiscoverDialog';
 import {
   scanSkillsForImport,
   scanFolderForSkills,
@@ -2141,6 +2143,7 @@ const SkillsPage: React.FC = () => {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const [showImport, setShowImport] = useState(false);
+  const [showDiscover, setShowDiscover] = useState(false);
   const [showAgentMgmt, setShowAgentMgmt] = useState(false);
   const [viewSkillId, setViewSkillId] = useState<string | null>(null);
   const [showExport, setShowExport] = useState(false);
@@ -2297,6 +2300,9 @@ const SkillsPage: React.FC = () => {
             <>
               <button onClick={() => setShowAgentMgmt(true)} className="hub-btn">
                 <FolderPlus size={13} /> {t('skills.agentManagement')}
+              </button>
+              <button onClick={() => setShowDiscover(true)} className="hub-btn">
+                <Globe size={13} /> {t('skills.discoverTitle')}
               </button>
               <button onClick={() => setShowImport(true)} className="hub-btn primary">
                 <Plus size={13} /> {t('skills.importExisting')}
@@ -2573,6 +2579,17 @@ const SkillsPage: React.FC = () => {
 
       {/* Agent management dialog */}
       {showAgentMgmt && <AgentManagementDialog onClose={() => setShowAgentMgmt(false)} />}
+
+      {/* Discover dialog (P4-1: skills.sh search + remote install) */}
+      {showDiscover && (
+        <DiscoverDialog
+          onClose={() => setShowDiscover(false)}
+          onImported={(count) => {
+            showToast(t('skills.importSuccess', { count }), 'success');
+            refreshSkills();
+          }}
+        />
+      )}
 
       {/* Import dialog */}
       {showImport && (

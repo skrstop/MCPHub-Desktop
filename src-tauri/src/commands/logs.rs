@@ -57,6 +57,28 @@ pub async fn log_event(level: String, message: String) -> Result<(), String> {
     Ok(())
 }
 
+
+/// 数据归属（上游 #1607 parity）：admin/免登录 → None（全量）；
+/// 普通用户 → Some(自己的 username)（只看自己的活动记录）。
+async fn activity_owner_scope(
+    session: &SessionState,
+) -> Result<Option<String>, String> {
+    if crate::commands::auth::is_skip_auth_enabled().await {
+        return Ok(None);
+    }
+    let token_str = {
+        let guard = session.0.lock().await;
+        guard.as_ref().ok_or("Not authenticated")?.token.clone()
+    };
+    let claims = crate::auth::verify_token_fresh(&token_str)
+        .await
+        .map_err(|e| e.to_string())?;
+    if claims.role == "admin" {
+        return Ok(None);
+    }
+    Ok(Some(claims.username))
+}
+
 /// Returns { available: true } — activity logging is always on in the desktop app.
 #[tauri::command]
 pub async fn get_activity_available() -> Result<serde_json::Value, String> {
@@ -116,6 +138,8 @@ pub async fn get_tool_activities(
         tool,
         group_name,
         key_name,
+        // 上游 #1607 parity：非 admin 只见自己的活动记录（参数明文不外泄）。
+        owner_username: activity_owner_scope(&session).await?,
     };
     log_service::query_tool_activities(&q)
         .await

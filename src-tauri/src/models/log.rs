@@ -27,6 +27,9 @@ pub struct ActivityEntry {
     pub key_name: Option<String>,
     pub error_message: Option<String>,
     pub source_ip: Option<String>,
+    /// 操作者（D1 多用户体系）：免登录/单用户记 admin。
+    #[serde(default)]
+    pub username: Option<String>,
 }
 
 /// Filter / pagination parameters for querying activity_log.
@@ -44,6 +47,10 @@ pub struct ActivityQuery {
     /// API 秘钥筛选（key_name 列等值；同上）
     #[serde(default)]
     pub key_name: Option<String>,
+    /// 数据归属（上游 #1607 parity）：非 admin 只见自己的活动记录。
+    /// admin/免登录为 None（全量）；普通用户 = Some(自己的 username)。
+    #[serde(default)]
+    pub owner_username: Option<String>,
 }
 
 /// Aggregate counts returned by get_activity_stats.

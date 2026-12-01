@@ -507,6 +507,8 @@ pub(crate) async fn check_bearer_auth_at(
                 let fallback_name = client_id.clone();
                 return Ok(Some(BearerKey {
                     id: client_id,
+                    kind: "system".to_string(),
+                    owner: "admin".to_string(),
                     // Activity-log source label: oauth:{client_name}.
                     name: format!("oauth:{}", if client_name.is_empty() { fallback_name } else { client_name }),
                     token: "[oauth]".to_string(),
@@ -540,6 +542,11 @@ pub(crate) async fn check_bearer_auth_at(
     // 401, not a silent pass).
     match bearer_key_service::find_by_token(token).await {
         Ok(Some(key)) if key.enabled && !crate::models::bearer_key::is_expired(&key, chrono::Utc::now()) => {
+            // 个人 key（kind=user）仅在多用户体系开启时可用于对外鉴权
+            //（multiUser 关闭 → 对外只认 system key；key 数据保留不动）。
+            if key.kind == "user" && !crate::commands::auth::is_multi_user_enabled().await {
+                return Err(build_oauth_401_at(headers, path, "invalid"));
+            }
             schedule_bearer_key_usage(&key.id);
             Ok(Some(key))
         }
@@ -863,7 +870,7 @@ async fn call_server_tool(
     // directly — deny → 403).
     {
         let policy = crate::services::tool_policy::get_tool_policy(
-            None,
+            bearer_key.as_ref().map(|k| if k.kind == "user" { k.owner.as_str() } else { "admin" }),
             bearer_key.as_ref().map(|k| k.id.as_str()),
         )
         .await;
@@ -957,7 +964,11 @@ async fn call_server_tool(
         }
     }
     let rest_call_start = std::time::Instant::now();
-    match crate::mcp::time::timeout_tool_call(pool::call_tool(&server_name, &req.tool, args.clone())).await {
+    let rest_principal = bearer_key.as_ref().filter(|k| k.kind == "user").map(|k| k.owner.as_str());
+    match crate::mcp::time::timeout_tool_call(
+        crate::mcp::principal_pool::call_tool_for_principal(rest_principal, &server_name, &req.tool, args.clone()),
+    )
+    .await {
         Ok(result) => {
             // Activity parity (R24: every user-visible call surface logs):
             // the /rest call handlers were the only unlogged executors.
@@ -965,6 +976,7 @@ async fn call_server_tool(
             let status = if result.is_error { "error" } else { "success" };
             let _ = log_service::write_activity_ctx(
                 log_service::ActivityCtx {
+                    username: None,
                     key_id: bearer_key.as_ref().map(|k| k.id.as_str()),
                     key_name: bearer_key.as_ref().map(|k| k.name.as_str()),
                     ..Default::default()
@@ -999,6 +1011,7 @@ async fn call_server_tool(
             let msg = crate::rag::git::scrub_credentials(&e.to_string());
             let _ = log_service::write_activity_ctx(
                 log_service::ActivityCtx {
+                    username: None,
                     key_id: bearer_key.as_ref().map(|k| k.id.as_str()),
                     key_name: bearer_key.as_ref().map(|k| k.name.as_str()),
                     ..Default::default()
@@ -1244,11 +1257,16 @@ async fn call_group_tool(
     // Activity parity with call_server_tool (R24 semantics).
     let source_ip = client_ip_of(&headers);
     let group_call_start = std::time::Instant::now();
-    match crate::mcp::time::timeout_tool_call(pool::call_tool(&server_name, tool_name, args.clone())).await {
+    let group_principal = bearer_key.as_ref().filter(|k| k.kind == "user").map(|k| k.owner.as_str());
+    match crate::mcp::time::timeout_tool_call(
+        crate::mcp::principal_pool::call_tool_for_principal(group_principal, &server_name, tool_name, args.clone()),
+    )
+    .await {
         Ok(result) => {
             let status = if result.is_error { "error" } else { "success" };
             let _ = log_service::write_activity_ctx(
                 log_service::ActivityCtx {
+                    username: None,
                     group_name: Some(group_name.as_str()),
                     key_id: bearer_key.as_ref().map(|k| k.id.as_str()),
                     key_name: bearer_key.as_ref().map(|k| k.name.as_str()),
@@ -1281,6 +1299,7 @@ async fn call_group_tool(
             let msg = crate::rag::git::scrub_credentials(&e.to_string());
             let _ = log_service::write_activity_ctx(
                 log_service::ActivityCtx {
+                    username: None,
                     group_name: Some(group_name.as_str()),
                     key_id: bearer_key.as_ref().map(|k| k.id.as_str()),
                     key_name: bearer_key.as_ref().map(|k| k.name.as_str()),
@@ -1919,7 +1938,7 @@ async fn oauth_register(headers: axum::http::HeaderMap, body: Option<Json<Regist
         return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_client_metadata"}))).into_response();
     };
     let name = body.client_name.unwrap_or_else(|| "MCP client".into());
-    match oauth_provider::register_client(&name, &body.redirect_uris, body.scope.as_deref().unwrap_or("mcp:all"), body.token_endpoint_auth_method.as_deref() == Some("client_secret_post")).await {
+    match oauth_provider::register_client(&name, &body.redirect_uris, body.scope.as_deref().unwrap_or("mcp:all"), body.token_endpoint_auth_method.as_deref() == Some("client_secret_post"), None).await {
         Ok((client, secret)) => {
             let mut out = json!({
                 "client_id": client.client_id,
@@ -2046,6 +2065,34 @@ async fn oauth_authorize_page(
     if !oauth_provider::scope_allowed(&cfg, &scope) {
         return redirect_error(&redirect, q.state.as_deref().unwrap_or(""), "invalid_scope", "requested scope is not permitted");
     }
+    // consent 记忆（#1461 parity）：该 client+scope 已批准过 → 跳过同意页
+    // 直接发码（302 回 redirect_uri）。
+    if oauth_provider::has_approval(&client.client_id, &scope).await.unwrap_or(false) {
+        return match oauth_provider::store_code(
+            &client.client_id,
+            q.challenge.as_deref().unwrap_or(""),
+            &scope,
+            q.resource.as_deref().unwrap_or(""),
+            &redirect,
+            cfg.authorization_code_lifetime,
+        )
+        .await
+        {
+            Ok(code) => {
+                let mut url = format!("{}?code={}", redirect, urlencode(&code));
+                if let Some(st) = q.state.as_deref().filter(|s| !s.is_empty()) {
+                    url.push_str(&format!("&state={}", urlencode(st)));
+                }
+                axum::http::Response::builder()
+                    .status(StatusCode::FOUND)
+                    .header(header::LOCATION, url)
+                    .body(Body::empty())
+                    .unwrap()
+                    .into_response()
+            }
+            Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+        };
+    }
     let resource = q.resource.clone().unwrap_or_default();
     let state = q.state.clone().unwrap_or_default();
     let nonce = issue_consent_nonce();
@@ -2151,6 +2198,8 @@ async fn oauth_authorize_submit(Form(form): Form<AuthorizeForm>) -> Response {
     if !oauth_provider::scope_allowed(&cfg, &form.scope) {
         return redirect_error(&form.redirect_uri, &form.state, "invalid_scope", "requested scope is not permitted");
     }
+    // consent 记忆：批准即持久化（下次同 scope 跳过同意页）
+    let _ = oauth_provider::record_approval(&client.client_id, &form.scope).await;
     match oauth_provider::store_code(&client.client_id, &form.code_challenge, &form.scope, &form.resource, &form.redirect_uri, cfg.authorization_code_lifetime).await {
         Ok(code) => {
             let mut url = format!(
@@ -3159,7 +3208,11 @@ async fn execute_openapi_impl(
             return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response();
         }
     }
-    let result = crate::mcp::time::timeout_tool_call(pool::call_tool(&server_name, &actual_name, args.clone())).await;
+    let openapi_principal = bearer_key.as_ref().filter(|k| k.kind == "user").map(|k| k.owner.as_str());
+    let result = crate::mcp::time::timeout_tool_call(
+        crate::mcp::principal_pool::call_tool_for_principal(openapi_principal, &server_name, &actual_name, args.clone()),
+    )
+    .await;
     let duration_ms = start.elapsed().as_millis() as i64;
     match result {
         Ok(r) => {
@@ -3168,6 +3221,7 @@ async fn execute_openapi_impl(
             let output = serde_json::to_value(&r).ok();
             let _ = log_service::write_activity_ctx(
                 log_service::ActivityCtx {
+                    username: None,
                     key_id: bearer_key.as_ref().map(|k| k.id.as_str()),
                     key_name: bearer_key.as_ref().map(|k| k.name.as_str()),
                     ..Default::default()
@@ -5497,6 +5551,8 @@ mod bearer_exclude_tests {
             excluded_groups: Vec::new(),
             excluded_servers: Vec::new(),
             expires_in_days: None,
+            kind: None,
+            owner: None,
         }
     }
 
@@ -5564,7 +5620,11 @@ mod bearer_exclude_tests {
             description: None,
             instructions: None,
             servers: vec![json!({"name": srv_a}), json!({"name": srv_b})],
-        })
+                owner: None,
+        visibility: None,
+        shared_with_users: None,
+        shared_with_user_groups: None,
+})
         .await
         .unwrap();
 
@@ -5600,7 +5660,11 @@ mod bearer_exclude_tests {
             description: None,
             instructions: None,
             servers: vec![json!({"name": srv_a})],
-        })
+                owner: None,
+        visibility: None,
+        shared_with_users: None,
+        shared_with_user_groups: None,
+})
         .await
         .unwrap();
 
@@ -5628,7 +5692,11 @@ mod bearer_exclude_tests {
             description: None,
             instructions: None,
             servers: vec![json!({"name": crate::rag::service::BUILTIN_SERVER_NAME})],
-        })
+                owner: None,
+        visibility: None,
+        shared_with_users: None,
+        shared_with_user_groups: None,
+})
         .await
         .unwrap();
 
@@ -5658,7 +5726,11 @@ mod bearer_exclude_tests {
             description: None,
             instructions: None,
             servers: vec![],
-        })
+                owner: None,
+        visibility: None,
+        shared_with_users: None,
+        shared_with_user_groups: None,
+})
         .await
         .unwrap();
 

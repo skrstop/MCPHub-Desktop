@@ -9,7 +9,7 @@ use anyhow::{anyhow, Result};
 use sqlx::{Row, SqlitePool};
 
 /// Current target schema version — bump this when adding new migrations.
-pub const TARGET_VERSION: i64 = 47;
+pub const TARGET_VERSION: i64 = 51;
 
 /// Check whether any migration is pending (schema version below target).
 /// Used by the pre-migration backup step in `db::initialize`.
@@ -290,6 +290,10 @@ async fn apply_migration(pool: &SqlitePool, version: i64) -> Result<()> {
         45 => migrate_v45(pool).await,
         46 => migrate_v46(pool).await,
         47 => migrate_v47(pool).await,
+        48 => migrate_v48(pool).await,
+        49 => migrate_v49(pool).await,
+        50 => migrate_v50(pool).await,
+        51 => migrate_v51(pool).await,
         _ => Err(anyhow!("Unknown migration version: {}", version)),
     }
 }
@@ -681,6 +685,149 @@ async fn migrate_v46(pool: &SqlitePool) -> Result<()> {
 async fn migrate_v47(pool: &SqlitePool) -> Result<()> {
     add_column_if_missing(pool, "users", "permissions", "TEXT").await?;
     log::info!("[db] migration v47: added users.permissions column");
+    Ok(())
+}
+
+/// v47 → v48 (multi-user data ownership, origin #817/#1037/#1429 parity):
+/// servers gain owner + visibility + sharing; groups gain owner.
+/// Existing rows: owner='admin', visibility='public' — preserves current
+/// visibility for single-admin deployments (admin can tighten later).
+/// New rows default to the creator as owner and 'private' visibility
+/// (upstream parity, enforced in the service layer, not the schema).
+async fn migrate_v48(pool: &SqlitePool) -> Result<()> {
+    add_column_if_missing(pool, "servers", "owner", "TEXT").await?;
+    add_column_if_missing(pool, "servers", "visibility", "TEXT NOT NULL DEFAULT 'private'").await?;
+    add_column_if_missing(pool, "servers", "shared_with_users", "TEXT NOT NULL DEFAULT '[]'").await?;
+    add_column_if_missing(pool, "servers", "shared_with_user_groups", "TEXT NOT NULL DEFAULT '[]'").await?;
+    add_column_if_missing(pool, "groups", "owner", "TEXT").await?;
+    add_column_if_missing(pool, "groups", "visibility", "TEXT NOT NULL DEFAULT 'private'").await?;
+    add_column_if_missing(pool, "groups", "shared_with_users", "TEXT NOT NULL DEFAULT '[]'").await?;
+    add_column_if_missing(pool, "groups", "shared_with_user_groups", "TEXT NOT NULL DEFAULT '[]'").await?;
+    // 用户组：User 上的字符串数组（上游 parity，非独立实体），分享与
+    // key scopes 引用组名。
+    add_column_if_missing(pool, "users", "user_groups", "TEXT NOT NULL DEFAULT '[]'").await?;
+    // Backfill existing rows: admin-owned, publicly visible (compat with
+    // pre-multi-user behavior where every server/group was globally visible).
+    sqlx::query("UPDATE servers SET owner = 'admin' WHERE owner IS NULL OR owner = ''")
+        .execute(pool)
+        .await?;
+    sqlx::query("UPDATE servers SET visibility = 'public' WHERE visibility IS NULL OR visibility = ''")
+        .execute(pool)
+        .await?;
+    sqlx::query("UPDATE groups SET owner = 'admin' WHERE owner IS NULL OR owner = ''")
+        .execute(pool)
+        .await?;
+    sqlx::query("UPDATE groups SET visibility = 'public' WHERE visibility IS NULL OR visibility = ''")
+        .execute(pool)
+        .await?;
+    log::info!("[db] migration v48: added servers/groups owner+visibility+shared_* (backfilled admin/public)");
+    Ok(())
+}
+
+/// v48 → v49 (user-level bearer keys, origin #874 parity): keys gain kind
+/// ('system' | 'user') + owner. Existing rows are admin-managed system keys
+/// (owner='admin'). Personal-key auth gating (multiUser off → reject) lives
+/// in the auth path, not the schema.
+async fn migrate_v49(pool: &SqlitePool) -> Result<()> {
+    add_column_if_missing(pool, "bearer_keys", "kind", "TEXT NOT NULL DEFAULT 'system'").await?;
+    add_column_if_missing(pool, "bearer_keys", "owner", "TEXT NOT NULL DEFAULT 'admin'").await?;
+    // 活动日志操作者（D1）：免登录/无归属信息时记 admin。
+    add_column_if_missing(pool, "activity_log", "username", "TEXT NOT NULL DEFAULT 'admin'").await?;
+    log::info!("[db] migration v49: added bearer_keys.kind/owner + activity_log.username");
+    Ok(())
+}
+
+/// v49 → v50 (P3 账户与生态)：
+/// - users.suspended_until：封禁截止时间（可空；到点自动解封，suspended 增强）
+/// - oauth_clients.owner：client 归属（存量回填 admin）
+/// - user_configs：用户偏好（username 唯一，JSON）
+/// - credential_bindings：用户凭据（按 username 隔离，value 加密存储）
+async fn migrate_v50(pool: &SqlitePool) -> Result<()> {
+    add_column_if_missing(pool, "users", "suspended_until", "TEXT").await?;
+    add_column_if_missing(pool, "oauth_clients", "owner", "TEXT NOT NULL DEFAULT 'admin'").await?;
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS user_configs (
+            username    TEXT PRIMARY KEY,
+            config_json TEXT NOT NULL DEFAULT '{}',
+            updated_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+        )",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS oauth_approvals (
+            client_id  TEXT NOT NULL,
+            scope      TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            PRIMARY KEY (client_id, scope)
+        )",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS credential_bindings (
+            id          TEXT PRIMARY KEY,
+            username    TEXT NOT NULL,
+            server_name TEXT NOT NULL,
+            cred_name   TEXT NOT NULL,
+            cred_value  TEXT NOT NULL,
+            created_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            updated_at  TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            UNIQUE(username, server_name, cred_name)
+        )",
+    )
+    .execute(pool)
+    .await?;
+    log::info!("[db] migration v50: users.suspended_until + oauth_clients.owner + user_configs + credential_bindings + oauth_approvals");
+    Ok(())
+}
+
+/// v50 → v51 (P3-6 personal upstream OAuth): `oauth_upstream_tokens` gains a
+/// `username` dimension — per-user upstream OAuth grants. Existing rows (the
+/// pre-personal global grant) are re-owned to 'admin' (skipAuth/admin share
+/// the system grant). PK moves from server_name to (server_name, username);
+/// SQLite cannot alter a PK, so the table is rebuilt in a transaction.
+async fn migrate_v51(pool: &SqlitePool) -> Result<()> {
+    let has_username: i32 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pragma_table_info('oauth_upstream_tokens') WHERE name='username'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap_or(0);
+    let has_username = has_username > 0;
+    if !has_username {
+        let mut tx = pool.begin().await?;
+        sqlx::query(
+            "CREATE TABLE oauth_upstream_tokens_v51 (
+                server_name      TEXT NOT NULL,
+                username         TEXT NOT NULL DEFAULT 'admin',
+                credentials_json TEXT NOT NULL DEFAULT '',
+                pending_json     TEXT NOT NULL DEFAULT '',
+                status           TEXT NOT NULL DEFAULT 'disabled',
+                error_message    TEXT NOT NULL DEFAULT '',
+                updated_at       INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (server_name, username)
+            )",
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT OR IGNORE INTO oauth_upstream_tokens_v51
+                (server_name, username, credentials_json, pending_json, status, error_message, updated_at)
+             SELECT server_name, 'admin', credentials_json, pending_json, status, error_message, updated_at
+             FROM oauth_upstream_tokens",
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("DROP TABLE oauth_upstream_tokens")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("ALTER TABLE oauth_upstream_tokens_v51 RENAME TO oauth_upstream_tokens")
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+    }
+    log::info!("[db] migration v51: oauth_upstream_tokens.username (personal upstream OAuth)");
     Ok(())
 }
 

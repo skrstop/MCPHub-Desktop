@@ -1750,6 +1750,31 @@ impl HubBridge {
             return Ok(to_call_response(result, strip_2024, sep_2322));
         }
 
+        // P3-6 personal upstream OAuth: a user-kind bearer key whose owner
+        // holds a personal grant for this server routes to a principal-
+        // isolated client built with THEIR token. Admin/system keys and
+        // grant-less users keep the shared pool (status quo).
+        let principal_user = bearer.filter(|k| k.kind == "user").map(|k| k.owner.clone());
+        if let Some(user) = principal_user.as_deref() {
+            if crate::mcp::principal_pool::needs_principal_client(user, &sn).await {
+                let start = std::time::Instant::now();
+                let result = crate::mcp::time::timeout_tool_call(
+                    crate::mcp::principal_pool::call_tool_as_principal(
+                        user,
+                        &sn,
+                        &orig_name,
+                        args.clone(),
+                        elicitation.clone(),
+                    ),
+                )
+                .await;
+                let dur = start.elapsed().as_millis() as i64;
+                Self::log_call_activity(&sn, &orig_name, dur, &args, result.as_ref(), source_ip.as_deref(), bearer).await;
+                let result = result.map_err(|e| Self::err(e.to_string()))?;
+                return Ok(to_call_response(result, strip_2024, sep_2322));
+            }
+        }
+
         let start = std::time::Instant::now();
         let result = crate::mcp::time::timeout_tool_call(pool::call_tool_with_meta(
             &sn,

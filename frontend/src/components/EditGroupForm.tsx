@@ -41,6 +41,9 @@ const EditGroupForm = ({ group, onEdit, onCancel }: EditGroupFormProps) => {
     description: group.description || '',
     instructions: group.instructions || '',
     servers: sanitizeGroupMembers(group.servers || []),
+    visibility: group.visibility ?? 'private',
+    sharedWithUsers: group.sharedWithUsers ?? [],
+    sharedWithUserGroups: group.sharedWithUserGroups ?? [],
   }));
 
   useEffect(() => {
@@ -79,6 +82,9 @@ const EditGroupForm = ({ group, onEdit, onCancel }: EditGroupFormProps) => {
         servers: sanitizeGroupMembers(
           formData.servers as NonNullable<Group['servers']>,
         ),
+        visibility: formData.visibility,
+        sharedWithUsers: formData.sharedWithUsers,
+        sharedWithUserGroups: formData.sharedWithUserGroups,
       });
 
       if (!result || !result.success) {
@@ -126,6 +132,77 @@ const EditGroupForm = ({ group, onEdit, onCancel }: EditGroupFormProps) => {
                 />
               </div>
 
+              <div>
+                <label
+                  className="block text-[var(--hub-ink-2)] text-sm font-bold mb-2"
+                  htmlFor="group-visibility"
+                >
+                  {t('server.visibility')}
+                </label>
+                <select
+                  id="group-visibility"
+                  value={formData.visibility ?? 'private'}
+                  onChange={(e) =>
+                    setFormData((prev) => ({
+                      ...prev,
+                      visibility: e.target.value as 'private' | 'group' | 'public',
+                    }))
+                  }
+                  className="w-full border border-[var(--hub-line)] bg-[var(--hub-surface)] rounded-md px-3 py-2 text-[var(--hub-ink)] focus:outline-none focus:border-[var(--hub-ink-2)]"
+                >
+                  <option value="private">{t('server.visibilityPrivate')}</option>
+                  <option value="group">{t('server.visibilityGroup')}</option>
+                  <option value="public">{t('server.visibilityPublic')}</option>
+                </select>
+                <p className="mt-1 text-xs text-[var(--hub-ink-3)]">{t('server.visibilityHint')}</p>
+              </div>
+
+              {formData.visibility === 'group' && (
+                <>
+                  <div>
+                    <label
+                      className="block text-[var(--hub-ink-2)] text-sm font-bold mb-2"
+                      htmlFor="group-shared-users"
+                    >
+                      {t('server.sharedUsers')}
+                    </label>
+                    <input
+                      type="text"
+                      id="group-shared-users"
+                      value={(formData.sharedWithUsers ?? []).join(', ')}
+                      onChange={(e) =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          sharedWithUsers: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
+                        }))
+                      }
+                      className="w-full border border-[var(--hub-line)] bg-[var(--hub-surface)] rounded-md px-3 py-2 text-[var(--hub-ink)] placeholder:text-[var(--hub-ink-3)] focus:outline-none focus:border-[var(--hub-ink-2)]"
+                      placeholder={t('server.sharedUsersPlaceholder')}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      className="block text-[var(--hub-ink-2)] text-sm font-bold mb-2"
+                      htmlFor="group-shared-groups"
+                    >
+                      {t('server.sharedUserGroups')}
+                    </label>
+                    <input
+                      type="text"
+                      id="group-shared-groups"
+                      value={(formData.sharedWithUserGroups ?? []).join(', ')}
+                      onChange={(e) =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          sharedWithUserGroups: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
+                        }))
+                      }
+                      className="w-full border border-[var(--hub-line)] bg-[var(--hub-surface)] rounded-md px-3 py-2 text-[var(--hub-ink)] placeholder:text-[var(--hub-ink-3)] focus:outline-none focus:border-[var(--hub-ink-2)]"
+                      placeholder={t('server.sharedUserGroupsPlaceholder')}
+                    />
+                  </div>
+                </>
+              )}
               <div>
                 <label
                   className="block text-[var(--hub-ink-2)] text-sm font-bold mb-2"

@@ -190,13 +190,13 @@
     "typeStreamableHttp": "Streamable HTTP",
     "typeOpenapi": "OpenAPI",
     "mcpApp": "Ứng dụng MCP — máy chủ này cung cấp tài nguyên UI tương tác",
-    "visibility": "Hiển thị",
+    "visibility": "Khả năng hiển thị",
     "visibilityPrivateShort": "Riêng tư",
-    "visibilityPrivate": "Riêng tư — chỉ chủ sở hữu và quản trị viên",
+    "visibilityPrivate": "Riêng tư (chỉ chủ sở hữu và quản trị viên)",
     "visibilityPublicShort": "Công khai",
-    "visibilityPublic": "Công khai — mọi người dùng đã xác thực",
+    "visibilityPublic": "Tất cả người dùng đã đăng nhập",
     "visibilityGroupShort": "Chia sẻ",
-    "visibilityGroup": "Chia sẻ — chỉ người dùng được chọn",
+    "visibilityGroup": "Người dùng/nhóm cụ thể",
     "visibilityDescription": "Kiểm soát những người dùng (không phải quản trị viên) có thể khám phá và gọi máy chủ này. Quản trị viên luôn có quyền truy cập.",
     "shareWithUsers": "Chia sẻ với người dùng",
     "shareWithUsersDescription": "Người dùng được chọn có thể khám phá và gọi máy chủ này, nhưng không thể quản lý cấu hình của nó.",
@@ -443,7 +443,20 @@
     "adding": "Đang thêm…",
     "newToolsCount": "{{count}} mới",
     "newToolsSinceLastReview": "Công cụ mới kể từ lần xem trước: {{count}}",
-    "markToolsSeen": "Đánh dấu đã xem"
+    "markToolsSeen": "Đánh dấu đã xem",
+    "visibilityHint": "Ai có thể thấy mục này ở chế độ nhiều người dùng; chế độ không cần đăng nhập có quyền admin",
+    "sharedUsers": "Chia sẻ với người dùng",
+    "sharedUsersPlaceholder": "Tên người dùng, phân cách bằng dấu phẩy",
+    "sharedUserGroups": "Chia sẻ với nhóm người dùng",
+    "sharedUserGroupsPlaceholder": "Tên nhóm, phân cách bằng dấu phẩy",
+    "personalOAuth": {
+      "connect": "Kết nối tài khoản của tôi",
+      "disconnect": "Ngắt kết nối ủy quyền của tôi",
+      "connectStarted": "Đã bắt đầu ủy quyền cá nhân — hoàn tất trong trình duyệt",
+      "connectFailed": "Không thể bắt đầu ủy quyền cá nhân",
+      "disconnectSuccess": "Đã ngắt ủy quyền cá nhân",
+      "disconnectFailed": "Không thể ngắt ủy quyền cá nhân"
+    }
   },
   "status": {
     "sleeping": "Đang ngủ",
@@ -1942,7 +1955,9 @@
     "decisionDeviceSaved": "Đã lưu thiết bị quyết định",
     "searchNoResults": "Không tìm thấy phần cài đặt phù hợp",
     "mustBePositiveNumber": "{{label}} phải là một số dương",
-    "oauthClientId": "ID ứng dụng khách"
+    "oauthClientId": "ID ứng dụng khách",
+    "bearerKeyPersonal": "Cá nhân",
+    "credentialsTitle": "Thông tin xác thực của tôi"
   },
   "mcpb": {
     "upload": "Tải lên",
@@ -2117,7 +2132,9 @@
     },
     "usernameExists": "Tên người dùng '{{name}}' đã tồn tại",
     "permissionDenied": "Quyền bị từ chối",
-    "adminRenameLocked": "Tài khoản hệ thống (không thể đổi tên)"
+    "adminRenameLocked": "Tài khoản hệ thống (không thể đổi tên)",
+    "suspendUntilPrompt": "Thời gian đình chỉ: số ngày (vd. 7) hoặc ngày kết thúc (vd. 2026-12-31), để trống = vĩnh viễn",
+    "suspendUntilInvalid": "Thời gian/ngày đình chỉ không hợp lệ"
   },
   "api": {
     "errors": {
@@ -2311,7 +2328,8 @@
     "cleanupSuccess": "Đã xóa tất cả bản ghi hoạt động cũ",
     "cleanupError": "Dọn dẹp các hoạt động cũ thất bại",
     "notAvailable": "Theo dõi hoạt động chỉ khả dụng ở chế độ sử dụng cơ sở dữ liệu",
-    "responseContent": "Đầu ra gốc"
+    "responseContent": "Đầu ra gốc",
+    "operator": "Người thao tác"
   },
   "template": {
     "exportButton": "Xuất Mẫu (Template)",
@@ -2456,7 +2474,12 @@
     "selectFolder": "Chọn thư mục",
     "manualSelection": "Thủ công",
     "noSkillFound": "Không tìm thấy skill (không có SKILL.md)",
-    "manualSelectSkills": "Tự chọn skill"
+    "manualSelectSkills": "Tự chọn skill",
+    "discoverTitle": "Khám phá kỹ năng",
+    "discoverSearchPlaceholder": "Tìm kiếm skills.sh hoặc dán liên kết GitHub / skills.sh…",
+    "discoverInstall": "Cài đặt",
+    "discoverInstalls": "{{count}} lượt cài",
+    "discoverNothingToInstall": "Không tìm thấy kỹ năng nào có thể nhập từ liên kết đó"
   },
   "clientConfig": {
     "title": "Sao chép cấu hình MCP",
@@ -2527,32 +2550,22 @@
     }
   },
   "credentials": {
-    "title": "Thông tin xác thực (Credentials)",
-    "missing": "Yêu cầu thông tin xác thực cá nhân đối với '{{serverName}}'. Hãy ràng buộc mọi khe cắm yêu cầu trong Bảng điều khiển → Thông tin xác thực.",
-    "description": "Ràng buộc thông tin xác thực của riêng bạn vào các máy chủ được chia sẻ. Mỗi máy chủ sẽ sử dụng thông tin xác thực của người dùng tạo yêu cầu.",
-    "slots": "Các khe cắm (slots) thông tin xác thực theo người dùng",
-    "slotsHint": "Chỉ khai báo tên trường. Mỗi khe cắm đều yêu cầu ràng buộc cá nhân; thông tin xác thực tổ chức không bao giờ được dùng làm phương án dự phòng.",
-    "target": "Mục tiêu xác thực",
-    "argsHint": "Đối với các khe cắm thuộc đối số, hãy dùng {{placeholder}} trong đối số đó, thay thế API_KEY bằng tên trường. Giá trị sẽ được chèn trực tiếp mà không qua shell.",
-    "fieldName": "Tên trường",
-    "label": "Nhãn (tùy chọn)",
-    "addSlot": "Thêm khe cắm (slot)",
-    "removeSlot": "Xóa khe cắm",
-    "personalBadge": "Thông tin xác thực cá nhân",
-    "manage": "Quản lý",
-    "configured": "Đã cấu hình",
-    "required": "Bắt buộc có ràng buộc (binding)",
-    "writeOnly": "Các giá trị đã lưu không thể được hiển thị. Để thay thế một ràng buộc, bạn phải nhập giá trị mới cho tất cả các khe cắm.",
-    "replaceValue": "Nhập giá trị thay thế",
-    "enterValue": "Nhập thông tin xác thực",
-    "save": "Lưu ràng buộc",
-    "delete": "Xóa ràng buộc",
-    "saved": "Đã lưu ràng buộc",
-    "deleted": "Đã xóa ràng buộc",
-    "failed": "Không thể quản lý thông tin xác thực",
-    "showAll": "Hiển thị tất cả các máy chủ",
-    "loading": "Đang tải…",
-    "empty": "Không có máy chủ dùng chung nào yêu cầu thông tin xác thực cá nhân."
+    "title": "Thông tin xác thực của tôi",
+    "add": "Thêm",
+    "server": "Máy chủ",
+    "name": "Tên",
+    "value": "Giá trị",
+    "serverPlaceholder": "Tên máy chủ (vd. github)",
+    "namePlaceholder": "Tên xác thực (vd. API_KEY)",
+    "valuePlaceholder": "Giá trị",
+    "empty": "Chưa có thông tin xác thực",
+    "missingFields": "Cần đủ máy chủ, tên và giá trị",
+    "saved": "Đã lưu",
+    "deleteConfirm": "Xóa thông tin xác thực này?",
+    "copyPrompt": "Sao chép đến máy chủ đích:",
+    "copied": "Đã sao chép {count} mục",
+    "copyToServer": "Sao chép sang máy chủ khác",
+    "hint": "Thông tin xác thực được cách ly theo người dùng; danh sách chỉ hiện dạng che (4 ký tự cuối). Chỉ admin khi tắt nhiều người dùng."
   },
   "accessUrl": {
     "title": "Địa chỉ truy cập dịch vụ",

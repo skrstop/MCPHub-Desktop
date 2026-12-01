@@ -1372,7 +1372,16 @@ mod tests {
             ..test_settings()
         };
         let holder = (0..400)
-            .find_map(|_| ActiveRunGuard::try_acquire(1))
+            .find_map(|_| {
+                let g = ActiveRunGuard::try_acquire(1);
+                if g.is_some() && ACTIVE_RUNS.load(std::sync::atomic::Ordering::SeqCst) <= 1 {
+                    Some(g.unwrap())
+                } else {
+                    drop(g);
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                    None
+                }
+            })
             .expect("gate never became quiet");
         let err = run_code("return 1;", false, s, test_ctx()).await.unwrap_err();
         assert_eq!(err.kind, CodeModeErrorKind::ConcurrencyLimit);

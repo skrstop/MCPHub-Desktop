@@ -9,6 +9,14 @@ import { Server, EnvVar, ServerFormData } from '@/types';
 import { buildServerPayload } from '../utils/serverFormPayload';
 import { getInitialMetadataLinks } from '../utils/serverMetadataLinks';
 import { isTauri } from '../utils/tauriClient';
+import {
+  SectionCard,
+  FieldLabel,
+  FORM_CONTROL_CLASS,
+  FORM_TEXTAREA_CLASS,
+  KeyValueListEditor,
+  ServerTypeSelector,
+} from './server-form/FormPrimitives';
 
 interface ServerFormProps {
   onSubmit: (payload: any) => void;
@@ -123,10 +131,12 @@ const ServerForm = ({
         initialData?.config?.passthroughHeaders
         ? String(initialData.config.passthroughHeaders)
         : '',
-    visibility: (initialData?.config?.visibility ?? 'public') as
+    visibility: (initialData?.config?.visibility ?? 'private') as
       | 'private'
       | 'group'
       | 'public',
+    sharedWithUsers: initialData?.config?.sharedWithUsers ?? [],
+    sharedWithUserGroups: initialData?.config?.sharedWithUserGroups ?? [],
     options: {
       maxBufferSize: initialData?.config?.options?.maxBufferSize,
       timeout:
@@ -345,49 +355,39 @@ const ServerForm = ({
       <form onSubmit={handleSubmit}>
         {/* ─── Section 1: Basic Info ─── */}
         <div className="mb-5">
-          <h3 className="text-sm font-semibold text-[var(--hub-ink)] mb-3 pb-2 border-b border-gray-200 dark:border-gray-700">
-            {t('server.sectionBasicInfo')}
-          </h3>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+          <SectionCard title={t('server.sectionBasicInfo')}>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
             <div className="md:col-span-1">
-              <label className="block text-sm font-medium mb-1.5 text-[var(--hub-ink-2)]" htmlFor="name">
+              <FieldLabel htmlFor="name" required>
                 {t('server.name')}
-              </label>
+              </FieldLabel>
               <input
                 type="text"
                 name="name"
                 id="name"
                 value={formData.name}
                 onChange={handleInputChange}
-                className="w-full py-2 px-3 form-input"
-                placeholder="e.g.: time-mcp"
+                className={`${FORM_CONTROL_CLASS} hub-mono`}
+                placeholder="time-mcp"
                 required
               />
             </div>
 
             <div className="md:col-span-2">
-              <label className="block text-sm font-medium mb-1.5 text-[var(--hub-ink-2)]" htmlFor="description">
-                {t('server.description')}
-              </label>
+              <FieldLabel htmlFor="description">{t('server.description')}</FieldLabel>
               <input
                 type="text"
                 name="description"
                 id="description"
                 value={formData.description || ''}
                 onChange={handleInputChange}
-                className="w-full py-2 px-3 form-input"
+                className={FORM_CONTROL_CLASS}
                 placeholder={t('server.descriptionPlaceholder')}
               />
             </div>
 
             <div className="md:col-span-2">
-              <label
-                className="block text-sm font-medium mb-1.5 text-[var(--hub-ink-2)]"
-                htmlFor="server-tags"
-              >
-                {t('server.tags')}
-              </label>
+              <FieldLabel htmlFor="server-tags">{t('server.tags')}</FieldLabel>
               <TagInput
                 id="server-tags"
                 value={formData.tags ?? []}
@@ -398,12 +398,7 @@ const ServerForm = ({
             </div>
 
             <div className="md:col-span-1">
-              <label
-                className="block text-sm font-medium mb-1.5 text-[var(--hub-ink-2)]"
-                htmlFor="server-repository-url"
-              >
-                {t('server.repositoryUrl')}
-              </label>
+              <FieldLabel htmlFor="server-repository-url">{t('server.repositoryUrl')}</FieldLabel>
               <input
                 type="url"
                 name="repositoryUrl"
@@ -412,18 +407,15 @@ const ServerForm = ({
                 onChange={(e) =>
                   setFormData((prev) => ({ ...prev, repositoryUrl: e.target.value }))
                 }
-                className="w-full py-2 px-3 form-input"
+                className={FORM_CONTROL_CLASS}
                 placeholder={t('server.repositoryUrlPlaceholder')}
               />
             </div>
 
             <div className="md:col-span-1">
-              <label
-                className="block text-sm font-medium mb-1.5 text-[var(--hub-ink-2)]"
-                htmlFor="server-documentation-url"
-              >
+              <FieldLabel htmlFor="server-documentation-url">
                 {t('server.documentationUrl')}
-              </label>
+              </FieldLabel>
               <input
                 type="url"
                 name="documentationUrl"
@@ -432,71 +424,107 @@ const ServerForm = ({
                 onChange={(e) =>
                   setFormData((prev) => ({ ...prev, documentationUrl: e.target.value }))
                 }
-                className="w-full py-2 px-3 form-input"
+                className={FORM_CONTROL_CLASS}
                 placeholder={t('server.documentationUrlPlaceholder')}
               />
             </div>
           </div>
+
+          {/* ─── 归属与可见性（多用户体系）：admin/owner 可编辑 ─── */}
+          <div className="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
+            <div className="md:grid md:grid-cols-3 md:gap-4">
+              <div className="md:col-span-1">
+                <label
+                  className="block text-sm font-medium mb-1.5 text-[var(--hub-ink-2)]"
+                  htmlFor="server-visibility"
+                >
+                  {t('server.visibility')}
+                </label>
+                <select
+                  id="server-visibility"
+                  value={formData.visibility ?? 'private'}
+                  onChange={(e) =>
+                    setFormData((prev) => ({
+                      ...prev,
+                      visibility: e.target.value as 'private' | 'group' | 'public',
+                    }))
+                  }
+                  className={FORM_CONTROL_CLASS}
+                >
+                  <option value="private">{t('server.visibilityPrivate')}</option>
+                  <option value="group">{t('server.visibilityGroup')}</option>
+                  <option value="public">{t('server.visibilityPublic')}</option>
+                </select>
+                <p className="mt-1 text-xs text-[var(--hub-ink-3)]">{t('server.visibilityHint')}</p>
+              </div>
+
+              {formData.visibility === 'group' && (
+                <>
+                  <div className="md:col-span-1">
+                    <label
+                      className="block text-sm font-medium mb-1.5 text-[var(--hub-ink-2)]"
+                      htmlFor="server-shared-users"
+                    >
+                      {t('server.sharedUsers')}
+                    </label>
+                    <input
+                      type="text"
+                      id="server-shared-users"
+                      value={(formData.sharedWithUsers ?? []).join(', ')}
+                      onChange={(e) =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          sharedWithUsers: e.target.value
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        }))
+                      }
+                      className={FORM_CONTROL_CLASS}
+                      placeholder={t('server.sharedUsersPlaceholder')}
+                    />
+                  </div>
+                  <div className="md:col-span-1">
+                    <label
+                      className="block text-sm font-medium mb-1.5 text-[var(--hub-ink-2)]"
+                      htmlFor="server-shared-groups"
+                    >
+                      {t('server.sharedUserGroups')}
+                    </label>
+                    <input
+                      type="text"
+                      id="server-shared-groups"
+                      value={(formData.sharedWithUserGroups ?? []).join(', ')}
+                      onChange={(e) =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          sharedWithUserGroups: e.target.value
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        }))
+                      }
+                      className={FORM_CONTROL_CLASS}
+                      placeholder={t('server.sharedUserGroupsPlaceholder')}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+          </SectionCard>
         </div>
 
         {/* ─── Section 2: Connection ─── */}
         <div className="mb-5">
-          <h3 className="text-sm font-semibold text-[var(--hub-ink)] mb-3 pb-2 border-b border-gray-200 dark:border-gray-700">
-            {t('server.sectionConnection')}
-          </h3>
-
+          <SectionCard title={t('server.sectionConnection')}>
           <div className="mb-4">
-            <label className="block text-sm font-medium mb-1.5 text-[var(--hub-ink-2)]">{t('server.type')}</label>
-            <div className="flex flex-wrap gap-x-4 gap-y-2">
-              <div>
-                <input
-                  type="radio"
-                  id="command"
-                  name="serverType"
-                  value="command"
-                  checked={serverType === 'stdio'}
-                  onChange={() => updateServerType('stdio')}
-                  className="mr-1"
-                />
-                <label htmlFor="command" className="text-[var(--hub-ink)]">{t('server.typeStdio')}</label>
-              </div>
-              <div>
-                <input
-                  type="radio"
-                  id="url"
-                  name="serverType"
-                  value="url"
-                  checked={serverType === 'sse'}
-                  onChange={() => updateServerType('sse')}
-                  className="mr-1"
-                />
-                <label htmlFor="url" className="text-[var(--hub-ink)]">{t('server.typeSse')}</label>
-              </div>
-              <div>
-                <input
-                  type="radio"
-                  id="streamable-http"
-                  name="serverType"
-                  value="streamable-http"
-                  checked={serverType === 'streamable-http'}
-                  onChange={() => updateServerType('streamable-http')}
-                  className="mr-1"
-                />
-                <label htmlFor="streamable-http" className="text-[var(--hub-ink)]">{t('server.typeStreamableHttp')}</label>
-              </div>
-              <div>
-                <input
-                  type="radio"
-                  id="openapi"
-                  name="serverType"
-                  value="openapi"
-                  checked={serverType === 'openapi'}
-                  onChange={() => updateServerType('openapi')}
-                  className="mr-1"
-                />
-                <label htmlFor="openapi" className="text-[var(--hub-ink)]">{t('server.typeOpenapi')}</label>
-              </div>
-            </div>
+            <FieldLabel>{t('server.type')}</FieldLabel>
+            <ServerTypeSelector
+              value={serverType}
+              onChange={(nextType) => updateServerType(nextType)}
+              isAdmin={!!auth.user?.isAdmin}
+            />
           </div>
 
           {/* Connection details — indented to show hierarchy under Server Type */}
@@ -563,7 +591,7 @@ const ServerForm = ({
                           openapi: { ...prev.openapi!, url: e.target.value },
                         }))
                       }
-                      className="w-full py-2 px-3 form-input"
+                      className={FORM_CONTROL_CLASS}
                       placeholder="e.g.: https://api.example.com/openapi.json"
                       required={serverType === 'openapi' && formData.openapi?.inputMode === 'url'}
                     />
@@ -590,7 +618,7 @@ const ServerForm = ({
                           openapi: { ...prev.openapi!, schema: e.target.value },
                         }))
                       }
-                      className="w-full py-2 px-3 form-input font-mono text-sm"
+                      className={`${FORM_TEXTAREA_CLASS} hub-mono text-xs`}
                       placeholder={`{
   "openapi": "3.1.0",
   "info": {
@@ -629,7 +657,7 @@ const ServerForm = ({
                         },
                       }))
                     }
-                    className="w-full py-2 px-3 form-input"
+                    className={FORM_CONTROL_CLASS}
                   >
                     <option value="none">{t('server.openapi.securityNone')}</option>
                     <option value="apiKey">{t('server.openapi.securityApiKey')}</option>
@@ -663,7 +691,7 @@ const ServerForm = ({
                               },
                             }))
                           }
-                          className="w-full border rounded px-2 py-1 text-sm form-input focus:outline-none"
+                          className={FORM_CONTROL_CLASS}
                           placeholder="Authorization"
                         />
                       </div>
@@ -683,7 +711,7 @@ const ServerForm = ({
                               },
                             }))
                           }
-                          className="w-full border rounded px-2 py-1 text-sm focus:outline-none form-input"
+                          className={FORM_CONTROL_CLASS}
                         >
                           <option value="header">{t('server.openapi.apiKeyInHeader')}</option>
                           <option value="query">{t('server.openapi.apiKeyInQuery')}</option>
@@ -707,7 +735,7 @@ const ServerForm = ({
                               },
                             }))
                           }
-                          className="w-full border rounded px-2 py-1 text-sm focus:outline-none form-input"
+                          className={FORM_CONTROL_CLASS}
                           placeholder="your-api-key"
                         />
                       </div>
@@ -738,7 +766,7 @@ const ServerForm = ({
                               },
                             }))
                           }
-                          className="w-full border rounded px-2 py-1 text-sm focus:outline-none form-input"
+                          className={FORM_CONTROL_CLASS}
                         >
                           <option value="basic">{t('server.openapi.httpSchemeBasic')}</option>
                           <option value="bearer">{t('server.openapi.httpSchemeBearer')}</option>
@@ -762,7 +790,7 @@ const ServerForm = ({
                               },
                             }))
                           }
-                          className="w-full border rounded px-2 py-1 text-sm focus:outline-none form-input"
+                          className={FORM_CONTROL_CLASS}
                           placeholder={
                             formData.openapi?.httpScheme === 'basic'
                               ? 'base64-encoded-credentials'
@@ -798,7 +826,7 @@ const ServerForm = ({
                               },
                             }))
                           }
-                          className="w-full border rounded px-2 py-1 text-sm focus:outline-none form-input"
+                          className={FORM_CONTROL_CLASS}
                           placeholder="https://example.com/.well-known/openid_configuration"
                         />
                       </div>
@@ -819,7 +847,7 @@ const ServerForm = ({
                               },
                             }))
                           }
-                          className="w-full border rounded px-2 py-1 text-sm focus:outline-none form-input"
+                          className={FORM_CONTROL_CLASS}
                           placeholder="id-token"
                         />
                       </div>
@@ -851,7 +879,7 @@ const ServerForm = ({
                               },
                             }))
                           }
-                          className="w-full border rounded px-2 py-1 text-sm focus:outline-none form-input"
+                          className={FORM_CONTROL_CLASS}
                           placeholder="https://example.com/oauth/token"
                         />
                       </div>
@@ -872,7 +900,7 @@ const ServerForm = ({
                               },
                             }))
                           }
-                          className="w-full border rounded px-2 py-1 text-sm focus:outline-none form-input"
+                          className={FORM_CONTROL_CLASS}
                           placeholder="client-id"
                         />
                       </div>
@@ -893,7 +921,7 @@ const ServerForm = ({
                               },
                             }))
                           }
-                          className="w-full border rounded px-2 py-1 text-sm focus:outline-none form-input"
+                          className={FORM_CONTROL_CLASS}
                           placeholder="client-secret"
                         />
                       </div>
@@ -914,7 +942,7 @@ const ServerForm = ({
                               },
                             }))
                           }
-                          className="w-full border rounded px-2 py-1 text-sm focus:outline-none form-input"
+                          className={FORM_CONTROL_CLASS}
                           placeholder="access-token"
                         />
                       </div>
@@ -926,48 +954,17 @@ const ServerForm = ({
                     upstream cookie persistence (#1047) is not implemented in the
                     Rust rmcp-openapi transport, so the toggle would be a no-op. */}
 
-                <div className="mb-4">
-                  <div className="flex justify-between items-center mb-2">
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                      {t('server.headers')}
-                    </label>
-                    <button
-                      type="button"
-                      onClick={addHeaderVar}
-                      className="hub-btn primary !w-[30px] !h-[30px] !p-0 justify-center text-base font-bold"
-                    >
-                      +
-                    </button>
-                  </div>
-                  {headerVars.map((headerVar, index) => (
-                    <div key={index} className="flex items-center mb-2">
-                      <div className="flex items-center space-x-2 flex-grow">
-                        <input
-                          type="text"
-                          value={headerVar.key}
-                          onChange={(e) => handleHeaderVarChange(index, 'key', e.target.value)}
-                          className="w-1/2 py-2 px-3 form-input"
-                          placeholder="Authorization"
-                        />
-                        <span className="flex items-center">:</span>
-                        <input
-                          type="text"
-                          value={headerVar.value}
-                          onChange={(e) => handleHeaderVarChange(index, 'value', e.target.value)}
-                          className="w-1/2 py-2 px-3 form-input"
-                          placeholder="Bearer token..."
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => removeHeaderVar(index)}
-                        className="bg-gray-200 hover:bg-gray-300 text-gray-700 font-medium py-1 px-2 rounded text-sm flex items-center justify-center min-w-[30px] min-h-[30px] ml-2 btn-danger"
-                      >
-                        -
-                      </button>
-                    </div>
-                  ))}
-                </div>
+                <KeyValueListEditor
+                  label={t('server.headers')}
+                  addLabel={t('common.add', 'Add')}
+                  items={headerVars}
+                  onAdd={addHeaderVar}
+                  onChange={handleHeaderVarChange}
+                  onRemove={removeHeaderVar}
+                  keyPlaceholder="Authorization"
+                  valuePlaceholder="******"
+                  getRemoveAriaLabel={(i) => t('server.removeHeaderVar', 'Remove header {{index}}', { index: i })}
+                />
               </>
             ) : serverType === 'sse' || serverType === 'streamable-http' ? (
               <>
@@ -981,7 +978,7 @@ const ServerForm = ({
                     id="url"
                     value={formData.url}
                     onChange={handleInputChange}
-                    className="w-full py-2 px-3 form-input"
+                    className={FORM_CONTROL_CLASS}
                     placeholder={
                       serverType === 'streamable-http'
                         ? 'e.g.: http://localhost:3000/mcp'
@@ -991,91 +988,29 @@ const ServerForm = ({
                   />
                 </div>
 
-                <div className="mb-4">
-                  <div className="flex justify-between items-center mb-2">
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                      {t('server.headers')}
-                    </label>
-                    <button
-                      type="button"
-                      onClick={addHeaderVar}
-                      className="hub-btn primary !w-[30px] !h-[30px] !p-0 justify-center text-base font-bold"
-                    >
-                      +
-                    </button>
-                  </div>
-                  {headerVars.map((headerVar, index) => (
-                    <div key={index} className="flex items-center mb-2">
-                      <div className="flex items-center space-x-2 flex-grow">
-                        <input
-                          type="text"
-                          value={headerVar.key}
-                          onChange={(e) => handleHeaderVarChange(index, 'key', e.target.value)}
-                          className="w-1/2 py-2 px-3 form-input"
-                          placeholder="Authorization"
-                        />
-                        <span className="flex items-center">:</span>
-                        <input
-                          type="text"
-                          value={headerVar.value}
-                          onChange={(e) => handleHeaderVarChange(index, 'value', e.target.value)}
-                          className="w-1/2 py-2 px-3 form-input"
-                          placeholder="Bearer token..."
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => removeHeaderVar(index)}
-                        className="bg-gray-200 hover:bg-gray-300 text-gray-700 font-medium py-1 px-2 rounded text-sm flex items-center justify-center min-w-[30px] min-h-[30px] ml-2 btn-danger"
-                      >
-                        -
-                      </button>
-                    </div>
-                  ))}
-                </div>
+                <KeyValueListEditor
+                  label={t('server.headers')}
+                  addLabel={t('common.add', 'Add')}
+                  items={headerVars}
+                  onAdd={addHeaderVar}
+                  onChange={handleHeaderVarChange}
+                  onRemove={removeHeaderVar}
+                  keyPlaceholder="Authorization"
+                  valuePlaceholder="******"
+                  getRemoveAriaLabel={(i) => t('server.removeHeaderVar', 'Remove header {{index}}', { index: i })}
+                />
 
-                <div className="mb-4">
-                  <div className="flex justify-between items-center mb-2">
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                      {t('server.envVars')}
-                    </label>
-                    <button
-                      type="button"
-                      onClick={addEnvVar}
-                      className="hub-btn primary !w-[30px] !h-[30px] !p-0 justify-center text-base font-bold"
-                    >
-                      +
-                    </button>
-                  </div>
-                  {envVars.map((envVar, index) => (
-                    <div key={index} className="flex items-center mb-2">
-                      <div className="flex items-center space-x-2 flex-grow">
-                        <input
-                          type="text"
-                          value={envVar.key}
-                          onChange={(e) => handleEnvVarChange(index, 'key', e.target.value)}
-                          className="w-1/2 py-2 px-3 form-input"
-                          placeholder={t('server.key')}
-                        />
-                        <span className="flex items-center">:</span>
-                        <input
-                          type="text"
-                          value={envVar.value}
-                          onChange={(e) => handleEnvVarChange(index, 'value', e.target.value)}
-                          className="w-1/2 py-2 px-3 form-input"
-                          placeholder={t('server.value')}
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => removeEnvVar(index)}
-                        className="bg-gray-200 hover:bg-gray-300 text-gray-700 font-medium py-1 px-2 rounded text-sm flex items-center justify-center min-w-[30px] min-h-[30px] ml-2 btn-danger"
-                      >
-                        -
-                      </button>
-                    </div>
-                  ))}
-                </div>
+                <KeyValueListEditor
+                  label={t('server.envVars')}
+                  addLabel={t('common.add', 'Add')}
+                  items={envVars}
+                  onAdd={addEnvVar}
+                  onChange={handleEnvVarChange}
+                  onRemove={removeEnvVar}
+                  keyPlaceholder={t('server.key')}
+                  valuePlaceholder={t('server.value')}
+                  getRemoveAriaLabel={(i) => t('server.removeEnvVar', 'Remove environment variable {{index}}', { index: i })}
+                />
 
                 {/* Passthrough headers + OAuth (non-OpenAPI types) live in the
                     Advanced section below, keyed by serverType — mirroring
@@ -1093,7 +1028,7 @@ const ServerForm = ({
                     id="command"
                     value={formData.command}
                     onChange={handleInputChange}
-                    className="w-full py-2 px-3 form-input"
+                    className={FORM_CONTROL_CLASS}
                     placeholder="e.g.: npx"
                     required={serverType === 'stdio'}
                   />
@@ -1108,56 +1043,26 @@ const ServerForm = ({
                     id="arguments"
                     value={formData.arguments}
                     onChange={(e) => handleArgsChange(e.target.value)}
-                    className="w-full py-2 px-3 form-input"
+                    className={FORM_CONTROL_CLASS}
                     placeholder="e.g.: -y time-mcp"
                   />
                 </div>
 
-                <div className="mb-4">
-                  <div className="flex justify-between items-center mb-2">
-                    <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                      {t('server.envVars')}
-                    </label>
-                    <button
-                      type="button"
-                      onClick={addEnvVar}
-                      className="hub-btn primary !w-[30px] !h-[30px] !p-0 justify-center text-base font-bold"
-                    >
-                      +
-                    </button>
-                  </div>
-                  {envVars.map((envVar, index) => (
-                    <div key={index} className="flex items-center mb-2">
-                      <div className="flex items-center space-x-2 flex-grow">
-                        <input
-                          type="text"
-                          value={envVar.key}
-                          onChange={(e) => handleEnvVarChange(index, 'key', e.target.value)}
-                          className="w-1/2 py-2 px-3 form-input"
-                          placeholder={t('server.key')}
-                        />
-                        <span className="flex items-center">:</span>
-                        <input
-                          type="text"
-                          value={envVar.value}
-                          onChange={(e) => handleEnvVarChange(index, 'value', e.target.value)}
-                          className="w-1/2 py-2 px-3 form-input"
-                          placeholder={t('server.value')}
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => removeEnvVar(index)}
-                        className="bg-gray-200 hover:bg-gray-300 text-gray-700 font-medium py-1 px-2 rounded text-sm flex items-center justify-center min-w-[30px] min-h-[30px] ml-2 btn-danger"
-                      >
-                        -
-                      </button>
-                    </div>
-                  ))}
-                </div>
+                <KeyValueListEditor
+                  label={t('server.envVars')}
+                  addLabel={t('common.add', 'Add')}
+                  items={envVars}
+                  onAdd={addEnvVar}
+                  onChange={handleEnvVarChange}
+                  onRemove={removeEnvVar}
+                  keyPlaceholder={t('server.key')}
+                  valuePlaceholder={t('server.value')}
+                  getRemoveAriaLabel={(i) => t('server.removeEnvVar', 'Remove environment variable {{index}}', { index: i })}
+                />
               </>
             )}
           </div>
+          </SectionCard>
         </div>
 
         {/* ─── Section 3: Advanced Options (collapsible) ─── */}
@@ -1195,7 +1100,7 @@ const ServerForm = ({
                         },
                       }))
                     }
-                    className="w-full py-2 px-3 form-input"
+                    className={FORM_CONTROL_CLASS}
                     placeholder="Authorization, X-API-Key, X-Custom-Header"
                   />
                 ) : (
@@ -1208,7 +1113,7 @@ const ServerForm = ({
                         passthroughHeaders: e.target.value,
                       }))
                     }
-                    className="w-full py-2 px-3 form-input"
+                    className={FORM_CONTROL_CLASS}
                     placeholder="Authorization, X-Custom-User-Id"
                   />
                 )}
@@ -1268,7 +1173,7 @@ const ServerForm = ({
                             type="text"
                             value={formData.oauth?.clientId || ''}
                             onChange={(e) => handleOAuthChange('clientId', e.target.value)}
-                            className="w-full py-2 px-3 form-input"
+                            className={FORM_CONTROL_CLASS}
                             placeholder="client id"
                             autoComplete="off"
                           />
@@ -1281,7 +1186,7 @@ const ServerForm = ({
                             type="password"
                             value={formData.oauth?.clientSecret || ''}
                             onChange={(e) => handleOAuthChange('clientSecret', e.target.value)}
-                            className="w-full py-2 px-3 form-input"
+                            className={FORM_CONTROL_CLASS}
                             placeholder="client secret"
                             autoComplete="off"
                           />
@@ -1325,7 +1230,7 @@ const ServerForm = ({
                                 Math.max(1000, parseInt(e.target.value) || 60000),
                               )
                             }
-                            className="w-full py-2 px-3 form-input"
+                            className={FORM_CONTROL_CLASS}
                             placeholder="30000"
                             min="1000"
                             max="300000"
@@ -1350,7 +1255,7 @@ const ServerForm = ({
                                 e.target.value ? parseInt(e.target.value) : undefined,
                               )
                             }
-                            className="w-full py-2 px-3 form-input"
+                            className={FORM_CONTROL_CLASS}
                             placeholder="Optional"
                             min="1000"
                           />
@@ -1377,7 +1282,7 @@ const ServerForm = ({
                                   e.target.value === '' ? undefined : Number(e.target.value),
                                 )
                               }
-                              className="w-full py-2 px-3 form-input"
+                              className={FORM_CONTROL_CLASS}
                               placeholder="10485760"
                               min="1"
                               step="1"
@@ -1475,7 +1380,7 @@ const ServerForm = ({
                               },
                             }))
                           }
-                          className="w-full py-2 px-3 form-input"
+                          className={FORM_CONTROL_CLASS}
                           placeholder="60000"
                           min="5000"
                           max="300000"
@@ -1504,7 +1409,7 @@ const ServerForm = ({
                                 protocolNegotiation: e.target.value as 'auto' | 'legacy',
                               }))
                             }
-                            className="w-full py-2 px-3 form-input"
+                            className={FORM_CONTROL_CLASS}
                           >
                             <option value="auto">
                               {t('server.protocolNegotiationAuto', 'Auto (probe modern first)')}

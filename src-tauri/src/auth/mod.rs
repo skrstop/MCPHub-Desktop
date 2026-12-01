@@ -167,9 +167,10 @@ mod tests {
         let username = format!("sv_user_{}", uuid::Uuid::new_v4().simple());
         crate::services::user_service::create(&crate::models::user::UserPayload {
             username: username.clone(),
-            password: "correct horse".to_string(),
+            password: "Correct-Horse!1".to_string(),
             role: Some(crate::models::user::UserRole::Admin),
             permissions: None,
+            user_groups: None,
         })
         .await
         .unwrap();
@@ -181,7 +182,7 @@ mod tests {
         // Current credential → valid.
         assert!(verify_token_fresh(&token.token).await.is_ok());
         // Password changed after mint → the old token must stop verifying.
-        crate::services::user_service::update_password(&user.id, "new pass")
+        crate::services::user_service::update_password(&user.id, "New-Pass!1")
             .await
             .unwrap();
         assert!(verify_token_fresh(&token.token).await.is_err());
@@ -198,9 +199,10 @@ mod tests {
         let username = format!("sv_susp_{}", uuid::Uuid::new_v4().simple());
         crate::services::user_service::create(&crate::models::user::UserPayload {
             username: username.clone(),
-            password: "correct horse".to_string(),
+            password: "Correct-Horse!1".to_string(),
             role: Some(crate::models::user::UserRole::User),
             permissions: None,
+            user_groups: None,
         })
         .await
         .unwrap();

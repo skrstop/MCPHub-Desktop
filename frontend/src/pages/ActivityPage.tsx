@@ -422,6 +422,7 @@ const ActivityPage: React.FC = () => {
                   t('activity.status'),
                   t('activity.group'),
                   t('activity.key'),
+                  t('activity.operator'),
                   t('activity.sourceIp'),
                   t('common.actions'),
                 ].map((label) => (
@@ -487,6 +488,11 @@ const ActivityPage: React.FC = () => {
                     style={{ padding: '10px 14px', fontSize: 12, color: 'var(--hub-ink-3)' }}
                   >
                     {activity.keyName || '—'}
+                  </td>
+                  <td
+                    style={{ padding: '10px 14px', fontSize: 12, color: 'var(--hub-ink-3)' }}
+                  >
+                    {activity.username || '—'}
                   </td>
                   <td
                     className="hub-mono whitespace-nowrap"

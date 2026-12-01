@@ -192,11 +192,11 @@
     "mcpApp": "MCP App — this server exposes interactive UI resources",
     "visibility": "Visibility",
     "visibilityPrivateShort": "Private",
-    "visibilityPrivate": "Private — only the owner and admins",
+    "visibilityPrivate": "Private (owner & admins only)",
     "visibilityPublicShort": "Public",
-    "visibilityPublic": "Public — every authenticated user",
+    "visibilityPublic": "All signed-in users",
     "visibilityGroupShort": "Shared",
-    "visibilityGroup": "Shared — selected users only",
+    "visibilityGroup": "Specific users/groups",
     "visibilityDescription": "Controls which non-admin users can discover and call this server. Admins always have access.",
     "shareWithUsers": "Share with users",
     "shareWithUsersDescription": "Selected users can discover and call this server, but cannot manage its configuration.",
@@ -443,7 +443,20 @@
     "adding": "Adding…",
     "newToolsCount": "{{count}} new",
     "newToolsSinceLastReview": "New tools since you last checked: {{count}}",
-    "markToolsSeen": "Mark as seen"
+    "markToolsSeen": "Mark as seen",
+    "visibilityHint": "Who can see this entry in multi-user mode; skip-auth acts as admin and is unrestricted",
+    "sharedUsers": "Shared with users",
+    "sharedUsersPlaceholder": "Usernames, comma-separated",
+    "sharedUserGroups": "Shared with user groups",
+    "sharedUserGroupsPlaceholder": "Group names, comma-separated",
+    "personalOAuth": {
+      "connect": "Connect my account",
+      "disconnect": "Disconnect my account",
+      "connectStarted": "Personal authorization started — complete it in the browser",
+      "connectFailed": "Failed to start personal authorization",
+      "disconnectSuccess": "Personal authorization disconnected",
+      "disconnectFailed": "Failed to disconnect personal authorization"
+    }
   },
   "status": {
     "sleeping": "Sleeping",
@@ -1942,7 +1955,9 @@
     "decisionDeviceSaved": "Decision device saved",
     "searchNoResults": "No matching settings sections",
     "mustBePositiveNumber": "{{label}} must be a positive number",
-    "oauthClientId": "Client ID"
+    "oauthClientId": "Client ID",
+    "bearerKeyPersonal": "Personal",
+    "credentialsTitle": "My Credentials"
   },
   "mcpb": {
     "upload": "Upload",
@@ -2117,7 +2132,9 @@
     },
     "usernameExists": "Username '{{name}}' already exists",
     "permissionDenied": "Permission denied",
-    "adminRenameLocked": "System reserved account (rename disabled)"
+    "adminRenameLocked": "System reserved account (rename disabled)",
+    "suspendUntilPrompt": "Suspension duration: days (e.g. 7) or end date (e.g. 2026-12-31), empty = permanent",
+    "suspendUntilInvalid": "Invalid suspension duration/date"
   },
   "api": {
     "errors": {
@@ -2311,7 +2328,8 @@
     "cleanupSuccess": "All activity records have been cleared",
     "cleanupError": "Failed to clear activity records",
     "notAvailable": "Activity tracking is only available in database mode",
-    "responseContent": "Raw Output"
+    "responseContent": "Raw Output",
+    "operator": "Operator"
   },
   "template": {
     "exportButton": "Export Template",
@@ -2456,7 +2474,12 @@
     "selectFolder": "Select Folder",
     "manualSelection": "Manual",
     "noSkillFound": "No skill found (no SKILL.md)",
-    "manualSelectSkills": "Manually select skill(s)"
+    "manualSelectSkills": "Manually select skill(s)",
+    "discoverTitle": "Discover skills",
+    "discoverSearchPlaceholder": "Search skills.sh or paste a GitHub / skills.sh URL…",
+    "discoverInstall": "Install",
+    "discoverInstalls": "{{count}} installs",
+    "discoverNothingToInstall": "No importable skill found at that URL"
   },
   "clientConfig": {
     "title": "Copy MCP configuration",
@@ -2527,32 +2550,22 @@
     }
   },
   "credentials": {
-    "title": "Credentials",
-    "missing": "Personal credentials required for '{{serverName}}'. Bind all required slots in Dashboard → Credentials.",
-    "description": "Bind your own credentials to shared servers. Each server uses the credentials of the user making the request.",
-    "slots": "Per-user credential slots",
-    "slotsHint": "Declare field names only. Every slot requires a personal binding; organization credentials are never used as a fallback.",
-    "target": "Credential target",
-    "argsHint": "For argument slots, use {{placeholder}} in an argument, replacing API_KEY with the field name. Values are inserted literally without a shell.",
-    "fieldName": "Field name",
-    "label": "Label (optional)",
-    "addSlot": "Add slot",
-    "removeSlot": "Remove slot",
-    "personalBadge": "Personal credentials",
-    "manage": "Manage",
-    "configured": "Configured",
-    "required": "Binding required",
-    "writeOnly": "Saved values cannot be displayed. To replace a binding, enter new values for every slot.",
-    "replaceValue": "Enter replacement value",
-    "enterValue": "Enter credential",
-    "save": "Save binding",
-    "delete": "Delete binding",
-    "saved": "Binding saved",
-    "deleted": "Binding deleted",
-    "failed": "Unable to manage credentials",
-    "showAll": "Show all servers",
-    "loading": "Loading…",
-    "empty": "No shared servers require personal credentials."
+    "title": "My Credentials",
+    "add": "Add",
+    "server": "Server",
+    "name": "Name",
+    "value": "Value",
+    "serverPlaceholder": "Server name (e.g. github)",
+    "namePlaceholder": "Credential name (e.g. API_KEY)",
+    "valuePlaceholder": "Credential value",
+    "empty": "No credentials yet",
+    "missingFields": "Server, name and value are all required",
+    "saved": "Credential saved",
+    "deleteConfirm": "Delete this credential?",
+    "copyPrompt": "Copy to target server name:",
+    "copied": "Copied {count} credential(s)",
+    "copyToServer": "Copy to another server",
+    "hint": "Credentials are isolated per user; the list shows masked values (last 4 chars). Admin-only when multi-user is off."
   },
   "accessUrl": {
     "title": "Service Access URLs",

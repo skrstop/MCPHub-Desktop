@@ -242,6 +242,10 @@ mod smart_search_tests {
             instructions: None,
             servers: serde_json::from_value(servers).unwrap(),
             created_at: String::new(),
+            owner: None,
+            visibility: "private".to_string(),
+            shared_with_users: None,
+            shared_with_user_groups: None,
         }
     }
 

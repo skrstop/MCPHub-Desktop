@@ -192,11 +192,11 @@
     "mcpApp": "MCP App — bu sunucu etkileşimli UI kaynakları sunar",
     "visibility": "Görünürlük",
     "visibilityPrivateShort": "Özel",
-    "visibilityPrivate": "Özel — yalnızca sahibi ve yöneticiler",
+    "visibilityPrivate": "Özel (yalnızca sahip ve yöneticiler)",
     "visibilityGroupShort": "Paylaşılan",
-    "visibilityGroup": "Paylaşılan — yalnızca seçilen kullanıcılar",
+    "visibilityGroup": "Belirli kullanıcılar/gruplar",
     "visibilityPublicShort": "Herkese açık",
-    "visibilityPublic": "Herkese açık — kimliği doğrulanmış tüm kullanıcılar",
+    "visibilityPublic": "Tüm oturum açmış kullanıcılar",
     "visibilityDescription": "Yönetici olmayan hangi kullanıcıların bu sunucuyu bulup çağırabileceğini denetler. Yöneticiler her zaman erişebilir.",
     "shareWithUsers": "Kullanıcılarla paylaş",
     "shareWithUsersDescription": "Seçilen kullanıcılar bu sunucuyu bulup çağırabilir, ancak yapılandırmasını yönetemez.",
@@ -443,7 +443,20 @@
     "adding": "Ekleniyor…",
     "newToolsCount": "{{count}} yeni",
     "newToolsSinceLastReview": "Son kontrolünüzden bu yana yeni araçlar: {{count}}",
-    "markToolsSeen": "Görüldü olarak işaretle"
+    "markToolsSeen": "Görüldü olarak işaretle",
+    "visibilityHint": "Çok kullanıcılı modda bu girdiyi kimler görebilir; oturum açmadan giriş admin gibi davranır",
+    "sharedUsers": "Kullanıcılarla paylaşıldı",
+    "sharedUsersPlaceholder": "Kullanıcı adları, virgülle ayrılmış",
+    "sharedUserGroups": "Kullanıcı gruplarıyla paylaşıldı",
+    "sharedUserGroupsPlaceholder": "Grup adları, virgülle ayrılmış",
+    "personalOAuth": {
+      "connect": "Hesabımı bağla",
+      "disconnect": "Yetkilendirmemi kes",
+      "connectStarted": "Kişisel yetkilendirme başladı — tarayıcıda tamamlayın",
+      "connectFailed": "Kişisel yetkilendirme başlatılamadı",
+      "disconnectSuccess": "Kişisel yetkilendirme kesildi",
+      "disconnectFailed": "Kişisel yetkilendirme kesilemedi"
+    }
   },
   "status": {
     "sleeping": "Uykuda",
@@ -1942,7 +1955,9 @@
     "decisionDeviceSaved": "Karar aygıtı kaydedildi",
     "searchNoResults": "Eşleşen ayar bölümü bulunamadı",
     "mustBePositiveNumber": "{{label}} pozitif bir sayı olmalıdır",
-    "oauthClientId": "İstemci Kimliği"
+    "oauthClientId": "İstemci Kimliği",
+    "bearerKeyPersonal": "Kişisel",
+    "credentialsTitle": "Kimlik Bilgilerim"
   },
   "mcpb": {
     "upload": "Yükle",
@@ -2117,7 +2132,9 @@
     },
     "usernameExists": "'{{name}}' kullanıcı adı zaten mevcut",
     "permissionDenied": "İzin reddedildi",
-    "adminRenameLocked": "Sistem rezerve hesabı (yeniden adlandırma kapalı)"
+    "adminRenameLocked": "Sistem rezerve hesabı (yeniden adlandırma kapalı)",
+    "suspendUntilPrompt": "Askıya alma süresi: gün (ör. 7) veya bitiş tarihi (ör. 2026-12-31), boş = süresiz",
+    "suspendUntilInvalid": "Geçersiz askıya alma süresi/tarihi"
   },
   "api": {
     "errors": {
@@ -2311,7 +2328,8 @@
     "cleanupSuccess": "Tüm etkinlik kayıtları temizlendi",
     "cleanupError": "Etkinlik kayıtları temizlenemedi",
     "notAvailable": "Etkinlik takibi yalnızca veritabanı modunda kullanılabilir",
-    "responseContent": "Ham Çıktı"
+    "responseContent": "Ham Çıktı",
+    "operator": "Operatör"
   },
   "template": {
     "exportButton": "Şablon Dışa Aktar",
@@ -2456,7 +2474,12 @@
     "uninstallSuccess": "Kaldırıldı",
     "view": "Görüntüle",
     "viewSkill": "Beceriyi Görüntüle",
-    "willInstall": "Yüklenecek"
+    "willInstall": "Yüklenecek",
+    "discoverTitle": "Skill keşfet",
+    "discoverSearchPlaceholder": "skills.sh'de ara veya GitHub / skills.sh bağlantısı yapıştır…",
+    "discoverInstall": "Kur",
+    "discoverInstalls": "{{count}} kurulum",
+    "discoverNothingToInstall": "Bu bağlantıda içe aktarılabilir skill bulunamadı"
   },
   "clientConfig": {
     "title": "MCP yapılandırmasını kopyala",
@@ -2527,32 +2550,22 @@
     }
   },
   "credentials": {
-    "title": "Kimlik Bilgileri",
-    "missing": "{{serverName}} için kişisel kimlik bilgileri gerekli. Pano → Kimlik Bilgileri bölümünde gerekli tüm alanları bağlayın.",
-    "description": "Paylaşılan sunuculara kendi kimlik bilgilerinizi bağlayın. Her istek, çağrıyı yapan kullanıcının bilgilerini kullanır.",
-    "slots": "Kişisel kimlik bilgisi alanları",
-    "slotsHint": "Yalnızca alan adlarını tanımlayın. Tüm alanlar zorunludur; kuruluş bilgilerine otomatik dönüş yapılmaz.",
-    "target": "Kimlik bilgisi hedefi",
-    "argsHint": "Argüman alanları için bir argümanda {{placeholder}} kullanın ve API_KEY yerine alan adını yazın. Değerler kabuk kullanılmadan olduğu gibi aktarılır.",
-    "fieldName": "Alan adı",
-    "label": "Etiket (isteğe bağlı)",
-    "addSlot": "Alan ekle",
-    "removeSlot": "Alanı kaldır",
-    "personalBadge": "Kişisel kimlik bilgileri",
-    "manage": "Yönet",
-    "configured": "Yapılandırıldı",
-    "required": "Bağlama gerekli",
-    "writeOnly": "Kaydedilen değerler görüntülenemez. Bağlamayı değiştirmek için tüm alanlara yeni değerler girin.",
-    "replaceValue": "Yeni değer girin",
-    "enterValue": "Kimlik bilgisi girin",
-    "save": "Bağlamayı kaydet",
-    "delete": "Bağlamayı sil",
-    "saved": "Bağlama kaydedildi",
-    "deleted": "Bağlama silindi",
-    "failed": "Kimlik bilgileri yönetilemiyor",
-    "showAll": "Tüm sunucuları göster",
-    "loading": "Yükleniyor…",
-    "empty": "Kişisel kimlik bilgisi gerektiren paylaşılan sunucu yok."
+    "title": "Kimlik Bilgilerim",
+    "add": "Ekle",
+    "server": "Sunucu",
+    "name": "Ad",
+    "value": "Değer",
+    "serverPlaceholder": "Sunucu adı (ör. github)",
+    "namePlaceholder": "Kimlik adı (ör. API_KEY)",
+    "valuePlaceholder": "Kimlik değeri",
+    "empty": "Henüz kimlik bilgisi yok",
+    "missingFields": "Sunucu, ad ve değer gerekli",
+    "saved": "Kimlik bilgisi kaydedildi",
+    "deleteConfirm": "Bu kimlik bilgisi silinsin mi?",
+    "copyPrompt": "Hedef sunucu adına kopyala:",
+    "copied": "{count} kimlik bilgisi kopyalandı",
+    "copyToServer": "Başka sunucuya kopyala",
+    "hint": "Kimlik bilgileri kullanıcıya göre izole; liste maskeli (son 4 karakter). Çok kullanıcılı kapalıyken yalnızca admin."
   },
   "accessUrl": {
     "title": "Hizmet Erişim URL'leri",

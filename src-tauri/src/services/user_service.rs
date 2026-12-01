@@ -32,6 +32,53 @@ fn check_reserved_username(username: &str) -> Option<String> {
     }
 }
 
+/// 密码强度策略（上游 parity）：≥8 位，且同时含字母、数字、特殊字符。
+/// 返回 Err(原因) 表示不合格。
+pub fn validate_password_strength(password: &str) -> Result<()> {
+    if password.chars().count() < 8 {
+        return Err(anyhow::anyhow!("Password must be at least 8 characters"));
+    }
+    let has_letter = password.chars().any(|c| c.is_ascii_alphabetic() || c.is_alphabetic());
+    let has_digit = password.chars().any(|c| c.is_ascii_digit());
+    let has_special = password.chars().any(|c| !c.is_alphanumeric());
+    if !has_letter || !has_digit || !has_special {
+        return Err(anyhow::anyhow!(
+            "Password must contain letters, digits, and special characters"
+        ));
+    }
+    Ok(())
+}
+
+/// 保留用户名动态扫描（上游 registrationService parity）：用户名与现有
+/// 资源标识（服务器/分组名）冲突时拒绝，防止身份抢占/混淆。
+async fn check_username_resource_conflict(username: &str) -> Option<String> {
+    let server_hit: Option<String> = sqlx::query_scalar("SELECT name FROM servers WHERE LOWER(name) = LOWER(?) LIMIT 1")
+        .bind(username)
+        .fetch_optional(db::pool())
+        .await
+        .ok()
+        .flatten();
+    if server_hit.is_some() {
+        return Some(format!(
+            "Username '{}' conflicts with an existing server name and cannot be used",
+            username
+        ));
+    }
+    let group_hit: Option<String> = sqlx::query_scalar("SELECT name FROM groups WHERE LOWER(name) = LOWER(?) LIMIT 1")
+        .bind(username)
+        .fetch_optional(db::pool())
+        .await
+        .ok()
+        .flatten();
+    if group_hit.is_some() {
+        return Some(format!(
+            "Username '{}' conflicts with an existing group name and cannot be used",
+            username
+        ));
+    }
+    None
+}
+
 fn role_from_str(s: &str) -> UserRole {
     if s == "admin" { UserRole::Admin } else { UserRole::User }
 }
@@ -57,9 +104,29 @@ fn permissions_from_str(raw: Option<String>) -> Option<Vec<String>> {
     }
 }
 
+
+/// Lenient JSON string-array column reader: NULL/ malformed → None.
+fn json_string_list(v: Option<String>) -> Option<Vec<String>> {
+    let v = v?;
+    if v.trim().is_empty() {
+        return None;
+    }
+    serde_json::from_str::<Vec<String>>(&v).ok().filter(|l| !l.is_empty())
+}
+
+/// 用户组名列表（data_scope 分享判定用）；用户不存在/无组 → 空。
+pub async fn user_groups_of(username: &str) -> Result<Vec<String>> {
+    let v: Option<String> = sqlx::query_scalar("SELECT user_groups FROM users WHERE username = ?")
+        .bind(username)
+        .fetch_optional(db::pool())
+        .await?
+        .flatten();
+    Ok(json_string_list(v).unwrap_or_default())
+}
+
 pub async fn find_by_username(username: &str) -> Result<Option<User>> {
     let row = sqlx::query(
-        "SELECT id, username, password_hash, role, suspended, permissions, created_at, updated_at FROM users WHERE username = ?",
+        "SELECT id, username, password_hash, role, suspended, suspended_until, permissions, user_groups, created_at, updated_at FROM users WHERE username = ?",
     )
     .bind(username)
     .fetch_optional(db::pool())
@@ -67,24 +134,30 @@ pub async fn find_by_username(username: &str) -> Result<Option<User>> {
 
     match row {
         None => Ok(None),
-        Some(r) => Ok(Some(User {
-            id: r.try_get("id")?,
-            username: r.try_get("username")?,
-            password_hash: r.try_get("password_hash")?,
-            role: role_from_str(r.try_get("role")?),
-            // Lenient read: a pre-v46 DB (or a hand-edited row) must not make
-            // the whole user lookup fail — treat unreadable value as active.
-            suspended: r.try_get::<Option<i64>, _>("suspended").ok().flatten().unwrap_or(0) != 0,
-            permissions: permissions_from_str(r.try_get("permissions").ok().flatten()),
-            created_at: r.try_get("created_at")?,
-            updated_at: r.try_get("updated_at")?,
-        })),
+        Some(mut r_user) => {
+            let mut user = User {
+                id: r_user.try_get("id")?,
+                username: r_user.try_get("username")?,
+                password_hash: r_user.try_get("password_hash")?,
+                role: role_from_str(r_user.try_get("role")?),
+                // Lenient read: a pre-v46 DB (or a hand-edited row) must not make
+                // the whole user lookup fail — treat unreadable value as active.
+                suspended: r_user.try_get::<Option<i64>, _>("suspended").ok().flatten().unwrap_or(0) != 0,
+                suspended_until: r_user.try_get::<Option<String>, _>("suspended_until").ok().flatten(),
+                permissions: permissions_from_str(r_user.try_get("permissions").ok().flatten()),
+                user_groups: json_string_list(r_user.try_get::<Option<String>, _>("user_groups").ok().flatten()),
+                created_at: r_user.try_get("created_at")?,
+                updated_at: r_user.try_get("updated_at")?,
+            };
+            auto_unsuspend_if_expired(&mut user).await;
+            Ok(Some(user))
+        }
     }
 }
 
 pub async fn list_all() -> Result<Vec<UserInfo>> {
     let rows = sqlx::query(
-        "SELECT id, username, role, suspended, permissions, created_at FROM users ORDER BY username",
+        "SELECT id, username, role, suspended, suspended_until, permissions, user_groups, created_at FROM users ORDER BY username",
     )
     .fetch_all(db::pool())
     .await?;
@@ -96,7 +169,9 @@ pub async fn list_all() -> Result<Vec<UserInfo>> {
                 username: r.try_get("username")?,
                 role: role_from_str(r.try_get("role")?),
                 suspended: r.try_get::<Option<i64>, _>("suspended").ok().flatten().unwrap_or(0) != 0,
+                suspended_until: r.try_get::<Option<String>, _>("suspended_until").ok().flatten(),
                 permissions: permissions_from_str(r.try_get("permissions").ok().flatten()),
+                user_groups: json_string_list(r.try_get::<Option<String>, _>("user_groups").ok().flatten()),
                 created_at: r.try_get("created_at")?,
             })
         })
@@ -119,6 +194,12 @@ pub async fn create(payload: &UserPayload) -> Result<UserInfo> {
     // JSON here; an empty hash would create a lock-out-able account).
     if payload.password.trim().is_empty() {
         return Err(anyhow::anyhow!("Password must not be empty"));
+    }
+    // 密码强度策略（P3）：≥8 位字母+数字+特殊字符
+    validate_password_strength(&payload.password)?;
+    // 保留用户名动态扫描（P3）：与服务器/分组名冲突拒绝
+    if let Some(reason) = check_username_resource_conflict(&payload.username).await {
+        return Err(anyhow::anyhow!(reason));
     }
     let id = Uuid::new_v4().to_string();
     let hash = auth::hash_password(&payload.password)?;
@@ -153,13 +234,14 @@ pub async fn create(payload: &UserPayload) -> Result<UserInfo> {
         return Err(anyhow::anyhow!("Username '{}' already exists", payload.username));
     }
     sqlx::query(
-        "INSERT INTO users (id, username, password_hash, role, suspended, permissions, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?)",
+        "INSERT INTO users (id, username, password_hash, role, suspended, permissions, user_groups, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&payload.username)
     .bind(&hash)
     .bind(role)
     .bind(&permissions_json)
+    .bind(payload.user_groups.as_ref().map(serde_json::to_string).transpose()?.unwrap_or_else(|| "[]".to_string()))
     .bind(&now)
     .bind(&now)
     .execute(&mut *tx)
@@ -172,8 +254,10 @@ pub async fn create(payload: &UserPayload) -> Result<UserInfo> {
         role: payload.role.clone().unwrap_or_default(),
         suspended: false,
         permissions: (role != "admin").then(|| effective_perms.clone()).filter(|l| !l.is_empty()),
+        user_groups: payload.user_groups.clone(),
         created_at: now,
-    })
+        suspended_until: None,
+})
 }
 
 pub async fn update_password(user_id: &str, new_password: &str) -> Result<()> {
@@ -214,6 +298,7 @@ pub async fn update_by_username(
     new_password: Option<&str>,
     permissions: Option<&Vec<String>>,
     new_username: Option<&str>,
+    user_groups: Option<&Vec<String>>,
 ) -> Result<UserInfo> {
     let now = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
     // Validate BEFORE any write: previously the role UPDATE committed first
@@ -223,6 +308,8 @@ pub async fn update_by_username(
         if pw.trim().is_empty() {
             return Err(anyhow::anyhow!("password must not be empty"));
         }
+        // 密码强度策略（P3）
+        validate_password_strength(pw)?;
     }
     let hash = match new_password {
         Some(pw) => Some(auth::hash_password(pw)?),
@@ -337,6 +424,19 @@ pub async fn update_by_username(
         .execute(&mut *tx)
         .await?;
     }
+    if let Some(groups) = user_groups {
+        let groups_json = if groups.is_empty() {
+            "[]".to_string()
+        } else {
+            serde_json::to_string(groups).unwrap_or_else(|_| "[]".to_string())
+        };
+        sqlx::query("UPDATE users SET user_groups=?, updated_at=? WHERE username=?")
+            .bind(&groups_json)
+            .bind(&now)
+            .bind(&target)
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await?;
     let user = find_by_username(&target)
         .await?
@@ -375,6 +475,19 @@ pub async fn delete_by_username(username: &str) -> Result<()> {
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    // 级联清理：从 servers/groups 的 shared_with_users 移除该用户；删除其
+    // 用户凭据（P3）。
+    if let Err(e) = super::data_scope::cascade_remove_shared_user(db::pool(), username).await {
+        log::warn!("[users] cascade_remove_shared_user({username}) failed: {e}");
+    }
+    if let Err(e) = super::user_prefs::cascade_delete_user_credentials(username).await {
+        log::warn!("[users] cascade_delete_user_credentials({username}) failed: {e}");
+    }
+    // P3-6: drop the user's personal upstream OAuth grants + principal clients.
+    if let Err(e) = super::oauth_upstream::disconnect_all_for_user(username).await {
+        log::warn!("[users] disconnect_all_for_user({username}) failed: {e}");
+    }
+    crate::mcp::principal_pool::cleanup_user(username).await;
     Ok(())
 }
 
@@ -382,6 +495,67 @@ pub async fn delete_by_username(username: &str) -> Result<()> {
 /// Guards mirror the last-admin protection: suspending the final admin (or
 /// the acting admin's own account) would lock user management until a
 /// restart reseeds the default credential.
+/// suspended 增强：封禁可带截止时间（到点自动解封）。`until` None = 永久。
+pub async fn set_suspended_until(
+    actor_username: &str,
+    username: &str,
+    suspended: bool,
+    until: Option<String>,
+) -> Result<UserInfo> {
+    let info = set_suspended(actor_username, username, suspended).await?;
+    if suspended {
+        sqlx::query("UPDATE users SET suspended_until=? WHERE username=?")
+            .bind(until)
+            .bind(username)
+            .execute(db::pool())
+            .await?;
+        return find_by_username(username)
+            .await?
+            .map(UserInfo::from)
+            .ok_or_else(|| anyhow::anyhow!("User '{}' not found", username));
+    }
+    Ok(info)
+}
+
+/// 惰性自动解封：suspended 且 suspended_until 已过 → 解封并落库。
+/// 在 find_by_username 的读路径上调用（登录/token 校验都会经过）。
+async fn auto_unsuspend_if_expired(user: &mut User) {
+    if !user.suspended {
+        return;
+    }
+    let Some(until) = &user.suspended_until else {
+        return;
+    };
+    // 兼容 ISO-8601 与本地 "YYYY-MM-DD HH:MM:SS" 两种格式
+    let parsed = chrono::DateTime::parse_from_rfc3339(until)
+        .ok()
+        .map(|d| d.with_timezone(&chrono::Utc))
+        .or_else(|| {
+            chrono::NaiveDateTime::parse_from_str(until, "%Y-%m-%d %H:%M:%S")
+                .ok()
+                .map(|d| d.and_local_timezone(chrono::Local).single().map(|d| d.with_timezone(&chrono::Utc)))
+                .flatten()
+        });
+    let Some(expiry) = parsed else {
+        return; // 无法解析的值：保持封禁（fail-closed）
+    };
+    if chrono::Utc::now() < expiry {
+        return;
+    }
+    let res = sqlx::query("UPDATE users SET suspended=0, suspended_until=NULL, updated_at=datetime('now','localtime') WHERE username=?")
+        .bind(&user.username)
+        .execute(db::pool())
+        .await;
+    match res {
+        Ok(_) => {
+            user.suspended = false;
+            user.suspended_until = None;
+            log::info!("[users] suspension expired, auto-unsuspended '{}'", user.username);
+        }
+        Err(e) => log::warn!("[users] auto-unsuspend '{}' failed: {e}", user.username),
+    }
+}
+
 pub async fn set_suspended(actor_username: &str, username: &str, suspended: bool) -> Result<UserInfo> {
     if suspended && actor_username == username {
         return Err(anyhow::anyhow!("cannot suspend your own account"));
@@ -465,9 +639,10 @@ mod tests {
     fn payload(name: &str, admin: bool, perms: Option<Vec<String>>) -> UserPayload {
         UserPayload {
             username: name.to_string(),
-            password: "correct horse".to_string(),
+            password: "Correct-Horse!1".to_string(),
             role: Some(if admin { UserRole::Admin } else { UserRole::User }),
             permissions: perms,
+            user_groups: None,
         }
     }
 
@@ -492,7 +667,7 @@ mod tests {
         assert_eq!(admin.permissions, None);
 
         // Update: empty map clears all grants.
-        update_by_username(&name, None, None, Some(&Vec::new()), None)
+        update_by_username(&name, None, None, Some(&Vec::new()), None, None)
             .await
             .unwrap();
         let cleared = find_by_username(&name).await.unwrap().unwrap();
@@ -514,7 +689,7 @@ mod tests {
         // Rename onto a taken name → same friendly message.
         let other = format!("dup_other_{}", uuid::Uuid::new_v4().simple());
         create(&payload(&other, false, None)).await.unwrap();
-        let err = update_by_username(&other, None, None, None, Some(&name))
+        let err = update_by_username(&other, None, None, None, Some(&name), None)
             .await
             .unwrap_err();
         assert!(err.to_string().contains("already exists"), "got: {err}");
@@ -534,9 +709,10 @@ mod update_perm_tests {
         let name = format!("perm_upd_{}", uuid::Uuid::new_v4().simple());
         create(&UserPayload {
             username: name.clone(),
-            password: "correct horse".to_string(),
+            password: "Correct-Horse!1".to_string(),
             role: Some(UserRole::User),
             permissions: None,
+            user_groups: None,
         })
         .await
         .unwrap();
@@ -547,7 +723,7 @@ mod update_perm_tests {
             "servers.manage".to_string(),
             "settings.bearerKeys".to_string(),
         ];
-        let updated = update_by_username(&name, None, None, Some(&grants), None)
+        let updated = update_by_username(&name, None, None, Some(&grants), None, None)
             .await
             .unwrap();
         assert_eq!(updated.permissions.as_ref(), Some(&grants));
@@ -556,7 +732,7 @@ mod update_perm_tests {
         assert_eq!(read.permissions.as_ref(), Some(&grants));
         // Re-grant with a different set (second save).
         let grants2 = vec!["dashboard".to_string(), "rag.manage".to_string()];
-        let updated2 = update_by_username(&name, None, None, Some(&grants2), None)
+        let updated2 = update_by_username(&name, None, None, Some(&grants2), None, None)
             .await
             .unwrap();
         assert_eq!(updated2.permissions.as_ref(), Some(&grants2));

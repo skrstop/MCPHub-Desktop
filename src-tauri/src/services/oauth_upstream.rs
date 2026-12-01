@@ -111,15 +111,19 @@ fn now_epoch() -> u64 {
 /// Per-server `CredentialStore` backed by `oauth_upstream_tokens.credentials_json`.
 struct DbCredentialStore {
     server_name: String,
+    /// Token owner ('admin' = the pre-personal global grant; skipAuth/admin
+    /// share it). Personal grants key their own row.
+    username: String,
 }
 
 #[async_trait::async_trait]
 impl CredentialStore for DbCredentialStore {
     async fn load(&self) -> Result<Option<StoredCredentials>, rmcp::transport::auth::AuthError> {
         let row: Option<String> = sqlx::query_scalar(
-            "SELECT credentials_json FROM oauth_upstream_tokens WHERE server_name = ?",
+            "SELECT credentials_json FROM oauth_upstream_tokens WHERE server_name = ? AND username = ?",
         )
         .bind(&self.server_name)
+        .bind(&self.username)
         .fetch_optional(crate::db::pool())
         .await
         .map_err(|e| {
@@ -143,7 +147,7 @@ impl CredentialStore for DbCredentialStore {
         let json = serde_json::to_string(&credentials).map_err(|e| {
             rmcp::transport::auth::AuthError::OAuthError(format!("serialize credentials: {e}"))
         })?;
-        upsert_token_row(&self.server_name, "connected", Some(&json), Some(""), now_epoch())
+        upsert_token_row(&self.server_name, &self.username, "connected", Some(&json), Some(""), now_epoch())
             .await
             .map_err(|e| {
                 rmcp::transport::auth::AuthError::OAuthError(format!("credential store save: {e}"))
@@ -151,8 +155,9 @@ impl CredentialStore for DbCredentialStore {
     }
 
     async fn clear(&self) -> Result<(), rmcp::transport::auth::AuthError> {
-        sqlx::query("DELETE FROM oauth_upstream_tokens WHERE server_name = ?")
+        sqlx::query("DELETE FROM oauth_upstream_tokens WHERE server_name = ? AND username = ?")
             .bind(&self.server_name)
+            .bind(&self.username)
             .execute(crate::db::pool())
             .await
             .map_err(|e| {
@@ -167,6 +172,7 @@ impl CredentialStore for DbCredentialStore {
 /// rmcp's created_at TTL handling).
 struct DbStateStore {
     server_name: String,
+    username: String,
 }
 
 #[async_trait::async_trait]
@@ -179,7 +185,7 @@ impl StateStore for DbStateStore {
         let json = serde_json::to_string(&state).map_err(|e| {
             rmcp::transport::auth::AuthError::OAuthError(format!("serialize state: {e}"))
         })?;
-        upsert_token_row(&self.server_name, "pending", None, Some(&json), now_epoch())
+        upsert_token_row(&self.server_name, &self.username, "pending", None, Some(&json), now_epoch())
             .await
             .map_err(|e| {
                 rmcp::transport::auth::AuthError::OAuthError(format!("state store save: {e}"))
@@ -191,9 +197,10 @@ impl StateStore for DbStateStore {
         csrf_token: &str,
     ) -> Result<Option<StoredAuthorizationState>, rmcp::transport::auth::AuthError> {
         let row: Option<String> = sqlx::query_scalar(
-            "SELECT pending_json FROM oauth_upstream_tokens WHERE server_name = ?",
+            "SELECT pending_json FROM oauth_upstream_tokens WHERE server_name = ? AND username = ?",
         )
         .bind(&self.server_name)
+        .bind(&self.username)
         .fetch_optional(crate::db::pool())
         .await
         .map_err(|e| {
@@ -224,8 +231,9 @@ impl StateStore for DbStateStore {
         _csrf_token: &str,
     ) -> Result<(), rmcp::transport::auth::AuthError> {
         // A completed flow clears the pending blob; the credentials row stays.
-        sqlx::query("UPDATE oauth_upstream_tokens SET pending_json = '' WHERE server_name = ?")
+        sqlx::query("UPDATE oauth_upstream_tokens SET pending_json = '' WHERE server_name = ? AND username = ?")
             .bind(&self.server_name)
+            .bind(&self.username)
             .execute(crate::db::pool())
             .await
             .map_err(|e| {
@@ -237,21 +245,23 @@ impl StateStore for DbStateStore {
 
 async fn upsert_token_row(
     server_name: &str,
+    username: &str,
     status: &str,
     credentials_json: Option<&str>,
     pending_json: Option<&str>,
     updated_at: u64,
 ) -> Result<(), String> {
     sqlx::query(
-        "INSERT INTO oauth_upstream_tokens (server_name, credentials_json, pending_json, status, updated_at) \
-         VALUES (?, COALESCE(?, ''), COALESCE(?, ''), ?, ?) \
-         ON CONFLICT(server_name) DO UPDATE SET \
+        "INSERT INTO oauth_upstream_tokens (server_name, username, credentials_json, pending_json, status, updated_at) \
+         VALUES (?, ?, COALESCE(?, ''), COALESCE(?, ''), ?, ?) \
+         ON CONFLICT(server_name, username) DO UPDATE SET \
            credentials_json = CASE WHEN excluded.credentials_json != '' THEN excluded.credentials_json ELSE oauth_upstream_tokens.credentials_json END, \
            pending_json = CASE WHEN excluded.pending_json != '' THEN excluded.pending_json ELSE oauth_upstream_tokens.pending_json END, \
            status = excluded.status, \
            updated_at = excluded.updated_at",
     )
     .bind(server_name)
+    .bind(username)
     .bind(credentials_json.unwrap_or(""))
     .bind(pending_json.unwrap_or(""))
     .bind(status)
@@ -446,16 +456,16 @@ fn urlencoding_decode(s: &str) -> String {
 /// completion task (AuthorizationManager is not Clone; keying the registry by
 /// server name and removing from it inside the task let a restarted flow's
 /// remove() steal the newer flow's entry).
-static FLOWS: LazyLock<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Notify>>>> =
+static FLOWS: LazyLock<std::sync::Mutex<HashMap<(String, String), Arc<tokio::sync::Notify>>>> =
     LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
 
-fn flows() -> std::sync::MutexGuard<'static, HashMap<String, Arc<tokio::sync::Notify>>> {
+fn flows() -> std::sync::MutexGuard<'static, HashMap<(String, String), Arc<tokio::sync::Notify>>> {
     FLOWS.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-fn register_cancel(server_name: &str) -> Arc<tokio::sync::Notify> {
+fn register_cancel(server_name: &str, username: &str) -> Arc<tokio::sync::Notify> {
     let notify = Arc::new(tokio::sync::Notify::new());
-    flows().insert(server_name.to_string(), notify.clone());
+    flows().insert((server_name.to_string(), username.to_string()), notify.clone());
     notify
 }
 
@@ -495,10 +505,23 @@ pub async fn start_authorization(
     oauth_cfg: &ServerOauthConfig,
     challenge: Option<&str>,
 ) -> Result<String, OauthError> {
+    start_authorization_for(server_name, "admin", upstream_url, oauth_cfg, challenge).await
+}
+
+/// Personal variant: the grant is stored under (server, username) — each user
+/// binds their own upstream account. 'admin' rows are the pre-personal global
+/// grant shared by admin/skipAuth.
+pub async fn start_authorization_for(
+    server_name: &str,
+    username: &str,
+    upstream_url: &str,
+    oauth_cfg: &ServerOauthConfig,
+    challenge: Option<&str>,
+) -> Result<String, OauthError> {
     // Supersede any already-running flow for this server (restart = new
     // listener): signal the old completion task so its listener dies and it
     // can never write state for an authorization the user replaced.
-    if let Some(old) = flows().remove(server_name) {
+    if let Some(old) = flows().remove(&(server_name.to_string(), username.to_string())) {
         old.notify_one(); // stored permit: wakes even if not yet awaiting
     }
 
@@ -554,8 +577,14 @@ pub async fn start_authorization(
     let mut manager = AuthorizationManager::new(upstream_url.to_string())
         .await
         .map_err(|e| OauthError::Other(format!("oauth init: {e}")))?;
-    manager.set_credential_store(DbCredentialStore { server_name: server_name.to_string() });
-    manager.set_state_store(DbStateStore { server_name: server_name.to_string() });
+    manager.set_credential_store(DbCredentialStore {
+        server_name: server_name.to_string(),
+        username: username.to_string(),
+    });
+    manager.set_state_store(DbStateStore {
+        server_name: server_name.to_string(),
+        username: username.to_string(),
+    });
 
     if !static_mode {
         // Dynamic mode: pre-resolve discovery ourselves so we can
@@ -632,25 +661,26 @@ pub async fn start_authorization(
     };
 
     // Persist pending status for the UI (`oauth_required` semantics).
-    upsert_token_row(server_name, "pending", None, None, now_epoch())
+    upsert_token_row(server_name, username, "pending", None, None, now_epoch())
         .await
         .map_err(OauthError::Other)?;
 
     // Open the system browser (reuses open_external_url's URL validation). On
     // failure revert the pending row so the UI doesn't hang on "pending".
     if let Err(e) = open_system_browser(&auth_url) {
-        let _ = upsert_token_row(server_name, "error", None, None, now_epoch()).await;
+        let _ = upsert_token_row(server_name, username, "error", None, None, now_epoch()).await;
         return Err(e);
     }
 
     // Register the cancel signal for disconnect(); the flow state itself is
     // moved into the completion task (no registry round-trip → a restarted
     // flow can never steal the previous task's entry).
-    let cancel = register_cancel(server_name);
+    let cancel = register_cancel(server_name, username);
 
     // Arm the background completion task: wait for the loopback callback →
     // exchange the code via rmcp → persist credentials + notify the frontend.
     let server = server_name.to_string();
+    let user = username.to_string();
     let cb_redirect = redirect_uri.clone();
     tokio::spawn(async move {
         // Take the flow out (no other completion path exists).
@@ -664,8 +694,8 @@ pub async fn start_authorization(
             Ok(hit) => hit,
             Err(e) => {
                 log::warn!("[oauth:{server}] callback failed: {e}");
-                if still_owns_flow(&server, &cancel) {
-                    let _ = upsert_token_row(&server, "error", None, None, now_epoch()).await;
+                if still_owns_flow(&server, &user, &cancel) {
+                    let _ = upsert_token_row(&server, &user, "error", None, None, now_epoch()).await;
                     emit_oauth_event("server://oauth-error", &server, &e);
                 }
                 return;
@@ -685,16 +715,16 @@ pub async fn start_authorization(
                 // in flight — notify_one cannot stop a task past the select!,
                 // so ownership is re-checked before EVERY status write or a
                 // deleted row would be resurrected with live credentials.
-                if still_owns_flow(&server, &cancel) {
-                    let _ = upsert_token_row(&server, "connected", None, None, now_epoch()).await;
-                    log::info!("[oauth:{server}] authorization completed, credentials stored");
+                if still_owns_flow(&server, &user, &cancel) {
+                    let _ = upsert_token_row(&server, &user, "connected", None, None, now_epoch()).await;
+                    log::info!("[oauth:{server}] authorization completed for {user}, credentials stored");
                     emit_oauth_event("server://oauth-connected", &server, "authorized");
                 }
             }
             Err(e) => {
                 log::warn!("[oauth:{server}] token exchange failed: {e}");
-                if still_owns_flow(&server, &cancel) {
-                    let _ = upsert_token_row(&server, "error", None, None, now_epoch()).await;
+                if still_owns_flow(&server, &user, &cancel) {
+                    let _ = upsert_token_row(&server, &user, "error", None, None, now_epoch()).await;
                     emit_oauth_event("server://oauth-error", &server, &e.to_string());
                 }
             }
@@ -703,11 +733,11 @@ pub async fn start_authorization(
         // restarted flow has already replaced the entry, and stealing it
         // would make disconnect unable to cancel the live flow.
         let owns = flows()
-            .get(&server)
+            .get(&(server.clone(), user.clone()))
             .map(|n| Arc::ptr_eq(n, &cancel))
             .unwrap_or(false);
         if owns {
-            flows().remove(&server);
+            flows().remove(&(server, user));
         }
     });
 
@@ -719,10 +749,15 @@ pub async fn start_authorization(
 
 /// Poll whether the server holds usable credentials (connected status).
 pub async fn has_credentials(server_name: &str) -> bool {
+    has_credentials_for(server_name, "admin").await
+}
+
+pub async fn has_credentials_for(server_name: &str, username: &str) -> bool {
     sqlx::query_scalar::<_, Option<String>>(
-        "SELECT credentials_json FROM oauth_upstream_tokens WHERE server_name = ?",
+        "SELECT credentials_json FROM oauth_upstream_tokens WHERE server_name = ? AND username = ?",
     )
     .bind(server_name)
+    .bind(username)
     .fetch_one(crate::db::pool())
     .await
     .ok()
@@ -733,10 +768,15 @@ pub async fn has_credentials(server_name: &str) -> bool {
 
 /// Persisted flow status for the UI: disabled | pending | connected | error.
 pub async fn status_of(server_name: &str) -> String {
+    status_of_for(server_name, "admin").await
+}
+
+pub async fn status_of_for(server_name: &str, username: &str) -> String {
     sqlx::query_scalar::<_, Option<String>>(
-        "SELECT status FROM oauth_upstream_tokens WHERE server_name = ?",
+        "SELECT status FROM oauth_upstream_tokens WHERE server_name = ? AND username = ?",
     )
     .bind(server_name)
+    .bind(username)
     .fetch_one(crate::db::pool())
     .await
     .ok()
@@ -748,25 +788,56 @@ pub async fn status_of(server_name: &str) -> String {
 /// disconnect() or restarted flow replaces/removes the entry, and this task
 /// must not write status rows (they would resurrect deleted state) or emit
 /// events for an authorization the user replaced.
-fn still_owns_flow(server_name: &str, cancel: &std::sync::Arc<tokio::sync::Notify>) -> bool {
+fn still_owns_flow(
+    server_name: &str,
+    username: &str,
+    cancel: &std::sync::Arc<tokio::sync::Notify>,
+) -> bool {
     flows()
-        .get(server_name)
+        .get(&(server_name.to_string(), username.to_string()))
         .map(|n| Arc::ptr_eq(n, cancel))
         .unwrap_or(false)
 }
 
 /// Clear all stored credentials/pending state for a server (disconnect).
 pub async fn disconnect(server_name: &str) -> Result<(), String> {
+    disconnect_for(server_name, "admin").await
+}
+
+/// Personal variant: clears only this user's grant row.
+pub async fn disconnect_for(server_name: &str, username: &str) -> Result<(), String> {
     // Signal any in-flight completion task to stop before deleting the row.
-    if let Some(cancel) = flows().remove(server_name) {
+    if let Some(cancel) = flows().remove(&(server_name.to_string(), username.to_string())) {
         // notify_one stores a permit when no waiter exists yet — the
         // completion task may not have been polled since spawn; notify_waiters
         // (no permit storage) would lose that race and let a disconnected
         // flow resurrect a "connected" row.
         cancel.notify_one();
     }
-    sqlx::query("DELETE FROM oauth_upstream_tokens WHERE server_name = ?")
+    sqlx::query("DELETE FROM oauth_upstream_tokens WHERE server_name = ? AND username = ?")
         .bind(server_name)
+        .bind(username)
+        .execute(crate::db::pool())
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Delete every personal grant row for a user (user-delete cascade, P3-6).
+pub async fn disconnect_all_for_user(username: &str) -> Result<(), String> {
+    // Cancel in-flight personal flows first.
+    let keys: Vec<(String, String)> = flows()
+        .keys()
+        .filter(|(_, u)| u == username)
+        .cloned()
+        .collect();
+    for key in keys {
+        if let Some(cancel) = flows().remove(&key) {
+            cancel.notify_one();
+        }
+    }
+    sqlx::query("DELETE FROM oauth_upstream_tokens WHERE username = ?")
+        .bind(username)
         .execute(crate::db::pool())
         .await
         .map_err(|e| e.to_string())?;
@@ -854,6 +925,17 @@ mod tests {
 pub async fn resolve_authorization_header(
     cfg: &crate::models::server::ServerConfig,
 ) -> Result<Option<String>, String> {
+    resolve_authorization_header_for(cfg, "admin").await
+}
+
+/// Personal variant: resolves the token owned by `username` ('admin' = the
+/// pre-personal global grant). Non-admin users with no personal grant fall
+/// back to None (upstream 401 drives the oauth_required state machine) —
+/// never silently reuse another principal's token.
+pub async fn resolve_authorization_header_for(
+    cfg: &crate::models::server::ServerConfig,
+    username: &str,
+) -> Result<Option<String>, String> {
     let Some(oauth_cfg) = cfg.oauth.as_ref() else {
         return Ok(None);
     };
@@ -868,8 +950,8 @@ pub async fn resolve_authorization_header(
         return Ok(None);
     };
 
-    let has_flow_creds = has_credentials(&cfg.name).await;
-    let status = status_of(&cfg.name).await;
+    let has_flow_creds = has_credentials_for(&cfg.name, username).await;
+    let status = status_of_for(&cfg.name, username).await;
     if !has_flow_creds {
         if status == "pending" {
             return Err(format!(
@@ -885,8 +967,14 @@ pub async fn resolve_authorization_header(
     let mut manager = AuthorizationManager::new(upstream_url.to_string())
         .await
         .map_err(|e| format!("oauth manager init for '{}': {e}", cfg.name))?;
-    manager.set_credential_store(DbCredentialStore { server_name: cfg.name.clone() });
-    manager.set_state_store(DbStateStore { server_name: cfg.name.clone() });
+    manager.set_credential_store(DbCredentialStore {
+        server_name: cfg.name.clone(),
+        username: username.to_string(),
+    });
+    manager.set_state_store(DbStateStore {
+        server_name: cfg.name.clone(),
+        username: username.to_string(),
+    });
     // Hydrate metadata + client registration from the stored credentials.
     let initialized = manager
         .initialize_from_store()

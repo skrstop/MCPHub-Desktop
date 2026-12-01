@@ -7480,7 +7480,7 @@ dependencies = [
 
 [[package]]
 name = "mcphub"
-version = "26.11.25"
+version = "26.12.1"
 dependencies = [
  "ahash",
  "anyhow",

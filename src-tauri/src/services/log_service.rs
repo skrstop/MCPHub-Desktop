@@ -240,6 +240,9 @@ pub struct ActivityCtx<'a> {
     pub group_name: Option<&'a str>,
     pub key_id: Option<&'a str>,
     pub key_name: Option<&'a str>,
+    /// 操作者（D1 多用户体系）：None 时回退 key owner，再回退 'admin'
+    /// （免登录就是不需要登录的 admin）。
+    pub username: Option<&'a str>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -293,9 +296,25 @@ pub async fn write_activity_ctx(
     } else {
         (None, None)
     };
+    // 操作者解析：显式传入 > key owner > admin（免登录/单用户默认）
+    let username: String = match ctx.username {
+        Some(u) => u.to_string(),
+        None => {
+            if let Some(kid) = ctx.key_id {
+                crate::services::bearer_key_service::list_all()
+                    .await
+                    .ok()
+                    .and_then(|keys| keys.into_iter().find(|k| k.id == kid))
+                    .map(|k| k.owner)
+                    .unwrap_or_else(|| "admin".to_string())
+            } else {
+                "admin".to_string()
+            }
+        }
+    };
     sqlx::query(
-        "INSERT INTO activity_log (id, server, tool, duration_ms, status, input, output, error_message, source_ip, group_name, key_id, key_name) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO activity_log (id, server, tool, duration_ms, status, input, output, error_message, source_ip, group_name, key_id, key_name, username) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(server)
@@ -321,6 +340,7 @@ pub async fn write_activity_ctx(
     .bind(ctx.group_name)
     .bind(ctx.key_id)
     .bind(ctx.key_name)
+    .bind(&username)
     .execute(db::pool())
     .await?;
     Ok(())
@@ -343,6 +363,7 @@ fn row_to_activity(r: &sqlx::sqlite::SqliteRow) -> Result<ActivityEntry> {
         key_name: r.try_get("key_name")?,
         error_message: r.try_get("error_message")?,
         source_ip: r.try_get("source_ip").ok().flatten(),
+        username: r.try_get("username").ok().flatten(),
     })
 }
 
@@ -368,6 +389,9 @@ pub async fn query_tool_activities(q: &ActivityQuery) -> Result<ActivityPage> {
     if q.key_name.is_some() {
         conditions.push("key_name = ?");
     }
+    if q.owner_username.is_some() {
+        conditions.push("username = ?");
+    }
     let where_clause = if conditions.is_empty() {
         String::new()
     } else {
@@ -388,12 +412,13 @@ pub async fn query_tool_activities(q: &ActivityQuery) -> Result<ActivityPage> {
     }
     if let Some(ref g) = q.group_name { count_q = count_q.bind(g); }
     if let Some(ref k) = q.key_name { count_q = count_q.bind(k); }
+    if let Some(ref u) = q.owner_username { count_q = count_q.bind(u); }
     let total: i64 = count_q.fetch_one(db::pool()).await?.try_get("cnt")?;
 
     // Data query
     let data_sql = format!(
         "SELECT id, created_at, server, tool, duration_ms, status, input, output, \
-         group_name, key_id, key_name, error_message, source_ip FROM activity_log {} \
+         group_name, key_id, key_name, error_message, source_ip, username FROM activity_log {} \
          ORDER BY created_at DESC LIMIT ? OFFSET ?",
         where_clause
     );
@@ -408,6 +433,7 @@ pub async fn query_tool_activities(q: &ActivityQuery) -> Result<ActivityPage> {
     }
     if let Some(ref g) = q.group_name { data_q = data_q.bind(g); }
     if let Some(ref k) = q.key_name { data_q = data_q.bind(k); }
+    if let Some(ref u) = q.owner_username { data_q = data_q.bind(u); }
     data_q = data_q.bind(page_size).bind(offset);
     let rows = data_q.fetch_all(db::pool()).await?;
     let data: Vec<ActivityEntry> = rows.iter().map(row_to_activity).collect::<Result<_>>()?;

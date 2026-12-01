@@ -191,3 +191,35 @@ pub async fn pick_directory(
         .await
         .map_err(|e| e.to_string())
 }
+
+/// Search the skills.sh catalog (P4-1, upstream hostedSkillImport parity).
+#[tauri::command]
+pub async fn discover_skills(session: State<'_, SessionState>, query: String) -> Result<Vec<crate::services::skill_discover::SkillSearchResult>, String> {
+    crate::commands::config::require_access(&session, "skills.view").await?;
+    crate::services::skill_discover::search_catalog(&query).await
+}
+
+/// Download a remote skill (GitHub tree URL or skills.sh URL) into a temp dir
+/// and scan it for import. Returns scanned skills the frontend can pass to
+/// import_skills.
+#[tauri::command]
+pub async fn install_remote_skill(session: State<'_, SessionState>, app: AppHandle, url: String) -> Result<Vec<crate::models::skill::ScannedSkill>, String> {
+    crate::commands::config::require_access(&session, "skills.manage").await?;
+    let tmp = std::env::temp_dir().join(format!("mcphub-remote-skill-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let skill_dir = crate::services::skill_discover::download_remote_skill(&url, &tmp).await?;
+    let scanned = skill_service::scan_folder_for_skills(&app, &skill_dir.to_string_lossy())
+        .await
+        .map_err(|e| e.to_string());
+    // 保留临时目录供 import 使用；import 完成后由前端调用 cleanup_remote_skill
+    scanned
+}
+
+/// Remove the temp download dir created by install_remote_skill.
+#[tauri::command]
+pub async fn cleanup_remote_skill(session: State<'_, SessionState>) -> Result<(), String> {
+    crate::commands::config::require_access(&session, "skills.manage").await?;
+    let tmp = std::env::temp_dir().join(format!("mcphub-remote-skill-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    Ok(())
+}

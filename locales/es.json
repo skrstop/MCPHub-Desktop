@@ -160,11 +160,11 @@
     "mcpApp": "MCP App — este servidor expone recursos de UI interactivos",
     "visibility": "Visibilidad",
     "visibilityPrivateShort": "Privado",
-    "visibilityPrivate": "Privado — solo el propietario y los administradores",
+    "visibilityPrivate": "Privado (solo propietario y administradores)",
     "visibilityGroupShort": "Compartido",
-    "visibilityGroup": "Compartido — solo usuarios seleccionados",
+    "visibilityGroup": "Usuarios/grupos específicos",
     "visibilityPublicShort": "Público",
-    "visibilityPublic": "Público — todos los usuarios autenticados",
+    "visibilityPublic": "Todos los usuarios conectados",
     "visibilityDescription": "Controla qué usuarios no administradores pueden descubrir y llamar a este servidor. Los administradores siempre tienen acceso.",
     "shareWithUsers": "Compartir con usuarios",
     "shareWithUsersDescription": "Los usuarios seleccionados pueden descubrir y llamar a este servidor, pero no pueden gestionar su configuración.",
@@ -414,7 +414,20 @@
     "adding": "Agregando…",
     "newToolsCount": "{{count}} nuevas",
     "newToolsSinceLastReview": "Herramientas nuevas desde tu última revisión: {{count}}",
-    "markToolsSeen": "Marcar como vistas"
+    "markToolsSeen": "Marcar como vistas",
+    "visibilityHint": "Quién puede ver esta entrada en modo multiusuario; el modo sin inicio de sesión actúa como administrador",
+    "sharedUsers": "Compartido con usuarios",
+    "sharedUsersPlaceholder": "Nombres de usuario, separados por comas",
+    "sharedUserGroups": "Compartido con grupos de usuarios",
+    "sharedUserGroupsPlaceholder": "Nombres de grupos, separados por comas",
+    "personalOAuth": {
+      "connect": "Conectar mi cuenta",
+      "disconnect": "Desconectar mi autorización",
+      "connectStarted": "Autorización personal iniciada — complétala en el navegador",
+      "connectFailed": "No se pudo iniciar la autorización personal",
+      "disconnectSuccess": "Autorización personal desconectada",
+      "disconnectFailed": "No se pudo desconectar la autorización personal"
+    }
   },
   "status": {
     "sleeping": "En suspensión",
@@ -1990,7 +2003,9 @@
     "decisionDeviceSaved": "Dispositivo de decisión guardado",
     "searchNoResults": "No hay secciones de configuración coincidentes",
     "mustBePositiveNumber": "{{label}} debe ser un número positivo",
-    "oauthClientId": "ID de cliente"
+    "oauthClientId": "ID de cliente",
+    "bearerKeyPersonal": "Personal",
+    "credentialsTitle": "Mis credenciales"
   },
   "mcpb": {
     "upload": "Subir",
@@ -2165,7 +2180,9 @@
     },
     "usernameExists": "El nombre de usuario '{{name}}' ya existe",
     "permissionDenied": "Permiso denegado",
-    "adminRenameLocked": "Cuenta reservada del sistema (renombrar deshabilitado)"
+    "adminRenameLocked": "Cuenta reservada del sistema (renombrar deshabilitado)",
+    "suspendUntilPrompt": "Duración de la suspensión: días (p. ej. 7) o fecha fin (p. ej. 2026-12-31), vacío = permanente",
+    "suspendUntilInvalid": "Duración/fecha de suspensión no válida"
   },
   "api": {
     "errors": {
@@ -2359,7 +2376,8 @@
     "cleanupError": "Error al limpiar las actividades antiguas",
     "notAvailable": "El seguimiento de actividad solo está disponible en modo base de datos",
     "responseContent": "Salida sin procesar",
-    "viewResponse": "Ver salida sin procesar"
+    "viewResponse": "Ver salida sin procesar",
+    "operator": "Operador"
   },
   "template": {
     "exportButton": "Exportar plantilla",
@@ -2411,32 +2429,22 @@
     "totalFootprint": "Huella de contexto"
   },
   "credentials": {
-    "title": "Credenciales",
-    "missing": "Se requieren credenciales personales para '{{serverName}}'. Vincula todos los campos obligatorios en Panel → Credenciales.",
-    "description": "Vincula tus propias credenciales a servidores compartidos. Cada servidor usa las credenciales del usuario que realiza la solicitud.",
-    "slots": "Campos de credenciales por usuario",
-    "slotsHint": "Declara solo nombres de campos. Cada campo requiere una vinculación personal; las credenciales de la organización nunca se usan como alternativa.",
-    "fieldName": "Nombre del campo",
-    "label": "Etiqueta (opcional)",
-    "addSlot": "Añadir campo",
-    "removeSlot": "Quitar campo",
-    "personalBadge": "Credenciales personales",
-    "manage": "Gestionar",
-    "configured": "Configurado",
-    "required": "Vinculación obligatoria",
-    "writeOnly": "Los valores guardados no se pueden mostrar. Para reemplazar una vinculación, introduce nuevos valores para cada campo.",
-    "replaceValue": "Introduce el valor de reemplazo",
-    "enterValue": "Introduce la credencial",
-    "save": "Guardar vinculación",
-    "delete": "Eliminar vinculación",
-    "saved": "Vinculación guardada",
-    "deleted": "Vinculación eliminada",
-    "failed": "No se pueden gestionar las credenciales",
-    "showAll": "Mostrar todos los servidores",
-    "loading": "Cargando…",
-    "empty": "Ningún servidor compartido requiere credenciales personales.",
-    "target": "Destino de la credencial",
-    "argsHint": "Para campos de argumento, usa {{placeholder}} en un argumento, sustituyendo API_KEY por el nombre del campo. Los valores se insertan literalmente sin shell."
+    "title": "Mis credenciales",
+    "add": "Añadir",
+    "server": "Servidor",
+    "name": "Nombre",
+    "value": "Valor",
+    "serverPlaceholder": "Nombre del servidor (p. ej. github)",
+    "namePlaceholder": "Nombre del credencial (p. ej. API_KEY)",
+    "valuePlaceholder": "Valor del credencial",
+    "empty": "Aún no hay credenciales",
+    "missingFields": "Servidor, nombre y valor son obligatorios",
+    "saved": "Credencial guardada",
+    "deleteConfirm": "¿Eliminar este credencial?",
+    "copyPrompt": "Copiar al servidor de destino:",
+    "copied": "{count} credencial(es) copiada(s)",
+    "copyToServer": "Copiar a otro servidor",
+    "hint": "Los credenciales están aislados por usuario; la lista muestra valores enmascarados (últimos 4). Solo admin si multiusuario está desactivado."
   },
   "accessUrl": {
     "baseUrl": "URL base",
@@ -2573,7 +2581,12 @@
     "uninstallSuccess": "Desinstalada",
     "view": "Ver",
     "viewSkill": "Ver skill",
-    "willInstall": "Se instalará"
+    "willInstall": "Se instalará",
+    "discoverTitle": "Descubrir skills",
+    "discoverSearchPlaceholder": "Busca en skills.sh o pega un enlace de GitHub / skills.sh…",
+    "discoverInstall": "Instalar",
+    "discoverInstalls": "{{count}} instalaciones",
+    "discoverNothingToInstall": "No se encontró ninguna skill importable en ese enlace"
   },
   "tray": {
     "about": "Acerca de MCPHub Desktop",

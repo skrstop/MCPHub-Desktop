@@ -35,6 +35,7 @@ pub async fn update_user(
     new_password: Option<String>,
     permissions: Option<Vec<String>>,
     new_username: Option<String>,
+    user_groups: Option<Vec<String>>,
 ) -> Result<UpdateUserResult, String> {
     require_admin(&session).await?;
     // admin 是系统保留账户：任何模式下都禁止改名（登录/种子/单用户钉名
@@ -50,6 +51,7 @@ pub async fn update_user(
         new_password.as_deref(),
         permissions.as_ref(),
         new_username.as_deref(),
+        user_groups.as_ref(),
     )
     .await
     .map_err(|e| e.to_string())?;
@@ -93,6 +95,21 @@ pub async fn update_user(
 #[tauri::command]
 pub async fn delete_user(session: State<'_, SessionState>, username: String) -> Result<(), String> {
     require_admin(&session).await?;
+    // 自我保护（上游 parity）：不能删除自己的账号——admin 删掉自己会立刻
+    // 失去会话且用户管理不可达。
+    {
+        let actor = {
+            let guard = session.0.lock().await;
+            guard
+                .as_ref()
+                .and_then(|t| auth::verify_token(&t.token).ok())
+                .map(|c| c.username)
+                .unwrap_or_default()
+        };
+        if !actor.is_empty() && actor == username {
+            return Err("cannot delete your own account".to_string());
+        }
+    }
     user_service::delete_by_username(&username).await.map_err(|e| e.to_string())
 }
 
@@ -102,6 +119,7 @@ pub async fn set_user_suspended(
     session: State<'_, SessionState>,
     username: String,
     suspended: bool,
+    suspended_until: Option<String>,
 ) -> Result<UserInfo, String> {
     require_admin(&session).await?;
     let actor = {
@@ -112,7 +130,7 @@ pub async fn set_user_suspended(
             .map(|c| c.username)
             .unwrap_or_default()
     };
-    user_service::set_suspended(&actor, &username, suspended)
+    user_service::set_suspended_until(&actor, &username, suspended, suspended_until)
         .await
         .map_err(|e| e.to_string())
 }

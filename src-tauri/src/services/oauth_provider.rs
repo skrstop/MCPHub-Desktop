@@ -200,7 +200,7 @@ pub(crate) fn base64url_no_pad(bytes: &[u8]) -> String {
 // Clients (RFC 7591 dynamic registration + manual revoke)
 // ────────────────────────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, sqlx::FromRow)]
+#[derive(Debug, Clone, sqlx::FromRow, serde::Serialize)]
 pub struct OAuthClient {
     pub client_id: String,
     pub client_secret_hash: Option<String>,
@@ -209,6 +209,14 @@ pub struct OAuthClient {
     pub scopes: String,        // space separated
     pub created_at: i64,
     pub revoked: bool,
+    /// 归属（多用户体系）：创建者 username；存量回填 admin。非 admin 只能
+    /// 管理自己的 client。
+    #[serde(default = "default_client_owner")]
+    pub owner: String,
+}
+
+fn default_client_owner() -> String {
+    "admin".to_string()
 }
 
 pub async fn register_client(
@@ -216,6 +224,7 @@ pub async fn register_client(
     redirect_uris: &[String],
     scopes: &str,
     mut with_secret: bool,
+    owner: Option<&str>,
 ) -> Result<(OAuthClient, Option<String>), String> {
     let cfg = provider_config().await;
     if cfg.dynamic_registration_requires_authentication {
@@ -267,8 +276,8 @@ pub async fn register_client(
     let secret = with_secret.then(random_token);
     let now = now_epoch();
     sqlx::query(
-        "INSERT INTO oauth_clients (client_id, client_secret_hash, name, redirect_uris, scopes, created_at, dynamic) \
-         VALUES (?, ?, ?, ?, ?, ?, 1)",
+        "INSERT INTO oauth_clients (client_id, client_secret_hash, name, redirect_uris, scopes, created_at, dynamic, owner) \
+         VALUES (?, ?, ?, ?, ?, ?, 1, ?)",
     )
     .bind(&client_id)
     .bind(secret.as_deref().map(sha256_hex))
@@ -276,6 +285,7 @@ pub async fn register_client(
     .bind(&serde_json::to_string(redirect_uris).unwrap_or_else(|_| "[]".into()))
     .bind(scopes)
     .bind(now)
+    .bind(owner.unwrap_or("admin"))
     .execute(pool())
     .await
     .map_err(|e| e.to_string())?;
@@ -287,7 +297,7 @@ pub async fn register_client(
 
 pub async fn find_client(client_id: &str) -> Result<Option<OAuthClient>, String> {
     sqlx::query_as::<_, OAuthClient>(
-        "SELECT client_id, client_secret_hash, name, redirect_uris, scopes, created_at, revoked \
+        "SELECT client_id, client_secret_hash, name, redirect_uris, scopes, created_at, revoked, owner \
          FROM oauth_clients WHERE client_id = ?",
     )
     .bind(client_id)
@@ -298,12 +308,48 @@ pub async fn find_client(client_id: &str) -> Result<Option<OAuthClient>, String>
 
 pub async fn list_clients() -> Result<Vec<OAuthClient>, String> {
     sqlx::query_as::<_, OAuthClient>(
-        "SELECT client_id, client_secret_hash, name, redirect_uris, scopes, created_at, revoked \
+        "SELECT client_id, client_secret_hash, name, redirect_uris, scopes, created_at, revoked, owner \
          FROM oauth_clients ORDER BY created_at DESC",
     )
     .fetch_all(pool())
     .await
     .map_err(|e| e.to_string())
+}
+
+/// consent 记忆（#1461 parity）：该 client+scope 组合此前已批准 → 跳过
+/// 同意页直接发码。
+pub async fn has_approval(client_id: &str, scope: &str) -> Result<bool, String> {
+    let n: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM oauth_approvals WHERE client_id = ? AND scope = ?",
+    )
+    .bind(client_id)
+    .bind(scope)
+    .fetch_one(pool())
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(n > 0)
+}
+
+pub async fn record_approval(client_id: &str, scope: &str) -> Result<(), String> {
+    sqlx::query(
+        "INSERT OR IGNORE INTO oauth_approvals (client_id, scope) VALUES (?, ?)",
+    )
+    .bind(client_id)
+    .bind(scope)
+    .execute(pool())
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 撤销 client 时同步清除其批准记忆（重新授权需重新同意）。
+pub async fn revoke_approvals(client_id: &str) -> Result<(), String> {
+    sqlx::query("DELETE FROM oauth_approvals WHERE client_id = ?")
+        .bind(client_id)
+        .execute(pool())
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// Revoke: mark the client revoked and drop all its tokens/codes.
@@ -320,6 +366,7 @@ pub async fn revoke_client(client_id: &str) -> Result<bool, String> {
         .bind(client_id)
         .execute(pool())
         .await;
+    let _ = revoke_approvals(client_id).await;
     let _ = sqlx::query("DELETE FROM oauth_codes WHERE client_id = ?")
         .bind(client_id)
         .execute(pool())
@@ -813,7 +860,7 @@ mod tests {
     #[tokio::test]
     async fn register_validate_revoke_roundtrip() {
         init_pool().await;
-        let (client, secret) = register_client("Claude", &["https://claude.ai/api/mcp/callback".into()], "mcp:all", true)
+        let (client, secret) = register_client("Claude", &["https://claude.ai/api/mcp/callback".into()], "mcp:all", true, None)
             .await
             .expect("register");
         assert!(client.client_id.starts_with("mcp-"));
@@ -824,7 +871,7 @@ mod tests {
         assert!(validate_client(&client.client_id, Some("wrong")).await.is_err());
 
         // Redirect scheme whitelist.
-        assert!(register_client("bad", &["javascript:alert(1)".into()], "", false)
+        assert!(register_client("bad", &["javascript:alert(1)".into()], "", false, None)
             .await
             .is_err());
 
@@ -837,7 +884,7 @@ mod tests {
     async fn code_and_token_lifecycle() {
         init_pool().await;
         let cfg = ProviderConfig { enabled: true, ..Default::default() };
-        let (client, _) = register_client("T", &["http://127.0.0.1/cb".into()], "srv-a srv-b", false)
+        let (client, _) = register_client("T", &["http://127.0.0.1/cb".into()], "srv-a srv-b", false, None)
             .await
             .expect("register");
 
@@ -897,7 +944,7 @@ mod tests {
     async fn refresh_owner_resolves_client_and_replay_flag() {
         init_pool().await;
         let cfg = ProviderConfig { enabled: true, ..Default::default() };
-        let (client, _) = register_client("O", &["http://127.0.0.1/cb".into()], "srv-a", true)
+        let (client, _) = register_client("O", &["http://127.0.0.1/cb".into()], "srv-a", true, None)
             .await
             .expect("register");
         let tokens = issue_tokens(&client.client_id, "srv-a", "", &cfg).await.expect("issue");

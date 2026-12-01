@@ -221,6 +221,14 @@ export interface ScannedSkill {
   alreadyImported: boolean;
 }
 
+// A skill found in the skills.sh catalog (P4-1 remote discovery).
+export interface SkillSearchResult {
+  source: string;
+  name: string;
+  installs: number | null;
+  url: string;
+}
+
 // A single export of a library skill to an agent, with the method used.
 export interface SkillExport {
   agentId: string;
@@ -687,8 +695,10 @@ export interface ServerConfig {
   passthroughHeaders?: string[];
   enabled?: boolean;
   // Per-server visibility for non-admin users.
+  owner?: string;
   visibility?: 'private' | 'group' | 'public';
   sharedWithUsers?: string[];
+  sharedWithUserGroups?: string[];
   protocolNegotiation?: 'auto' | 'legacy'; // Streamable HTTP defaults to auto; other transports remain legacy.
   enableKeepAlive?: boolean; // Enable remote health checks; disconnected remote servers always retry
   keepAliveInterval?: number; // Health check interval in milliseconds (default: 60000ms)
@@ -840,6 +850,11 @@ export interface Group {
   description?: string;
   instructions?: string;
   servers: string[] | IGroupServerConfig[]; // Supports both old and new format
+  // 归属与可见性（多用户体系）
+  owner?: string;
+  visibility?: 'private' | 'group' | 'public';
+  sharedWithUsers?: string[];
+  sharedWithUserGroups?: string[];
 }
 
 // Environment variable types
@@ -866,6 +881,7 @@ export interface ServerFormData {
   // Visibility for non-admin users.
   visibility?: 'private' | 'group' | 'public';
   sharedWithUsers?: string[];
+  sharedWithUserGroups?: string[];
   options?: {
     timeout?: number;
     resetTimeoutOnProgress?: boolean;
@@ -940,6 +956,10 @@ export interface GroupFormData {
   description: string;
   instructions: string;
   servers: string[] | IGroupServerConfig[]; // Updated to support new format
+  // 归属与可见性（多用户体系）
+  visibility?: 'private' | 'group' | 'public';
+  sharedWithUsers?: string[];
+  sharedWithUserGroups?: string[];
 }
 
 // API response types
@@ -986,6 +1006,8 @@ export interface User {
   isAdmin: boolean;
   email?: string;
   suspended?: boolean;
+  /** 封禁截止时间（suspended 增强）：可空 ISO 串；到点自动解封。 */
+  suspendedUntil?: string | null;
   /** 权限点勾选数组。 */
   permissions?: string[];
 }
