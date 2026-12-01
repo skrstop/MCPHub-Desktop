@@ -1957,7 +1957,12 @@
     "mustBePositiveNumber": "{{label}} 必须为正数",
     "oauthClientId": "客户端 ID",
     "bearerKeyPersonal": "个人",
-    "credentialsTitle": "我的凭据"
+    "credentialsTitle": "我的凭据",
+    "mvQueryCache": "查询向量缓存",
+    "mvQueryCacheEnable": "开启",
+    "mvQueryCacheTtl": "缓存时长",
+    "mvQueryCacheTtlUnit": "秒",
+    "mvQueryCacheHint": "相同搜索查询在时长内复用已计算的向量，跳过重复模型推理。默认关闭；开启后默认 300 秒（5 分钟）。切换模型或重建索引时自动清空。"
   },
   "mcpb": {
     "upload": "上传",

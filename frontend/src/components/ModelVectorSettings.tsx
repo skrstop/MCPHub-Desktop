@@ -79,6 +79,10 @@ const ModelVectorSettings: React.FC = () => {
   const [sectionOpen, setSectionOpen] = useState(false);
   // MCP 内置工具描述语言（system_config.mcp.toolLanguage，默认 en）。
   const [toolLanguage, setToolLanguage] = useState<string>('en');
+  // #1619 查询 embedding 缓存（systemConfig.mv.queryEmbeddingCache，默认关）。
+  const [qCacheEnabled, setQCacheEnabled] = useState<boolean>(false);
+  const [qCacheTtl, setQCacheTtl] = useState<number>(300);
+  const [qCacheSaving, setQCacheSaving] = useState(false);
   // ── 决策支持（合并自原独立【决策模型】卡片）──
   const [decision, setDecision] = useState<DecisionStatus | null>(null);
   const [decisionModels, setDecisionModels] = useState<RagModelInfo[]>([]);
@@ -173,6 +177,25 @@ const ModelVectorSettings: React.FC = () => {
     }
   };
 
+  // #1619：保存查询 embedding 缓存配置（开关 + TTL 秒）。
+  const handleQCacheSave = async (enabled: boolean, ttlSecs: number) => {
+    setQCacheSaving(true);
+    try {
+      const res = await apiPut('system-config', {
+        mv: { queryEmbeddingCache: { enabled, ttlSecs } },
+      });
+      if (!res?.success) throw new Error(res?.message || 'Failed to save cache settings');
+      if (mounted.current) {
+        setQCacheEnabled(enabled);
+        setQCacheTtl(ttlSecs);
+      }
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : String(e), 'error');
+    } finally {
+      if (mounted.current) setQCacheSaving(false);
+    }
+  };
+
   // 设备自定义下拉的点击外部关闭。
   useEffect(() => {
     if (!deviceOpen) return;
@@ -224,6 +247,11 @@ const ModelVectorSettings: React.FC = () => {
         if (d === 'gpu' || d === 'cpu' || d === 'auto') setDevice(d);
         const dd = res?.data?.systemConfig?.decision?.device;
         if (dd === 'gpu' || dd === 'cpu' || dd === 'auto') setDecisionDevice(dd);
+        const qc = res?.data?.systemConfig?.mv?.queryEmbeddingCache;
+        if (qc && typeof qc === 'object') {
+          setQCacheEnabled(qc.enabled === true);
+          if (typeof qc.ttlSecs === 'number' && qc.ttlSecs > 0) setQCacheTtl(qc.ttlSecs);
+        }
         const tl = res?.data?.systemConfig?.mcp?.toolLanguage;
         if (typeof tl === 'string' && MCP_TOOL_LANGUAGES.some((o) => o.value === tl)) {
           setToolLanguage(tl);
@@ -553,6 +581,50 @@ const ModelVectorSettings: React.FC = () => {
                 : t('settings.mvDownloadDone')}
             </p>
           )}
+        </div>
+
+        {/* #1619 查询 embedding 缓存：默认关；开启后相同查询文本在 TTL 内
+            复用向量，省去重复 embedding 计算（本地模型冷加载可达数秒）。 */}
+        <div className="rounded-lg p-4 bg-gray-50 dark:bg-[var(--hub-item)]">
+          <div className="flex items-center gap-2 mb-2">
+            <Database size={13} className="text-[var(--hub-ink-3)]" />
+            <h3 className="text-[13px] font-medium flex-1" style={{ color: 'var(--hub-ink)' }}>
+              <SearchText text={t('settings.mvQueryCache')} />
+            </h3>
+            <label className="flex items-center gap-1.5" style={{ fontSize: 12.5, color: 'var(--hub-ink-2)' }}>
+              <input
+                type="checkbox"
+                checked={qCacheEnabled}
+                disabled={qCacheSaving}
+                onChange={(e) => handleQCacheSave(e.target.checked, qCacheTtl)}
+              />
+              {t('settings.mvQueryCacheEnable')}
+            </label>
+          </div>
+          {qCacheEnabled && (
+            <div className="flex items-center gap-2" style={{ fontSize: 12.5 }}>
+              <span style={{ color: 'var(--hub-ink-2)' }}>{t('settings.mvQueryCacheTtl')}</span>
+              <input
+                type="number"
+                min={10}
+                max={3600}
+                value={qCacheTtl}
+                disabled={qCacheSaving}
+                onChange={(e) => setQCacheTtl(Number(e.target.value))}
+                onBlur={() => {
+                  const clamped = Math.min(3600, Math.max(10, Math.round(qCacheTtl) || 300));
+                  setQCacheTtl(clamped);
+                  if (clamped !== qCacheTtl) void handleQCacheSave(true, clamped);
+                }}
+                className="hub-input"
+                style={{ width: 90, height: 26, padding: '0 6px', fontSize: 12 }}
+              />
+              <span style={{ color: 'var(--hub-ink-3)' }}>{t('settings.mvQueryCacheTtlUnit')}</span>
+            </div>
+          )}
+          <p style={{ fontSize: 11.5, color: 'var(--hub-ink-3)', marginTop: 6 }}>
+            {t('settings.mvQueryCacheHint')}
+          </p>
         </div>
 
         {/* 运行设备（AUTO/GPU/CPU）：样式与 ModelSelector 触发框对齐。 */}

@@ -748,6 +748,8 @@ export interface ServerConfig {
       initialAccessToken?: string;
     };
     resource?: string; // OAuth resource parameter (RFC8707)
+    /** Origin #1612: extra fixed authorize-URL params (access_type/prompt only). */
+    authorizationParams?: Record<string, string>;
     authorizationEndpoint?: string; // Authorization endpoint (authorization code flow)
     tokenEndpoint?: string; // Token endpoint for exchanging authorization codes for tokens
     redirectUri?: string; // Preferred redirect URI for authorization requests and registration
@@ -913,6 +915,8 @@ export interface ServerFormData {
     authorizationEndpoint?: string;
     tokenEndpoint?: string;
     resource?: string;
+    /** Origin #1612: extra fixed authorize-URL params (round-trip only). */
+    authorizationParams?: Record<string, string>;
     // Round-trip-only OAuth sub-fields (#1193). The form has no editors for
     // them, so the edit/duplicate flows carry the stored values through
     // `ServerFormData` to the submit payload instead of dropping them.

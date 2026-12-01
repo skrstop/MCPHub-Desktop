@@ -1966,6 +1966,8 @@ pub async fn select_model(app: &AppHandle, size: &str) -> Result<RagStatus> {
         ));
     }
     mv::ensure_model_ready(app, size)?;
+    // #1619: cached query embeddings are model-specific — a switch invalidates them.
+    mv::query_cache::clear();
     // Per-model retrieval defaults (deploy.json `defaultScore` /
     // `defaultWeightVector` / `defaultWeightKeyword`): thresholds and
     // weights are tuned to a model's cosine band, so a model switch drops
@@ -5761,6 +5763,8 @@ pub async fn reindex_all(app: &AppHandle) -> Result<usize> {
     if REINDEX_ALL_RUNNING.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return Err(anyhow::anyhow!("a reindex is already in progress"));
     }
+    // #1619: re-embedding invalidates cached query vectors (model/prefix may change).
+    mv::query_cache::clear();
     // Panic-safe: a panic mid-reindex must not latch the flag forever.
     struct ReindexGuard;
     impl Drop for ReindexGuard {
@@ -7516,7 +7520,11 @@ pub async fn search(query: String, tags: Vec<String>) -> Result<Vec<RagSearchRes
         // Query template from deploy.json (`{query}` placeholder supported;
         // plain prefix concatenation when absent).
         let q = mv::embedder::render_query_embed_text(&query_prefix, &query);
-        let qvec = mv::with_model(|m| m.embed(&q)).await?;
+        // #1619 parity: query embedding through the configurable cache.
+        let qvec = mv::query_cache::embed_query_cached(&q, |t| async move {
+            mv::with_model(|m| m.embed(&t)).await
+        })
+        .await?;
         let guard = runtime().lock().await;
         let Some(rt) = guard.as_ref() else {
             return Err(anyhow!("RAG not enabled"));

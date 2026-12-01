@@ -573,6 +573,8 @@ pub async fn start_authorization_for(
         ensure_token_endpoint_security(tok_ep, allow_insecure)?;
     }
 
+    validate_authorization_params(oauth_cfg.authorization_params.as_ref())?;
+
     // Build the rmcp state machine against the upstream base URL.
     let mut manager = AuthorizationManager::new(upstream_url.to_string())
         .await
@@ -664,6 +666,10 @@ pub async fn start_authorization_for(
     upsert_token_row(server_name, username, "pending", None, None, now_epoch())
         .await
         .map_err(OauthError::Other)?;
+
+    // Origin #1612: append the configured extra authorize params last (they
+    // must not be clobbered by, nor clobber, SDK-supplied protocol fields).
+    let auth_url = apply_authorization_params(&auth_url, oauth_cfg.authorization_params.as_ref())?;
 
     // Open the system browser (reuses open_external_url's URL validation). On
     // failure revert the pending row so the UI doesn't hang on "pending".
@@ -842,6 +848,73 @@ pub async fn disconnect_all_for_user(username: &str) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+
+// ────────────────────────────────────────────────────────────────────────────
+// authorizationParams (origin #1612 parity)
+// ────────────────────────────────────────────────────────────────────────────
+
+/// Validate the configured extra authorize params: only fixed, non-secret
+/// front-channel values are allowed (`access_type`: offline|online;
+/// `prompt`: consent|login|select_account|none). Anything else fails the
+/// flow start with a clear message.
+fn validate_authorization_params(
+    params: Option<&std::collections::BTreeMap<String, String>>,
+) -> Result<(), OauthError> {
+    let Some(params) = params else { return Ok(()) };
+    for (name, value) in params {
+        match name.as_str() {
+            "access_type" => {
+                if value != "offline" && value != "online" {
+                    return Err(OauthError::Other(format!(
+                        "oauth.authorizationParams.access_type must be offline or online (got '{value}')"
+                    )));
+                }
+            }
+            "prompt" => {
+                if !matches!(value.as_str(), "consent" | "login" | "select_account" | "none") {
+                    return Err(OauthError::Other(format!(
+                        "oauth.authorizationParams.prompt must be consent, login, select_account or none (got '{value}')"
+                    )));
+                }
+            }
+            other => {
+                return Err(OauthError::Other(format!(
+                    "oauth.authorizationParams supports only access_type and prompt (got '{other}')"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Append the configured params to the authorize URL. A param that collides
+/// with an existing query field (different name casing or value) is rejected —
+/// silently overriding SDK-supplied protocol fields would corrupt the flow.
+fn apply_authorization_params(
+    auth_url: &str,
+    params: Option<&std::collections::BTreeMap<String, String>>,
+) -> Result<String, OauthError> {
+    let Some(params) = params else { return Ok(auth_url.to_string()) };
+    if params.is_empty() {
+        return Ok(auth_url.to_string());
+    }
+    let mut url = url::Url::parse(auth_url)
+        .map_err(|e| OauthError::Other(format!("authorize URL parse: {e}")))?;
+    for (name, value) in params {
+        for (existing_name, existing_value) in url.query_pairs() {
+            if existing_name.eq_ignore_ascii_case(name)
+                && (existing_name.as_ref() != name.as_str() || existing_value.as_ref() != value.as_str())
+            {
+                return Err(OauthError::Other(format!(
+                    "oauth.authorizationParams.{name} conflicts with the authorization URL"
+                )));
+            }
+        }
+        url.query_pairs_mut().append_pair(name, value);
+    }
+    Ok(url.to_string())
 }
 
 /// Open the system browser with open_external_url's validation (non-http and
@@ -1245,6 +1318,7 @@ mod flow_e2e {
         let cfg = ServerOauthConfig {
             allow_insecure_token_endpoint: None,
             authorization_server_metadata: None,
+            authorization_params: None,
             client_id: None, // dynamic registration path
             client_secret: None,
             scopes: Some(vec!["read".into()]),

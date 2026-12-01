@@ -24,6 +24,7 @@
 //! another consumer kept the runtime alive.
 
 pub mod embedder;
+pub mod query_cache;
 pub mod decision;
 pub mod ggmlc;
 pub mod gguf;

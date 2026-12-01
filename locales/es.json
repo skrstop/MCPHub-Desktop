@@ -2005,7 +2005,12 @@
     "mustBePositiveNumber": "{{label}} debe ser un número positivo",
     "oauthClientId": "ID de cliente",
     "bearerKeyPersonal": "Personal",
-    "credentialsTitle": "Mis credenciales"
+    "credentialsTitle": "Mis credenciales",
+    "mvQueryCache": "Caché de vectores de consulta",
+    "mvQueryCacheEnable": "Activar",
+    "mvQueryCacheTtl": "Duración de la caché",
+    "mvQueryCacheTtlUnit": "segundos",
+    "mvQueryCacheHint": "Reutiliza los vectores de consultas idénticas dentro de la duración, evitando la inferencia repetida. Desactivado por defecto; 300 s al activarlo. Se vacía al cambiar de modelo o reindexar."
   },
   "mcpb": {
     "upload": "Subir",

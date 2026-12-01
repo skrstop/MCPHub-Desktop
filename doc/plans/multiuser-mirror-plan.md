@@ -325,6 +325,6 @@
 ### 2026-12-01 origin 增量核查（a4c3574 → origin/main，15 commit）✅
 - ✅ 已等价 3：#1599 dashboard 不重连空闲个人服务器（principal_pool 惰性建连天然规避）、#1602 capability discovery 失败恢复（recovery.rs backoff 域已有）、#1603 分组可移除禁用服务器（ServerToolConfig 已保留禁用成员可见）
 - 🔧 已镜像 1：**#1607 活动日志按用户隔离**——get_tool_activities 加 owner_username 归属过滤（admin/免登录全量，非 admin 只见自己的记录，工具调用参数明文不外泄）；ActivityQuery 加 owner_username 字段
-- 🔧 部分镜像待办 1：#1612 OAuth 兼容性——`oauth.authorizationParams` 透传字段桌面未支持（个人 OAuth 对需自定义 authorize 参数的 provider 有兼容价值），记入下轮
-- ⚖️ 后续评估 3：#1587 分组技能暴露为 MCP 工具（native/tools/both）、#1606 SEP-2640 技能目录 resources、#1619 查询 embedding 缓存（性能优化）
+- ✅ 已镜像（2026-12-01 第二轮）：#1612 `oauth.authorizationParams` 透传（ServerOauthConfig 加字段 + 校验仅 access_type/prompt + authorize URL 拼接冲突检测 + 前端 round-trip）；#1619 查询 embedding 缓存（**用户裁定做成配置**：`systemConfig.mv.queryEmbeddingCache` 默认关、开启默认 300s 可调 [10,3600]，置于向量模型设置卡；LRU 256 + TTL + 在途去重；接入 smart_routing/rag 查询路径；模型切换/重建索引自动清空）
+- ⚖️ 后续评估 2：#1587 分组技能暴露为 MCP 工具（native/tools/both）、#1606 SEP-2640 技能目录 resources
 - 🚫 不镜像 7：#1591（SSO 域）、#1600（无 MCP Apps UI 域）、#1604（无对外 spec 下载端点）、#1605（Rust 日志域不同）、#1611（上游仓库脚本）、#1616（docs）、#1618（staging 域裁定不镜像）

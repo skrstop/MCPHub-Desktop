@@ -1957,7 +1957,12 @@
     "mustBePositiveNumber": "{{label}} pozitif bir sayı olmalıdır",
     "oauthClientId": "İstemci Kimliği",
     "bearerKeyPersonal": "Kişisel",
-    "credentialsTitle": "Kimlik Bilgilerim"
+    "credentialsTitle": "Kimlik Bilgilerim",
+    "mvQueryCache": "Sorgu vektör önbelleği",
+    "mvQueryCacheEnable": "Etkinleştir",
+    "mvQueryCacheTtl": "Önbellek süresi",
+    "mvQueryCacheTtlUnit": "saniye",
+    "mvQueryCacheHint": "Aynı sorgular için vektörleri süre içinde yeniden kullanır, tekrarlanan çıkarımı atlar. Varsayılan kapalı; etkinleştirilince 300 saniye. Model değişiminde veya yeniden indekslemede temizlenir."
   },
   "mcpb": {
     "upload": "Yükle",

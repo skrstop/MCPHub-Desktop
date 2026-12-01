@@ -1957,7 +1957,12 @@
     "mustBePositiveNumber": "{{label}} phải là một số dương",
     "oauthClientId": "ID ứng dụng khách",
     "bearerKeyPersonal": "Cá nhân",
-    "credentialsTitle": "Thông tin xác thực của tôi"
+    "credentialsTitle": "Thông tin xác thực của tôi",
+    "mvQueryCache": "Bộ nhớ đệm vector truy vấn",
+    "mvQueryCacheEnable": "Bật",
+    "mvQueryCacheTtl": "Thời gian đệm",
+    "mvQueryCacheTtlUnit": "giây",
+    "mvQueryCacheHint": "Tái sử dụng vector cho cùng truy vấn trong thời hạn, bỏ qua suy luận lặp lại. Mặc định tắt; 300 giây khi bật. Tự xóa khi đổi mô hình hoặc tạo lại chỉ mục."
   },
   "mcpb": {
     "upload": "Tải lên",

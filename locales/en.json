@@ -1957,7 +1957,12 @@
     "mustBePositiveNumber": "{{label}} must be a positive number",
     "oauthClientId": "Client ID",
     "bearerKeyPersonal": "Personal",
-    "credentialsTitle": "My Credentials"
+    "credentialsTitle": "My Credentials",
+    "mvQueryCache": "Query embedding cache",
+    "mvQueryCacheEnable": "Enable",
+    "mvQueryCacheTtl": "Cache duration",
+    "mvQueryCacheTtlUnit": "seconds",
+    "mvQueryCacheHint": "Reuse embeddings for identical search queries within the TTL, skipping repeated model inference. Default off; 300s (5 min) when enabled. Cleared on model switch or reindex."
   },
   "mcpb": {
     "upload": "Upload",

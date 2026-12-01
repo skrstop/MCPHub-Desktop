@@ -1957,7 +1957,12 @@
     "mustBePositiveNumber": "{{label}} doit être un nombre positif",
     "oauthClientId": "ID client",
     "bearerKeyPersonal": "Personnel",
-    "credentialsTitle": "Mes identifiants"
+    "credentialsTitle": "Mes identifiants",
+    "mvQueryCache": "Cache de vecteurs de requête",
+    "mvQueryCacheEnable": "Activer",
+    "mvQueryCacheTtl": "Durée du cache",
+    "mvQueryCacheTtlUnit": "secondes",
+    "mvQueryCacheHint": "Réutilise les vecteurs des requêtes identiques pendant la durée, évitant l'inférence répétée. Désactivé par défaut ; 300 s une fois activé. Vidé au changement de modèle ou lors d'une réindexation."
   },
   "mcpb": {
     "upload": "Télécharger",

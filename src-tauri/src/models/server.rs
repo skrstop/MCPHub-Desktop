@@ -143,6 +143,12 @@ pub struct ServerOauthConfig {
     /// Space-joined on the wire; stored as the frontend sends it (string[]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scopes: Option<Vec<String>>,
+    /// Origin #1612: extra fixed query params appended to the authorize URL
+    /// (front-channel, non-secret). Only `access_type` (offline|online) and
+    /// `prompt` (consent|login|select_account|none) are allowed — anything
+    /// else is rejected at flow start.
+    #[serde(default, rename = "authorizationParams", skip_serializing_if = "Option::is_none")]
+    pub authorization_params: Option<std::collections::BTreeMap<String, String>>,
     /// Static pre-obtained access token (bypasses the authorization flow).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access_token: Option<String>,

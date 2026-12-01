@@ -156,9 +156,16 @@ pub async fn search(
 
     // Phase the locks like rag::search: mv (embed) first, released before the
     // store queries (each opens its own table handle off the shared connection).
-    let qvec = crate::mv::with_model(|m| m.embed(query))
-        .await
-        .map_err(|e| anyhow!("embed query: {}", e))?;
+    // #1619 parity: query embedding through the configurable cache (off by
+    // default; systemConfig.mv.queryEmbeddingCache). The mv lock is taken
+    // inside the closure, as before.
+    let query_text = query.to_string();
+    let qvec = crate::mv::query_cache::embed_query_cached(&query_text, |t| async move {
+        crate::mv::with_model(|m| m.embed(&t))
+            .await
+            .map_err(|e| anyhow!("embed query: {}", e))
+    })
+    .await?;
 
     let embed_dim = crate::mv::embed_dim().unwrap_or(0);
     let conn = crate::mv::connection_async().await?;
