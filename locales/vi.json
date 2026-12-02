@@ -2139,7 +2139,8 @@
     "permissionDenied": "Quyền bị từ chối",
     "adminRenameLocked": "Tài khoản hệ thống (không thể đổi tên)",
     "suspendUntilPrompt": "Thời gian đình chỉ: số ngày (vd. 7) hoặc ngày kết thúc (vd. 2026-12-31), để trống = vĩnh viễn",
-    "suspendUntilInvalid": "Thời gian/ngày đình chỉ không hợp lệ"
+    "suspendUntilInvalid": "Thời gian/ngày đình chỉ không hợp lệ",
+    "allowSkillImport": "Cho phép nhập kỹ năng vào thư viện dùng chung"
   },
   "api": {
     "errors": {
@@ -2484,7 +2485,15 @@
     "discoverSearchPlaceholder": "Tìm kiếm skills.sh hoặc dán liên kết GitHub / skills.sh…",
     "discoverInstall": "Cài đặt",
     "discoverInstalls": "{{count}} lượt cài",
-    "discoverNothingToInstall": "Không tìm thấy kỹ năng nào có thể nhập từ liên kết đó"
+    "discoverNothingToInstall": "Không tìm thấy kỹ năng nào có thể nhập từ liên kết đó",
+    "visibilityPrivate": "Riêng tư",
+    "visibilityPublic": "Công khai",
+    "sharing": "Chia sẻ",
+    "shareUsersPlaceholder": "Chia sẻ với người dùng (tên cách nhau bằng dấu phẩy)",
+    "shareGroupsPlaceholder": "Chia sẻ với nhóm (tên cách nhau bằng dấu phẩy)",
+    "shareSaved": "Đã lưu cài đặt chia sẻ",
+    "shareSaveError": "Không thể lưu cài đặt chia sẻ",
+    "allowSkillImport": "Cho phép nhập kỹ năng vào thư viện dùng chung"
   },
   "clientConfig": {
     "title": "Sao chép cấu hình MCP",

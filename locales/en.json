@@ -2139,7 +2139,8 @@
     "permissionDenied": "Permission denied",
     "adminRenameLocked": "System reserved account (rename disabled)",
     "suspendUntilPrompt": "Suspension duration: days (e.g. 7) or end date (e.g. 2026-12-31), empty = permanent",
-    "suspendUntilInvalid": "Invalid suspension duration/date"
+    "suspendUntilInvalid": "Invalid suspension duration/date",
+    "allowSkillImport": "Allow importing skills to the shared library"
   },
   "api": {
     "errors": {
@@ -2484,7 +2485,15 @@
     "discoverSearchPlaceholder": "Search skills.sh or paste a GitHub / skills.sh URL…",
     "discoverInstall": "Install",
     "discoverInstalls": "{{count}} installs",
-    "discoverNothingToInstall": "No importable skill found at that URL"
+    "discoverNothingToInstall": "No importable skill found at that URL",
+    "visibilityPrivate": "Private",
+    "visibilityPublic": "Public",
+    "sharing": "Sharing",
+    "shareUsersPlaceholder": "Share with users (comma-separated usernames)",
+    "shareGroupsPlaceholder": "Share with user groups (comma-separated group names)",
+    "shareSaved": "Sharing settings saved",
+    "shareSaveError": "Failed to save sharing settings",
+    "allowSkillImport": "Allow importing skills to the shared library"
   },
   "clientConfig": {
     "title": "Copy MCP configuration",

@@ -20,6 +20,7 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
     username: user.username,
     isAdmin: user.isAdmin,
     email: user.email || '',
+    allowUserSkillImport: (user as User & { allowUserSkillImport?: boolean }).allowUserSkillImport ?? false,
     newPassword: '',
     confirmPassword: '',
   });
@@ -45,6 +46,7 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
       const updateData: UserUpdateData = {
         isAdmin: formData.isAdmin,
         email: formData.email,
+        allowUserSkillImport: formData.allowUserSkillImport,
         // 改名：与原用户名不同才携带（后端校验唯一/保留名；自改名返回重签 token）
         newUsername:
           formData.username.trim() && formData.username.trim() !== user.username
@@ -148,6 +150,26 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent form-input transition-all duration-200"
                 disabled={isSubmitting}
               />
+            </div>
+            )}
+
+            {user.username !== 'admin' && (
+            <div className="flex items-center pt-2">
+              <input
+                type="checkbox"
+                id="allowUserSkillImport"
+                name="allowUserSkillImport"
+                checked={formData.allowUserSkillImport}
+                onChange={handleInputChange}
+                className="h-5 w-5 text-blue-600 focus:ring-blue-500 border-gray-300 rounded transition-colors duration-200"
+                disabled={isSubmitting}
+              />
+              <label
+                htmlFor="allowUserSkillImport"
+                className="ml-3 block text-sm font-medium text-gray-700 cursor-pointer select-none"
+              >
+                {t('users.allowSkillImport')}
+              </label>
             </div>
             )}
 

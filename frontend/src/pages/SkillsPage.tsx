@@ -39,6 +39,7 @@ import {
   pickDirectory,
   createSkillAgent,
   deleteSkillAgent,
+  updateSkillSharing,
 } from '@/services/skillService';
 import { searchSkills } from '@/services/skillService';
 
@@ -594,6 +595,95 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ onImport, onClose }) => {
 };
 
 // ───────────────────────────────────────────────────────────────────────────
+// SharingEditor (P6, origin #1608): visibility selector + user/group share
+// editing inside the View dialog. Visible to admin or the skill owner only
+// (the backend rejects non-owner writes anyway).
+// ───────────────────────────────────────────────────────────────────────────
+const SharingEditor: React.FC<{ skill: Skill; onSaved: (s: Skill) => void }> = ({ skill, onSaved }) => {
+  const { t } = useTranslation();
+  const { showToast } = useToast();
+  const { auth } = useAuth();
+  const isAdmin = auth.user?.isAdmin;
+  const isOwner = !!skill.owner && skill.owner === auth.user?.username;
+  const [visibility, setVisibility] = useState<'private' | 'public'>(skill.visibility === 'public' ? 'public' : 'private');
+  const [usersText, setUsersText] = useState((skill.sharedWithUsers ?? []).join(', '));
+  const [groupsText, setGroupsText] = useState((skill.sharedWithUserGroups ?? []).join(', '));
+  const [saving, setSaving] = useState(false);
+
+  if (!isAdmin && !isOwner) return null;
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const updated = await updateSkillSharing(skill.id, {
+        visibility,
+        sharedWithUsers: usersText.split(',').map((u) => u.trim()).filter(Boolean),
+        sharedWithUserGroups: groupsText.split(',').map((g) => g.trim()).filter(Boolean),
+      });
+      onSaved(updated);
+      showToast(t('skills.shareSaved'), 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('skills.shareSaveError'), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="hub-card" style={{ padding: 12, background: 'var(--hub-surface)' }}>
+      <div className="hub-sect" style={{ marginBottom: 8 }}>
+        {t('skills.sharing')}
+      </div>
+      <div className="flex items-center gap-4 flex-wrap" style={{ marginBottom: 8 }}>
+        <label className="flex items-center gap-1.5 text-[13px]" style={{ color: 'var(--hub-ink-2)' }}>
+          <input
+            type="radio"
+            name={`vis-${skill.id}`}
+            checked={visibility === 'private'}
+            onChange={() => setVisibility('private')}
+            className="hub-checkbox"
+          />
+          {t('skills.visibilityPrivate')}
+        </label>
+        <label className="flex items-center gap-1.5 text-[13px]" style={{ color: 'var(--hub-ink-2)' }}>
+          <input
+            type="radio"
+            name={`vis-${skill.id}`}
+            checked={visibility === 'public'}
+            onChange={() => setVisibility('public')}
+            className="hub-checkbox"
+          />
+          {t('skills.visibilityPublic')}
+        </label>
+      </div>
+      {visibility === 'private' && (
+        <div className="space-y-2">
+          <input
+            type="text"
+            value={usersText}
+            onChange={(e) => setUsersText(e.target.value)}
+            placeholder={t('skills.shareUsersPlaceholder')}
+            className="w-full px-3 py-1.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 form-input text-[13px]"
+          />
+          <input
+            type="text"
+            value={groupsText}
+            onChange={(e) => setGroupsText(e.target.value)}
+            placeholder={t('skills.shareGroupsPlaceholder')}
+            className="w-full px-3 py-1.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 form-input text-[13px]"
+          />
+        </div>
+      )}
+      <div className="flex justify-end" style={{ marginTop: 8 }}>
+        <button onClick={save} className="hub-btn primary sm" disabled={saving}>
+          {saving ? t('common.saving') : t('common.save')}
+        </button>
+      </div>
+    </div>
+  );
+};
+
+// ───────────────────────────────────────────────────────────────────────────
 // View dialog: show a skill's detail and the agents it has been exported to.
 // ───────────────────────────────────────────────────────────────────────────
 interface ViewDialogProps {
@@ -691,6 +781,8 @@ const ViewDialog: React.FC<ViewDialogProps> = ({ skillId, onUninstall, onClose }
                   </p>
                 )}
               </div>
+
+              <SharingEditor skill={skill} onSaved={(s) => setSkill(s)} />
 
               <div>
                 {skill.exports.length === 0 ? (

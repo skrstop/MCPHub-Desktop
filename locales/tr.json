@@ -2139,7 +2139,8 @@
     "permissionDenied": "İzin reddedildi",
     "adminRenameLocked": "Sistem rezerve hesabı (yeniden adlandırma kapalı)",
     "suspendUntilPrompt": "Askıya alma süresi: gün (ör. 7) veya bitiş tarihi (ör. 2026-12-31), boş = süresiz",
-    "suspendUntilInvalid": "Geçersiz askıya alma süresi/tarihi"
+    "suspendUntilInvalid": "Geçersiz askıya alma süresi/tarihi",
+    "allowSkillImport": "Becerileri paylaşılan kitaplığa içe aktarmaya izin ver"
   },
   "api": {
     "errors": {
@@ -2484,7 +2485,15 @@
     "discoverSearchPlaceholder": "skills.sh'de ara veya GitHub / skills.sh bağlantısı yapıştır…",
     "discoverInstall": "Kur",
     "discoverInstalls": "{{count}} kurulum",
-    "discoverNothingToInstall": "Bu bağlantıda içe aktarılabilir skill bulunamadı"
+    "discoverNothingToInstall": "Bu bağlantıda içe aktarılabilir skill bulunamadı",
+    "visibilityPrivate": "Özel",
+    "visibilityPublic": "Herkese açık",
+    "sharing": "Paylaşım",
+    "shareUsersPlaceholder": "Kullanıcılarla paylaş (virgülle ayrılmış)",
+    "shareGroupsPlaceholder": "Gruplarla paylaş (virgülle ayrılmış)",
+    "shareSaved": "Paylaşım ayarları kaydedildi",
+    "shareSaveError": "Paylaşım ayarları kaydedilemedi",
+    "allowSkillImport": "Becerileri paylaşılan kitaplığa içe aktarmaya izin ver"
   },
   "clientConfig": {
     "title": "MCP yapılandırmasını kopyala",

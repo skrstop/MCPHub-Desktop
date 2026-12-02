@@ -57,6 +57,15 @@ pub struct Skill {
     pub source_path: Option<String>,
     pub created_at: Option<String>,
     pub exports: Vec<SkillExport>,
+    /// P6（origin #1608 parity）：数据归属——与服务器/分组同一套模型。
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub visibility: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_with_users: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_with_user_groups: Option<Vec<String>>,
 }
 
 /// Per (skill, agent) result of an export/install operation.

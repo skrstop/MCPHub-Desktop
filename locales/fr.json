@@ -2139,7 +2139,8 @@
     "permissionDenied": "Permission refusée",
     "adminRenameLocked": "Compte système réservé (renommage désactivé)",
     "suspendUntilPrompt": "Durée de suspension : jours (ex. 7) ou date de fin (ex. 2026-12-31), vide = permanent",
-    "suspendUntilInvalid": "Durée/date de suspension invalide"
+    "suspendUntilInvalid": "Durée/date de suspension invalide",
+    "allowSkillImport": "Autoriser l'importation de compétences dans la bibliothèque partagée"
   },
   "api": {
     "errors": {
@@ -2484,7 +2485,15 @@
     "discoverSearchPlaceholder": "Rechercher sur skills.sh ou coller un lien GitHub / skills.sh…",
     "discoverInstall": "Installer",
     "discoverInstalls": "{{count}} installations",
-    "discoverNothingToInstall": "Aucune skill importable trouvée à ce lien"
+    "discoverNothingToInstall": "Aucune skill importable trouvée à ce lien",
+    "visibilityPrivate": "Privé",
+    "visibilityPublic": "Public",
+    "sharing": "Partage",
+    "shareUsersPlaceholder": "Partager avec des utilisateurs (noms séparés par des virgules)",
+    "shareGroupsPlaceholder": "Partager avec des groupes (noms séparés par des virgules)",
+    "shareSaved": "Paramètres de partage enregistrés",
+    "shareSaveError": "Échec de l'enregistrement des paramètres de partage",
+    "allowSkillImport": "Autoriser l'importation de compétences dans la bibliothèque partagée"
   },
   "clientConfig": {
     "title": "Copier la configuration MCP",

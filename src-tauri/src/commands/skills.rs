@@ -14,6 +14,21 @@ use tauri::{AppHandle, State};
 /// Skills commands mutate agent config dirs (export installs skill content
 /// into AI agents' config paths) and accept arbitrary filesystem paths —
 /// admin-gated in multi-user mode, matching the rag.rs precedent.
+
+/// P6（origin #1608 parity）：解析当前数据主体；None = 未认证。
+async fn skill_principal(
+    session: &SessionState,
+) -> Result<Option<crate::services::data_scope::DataPrincipal>, String> {
+    crate::services::data_scope::principal_from_session(session).await
+}
+
+/// 非 admin 导入门：users.allow_user_skill_import。
+async fn user_can_import(username: &str) -> bool {
+    crate::services::user_service::allow_user_skill_import_of(username)
+        .await
+        .unwrap_or(false)
+}
+
 /// List configured AI agents and their skills install paths.
 #[tauri::command]
 pub async fn list_skill_agents(session: State<'_, SessionState>) -> Result<Vec<SkillAgent>, String> {
@@ -64,7 +79,21 @@ pub async fn scan_skills_for_import(
 #[tauri::command]
 pub async fn list_skills(app: AppHandle, session: State<'_, SessionState>) -> Result<Vec<Skill>, String> {
     crate::commands::config::require_access(&session, "skills.view").await?;
-    skill_service::list_library(&app).await.map_err(|e| e.to_string())
+    let principal = skill_principal(&session).await?.ok_or("Not authenticated")?;
+    let all = skill_service::list_library(&app).await.map_err(|e| e.to_string())?;
+    // P6: 数据归属过滤（admin 全见；非 admin = owner OR public OR 被分享）。
+    Ok(all
+        .into_iter()
+        .filter(|sk| {
+            crate::services::data_scope::skill_visible(
+                &principal,
+                &sk.owner,
+                &sk.visibility,
+                &sk.shared_with_users,
+                &sk.shared_with_user_groups,
+            )
+        })
+        .collect())
 }
 
 /// Paginated library-skill search for the Skills page's toolbar:
@@ -78,10 +107,23 @@ pub async fn search_skills(
     page_size: u32,
     session: State<'_, SessionState>,
 ) -> Result<SkillPage, String> {
+    let principal = skill_principal(&session).await?.ok_or("Not authenticated")?;
     crate::commands::config::require_access(&session, "skills.view").await?;
-    skill_service::search_library_paged(&app, &search_key, page, page_size)
+    let mut page_res = skill_service::search_library_paged(&app, &search_key, page, page_size)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    // P6: 数据归属过滤（分页在服务层已切，这里过滤当前页；total 为全量口径
+    // 与列表页一致——非 admin 的可见集由 list_skills 同规则收敛）。
+    page_res.items.retain(|sk| {
+        crate::services::data_scope::skill_visible(
+            &principal,
+            &sk.owner,
+            &sk.visibility,
+            &sk.shared_with_users,
+            &sk.shared_with_user_groups,
+        )
+    });
+    Ok(page_res)
 }
 
 /// Get a single skill (with its exports) by id. Errors if not found or its
@@ -89,10 +131,22 @@ pub async fn search_skills(
 #[tauri::command]
 pub async fn get_skill(app: AppHandle, id: String, session: State<'_, SessionState>) -> Result<Skill, String> {
     crate::commands::config::require_access(&session, "skills.view").await?;
-    skill_service::get_skill(&app, &id)
+    let principal = skill_principal(&session).await?.ok_or("Not authenticated")?;
+    let skill = skill_service::get_skill(&app, &id)
         .await
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| format!("skill '{}' not found", id))
+        .ok_or_else(|| format!("skill '{}' not found", id))?;
+    // P6: 归属守卫（不可见 = 404 语义，不泄露存在性）。
+    if !crate::services::data_scope::skill_visible(
+        &principal,
+        &skill.owner,
+        &skill.visibility,
+        &skill.shared_with_users,
+        &skill.shared_with_user_groups,
+    ) {
+        return Err(format!("skill '{}' not found", id));
+    }
+    Ok(skill)
 }
 
 /// Import selected skills (agentId + dirName) into the library.
@@ -100,7 +154,14 @@ pub async fn get_skill(app: AppHandle, id: String, session: State<'_, SessionSta
 #[tauri::command]
 pub async fn import_skills(session: State<'_, SessionState>, app: AppHandle, items: Vec<ImportItem>) -> Result<ImportSummary, String> {
     crate::commands::config::require_access(&session, "skills.manage").await?;
-    skill_service::import_skills(&app, items).await.map_err(|e| e.to_string())
+    let principal = skill_principal(&session).await?.ok_or("Not authenticated")?;
+    // P6: 非 admin 需 users.allow_user_skill_import 才能导入。
+    if !principal.is_admin && !user_can_import(&principal.username).await {
+        return Err("Skill import is not allowed for this account".to_string());
+    }
+    skill_service::import_skills(&app, items, &principal.username)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Scan a manually-selected folder for skills (max 2-layer nesting: the folder
@@ -150,9 +211,44 @@ pub async fn delete_skill(
     cleanup_agent_ids: Vec<String>,
 ) -> Result<(), String> {
     crate::commands::config::require_access(&session, "skills.manage").await?;
+    let principal = skill_principal(&session).await?.ok_or("Not authenticated")?;
+    // P6: 非 admin 只能删除自己的技能（owner 守卫）。
+    if !principal.is_admin {
+        let skill = skill_service::get_skill(&app, &id)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("skill '{id}' not found"))?;
+        if !crate::services::data_scope::can_edit_skill(&principal, &skill.owner) {
+            return Err("Permission denied: not the skill owner".to_string());
+        }
+    }
     skill_service::delete_skill(&app, &id, cleanup_agent_ids)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// P6: update a skill's visibility/sharing (owner or admin only).
+#[tauri::command]
+pub async fn update_skill_sharing(
+    session: State<'_, SessionState>,
+    app: AppHandle,
+    id: String,
+    visibility: String,
+    shared_with_users: Option<Vec<String>>,
+    shared_with_user_groups: Option<Vec<String>>,
+) -> Result<(), String> {
+    crate::commands::config::require_access(&session, "skills.manage").await?;
+    let principal = skill_principal(&session).await?.ok_or("Not authenticated")?;
+    skill_service::update_skill_sharing(
+        &app,
+        &id,
+        &principal,
+        &visibility,
+        shared_with_users,
+        shared_with_user_groups,
+    )
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Reveal a path in the OS file manager (expands ~; errors if missing).

@@ -171,6 +171,7 @@ mod tests {
             role: Some(crate::models::user::UserRole::Admin),
             permissions: None,
             user_groups: None,
+            allow_user_skill_import: false,
         })
         .await
         .unwrap();
@@ -203,6 +204,7 @@ mod tests {
             role: Some(crate::models::user::UserRole::User),
             permissions: None,
             user_groups: None,
+            allow_user_skill_import: false,
         })
         .await
         .unwrap();

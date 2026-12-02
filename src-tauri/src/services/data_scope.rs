@@ -115,6 +115,33 @@ pub fn can_edit_group(p: &DataPrincipal, g: &crate::models::group::Group) -> boo
     p.is_admin || g.owner.as_deref() == Some(&p.username)
 }
 
+/// 单条技能对 principal 是否可见（P6，origin #1608 parity；与服务器/分组
+/// 同一套模型）。
+pub fn skill_visible(p: &DataPrincipal, owner: &str, visibility: &str, shared_users: &Option<Vec<String>>, shared_groups: &Option<Vec<String>>) -> bool {
+    if p.is_admin {
+        return true;
+    }
+    if owner == p.username {
+        return true;
+    }
+    match visibility {
+        "public" => true,
+        "group" => {
+            in_list(&shared_users, &p.username)
+                || shared_groups
+                    .as_ref()
+                    .map(|gs| gs.iter().any(|g| p.user_groups.contains(g)))
+                    .unwrap_or(false)
+        }
+        _ => false,
+    }
+}
+
+/// 技能写路径归属守卫：owner 或 admin 可改。
+pub fn can_edit_skill(p: &DataPrincipal, owner: &str) -> bool {
+    p.is_admin || owner == p.username
+}
+
 /// 删除用户时的级联清理（P1 范围）：从 servers/groups 的 shared_with_users
 /// 移除该用户。key/token 级联随 P2/P3 的用户级数据一起补。
 pub async fn cascade_remove_shared_user(pool: &SqlitePool, username: &str) -> Result<(), String> {

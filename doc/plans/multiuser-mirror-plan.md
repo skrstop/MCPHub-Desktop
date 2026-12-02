@@ -14,7 +14,7 @@
   - [P3 账户与生态](#p3-oauth-归属--用户偏好--安全加固--其余)
   - [P4 UI/UX 镜像](#p4-uiux-镜像与用户体系无关可并行)
   - [P5 终验：50 轮串行全量测试](#p5-终验50-轮串行全量测试)
-  - [P6 技能归属与分享（待启动）](#p6-技能归属与分享待启动)
+  - [P6 技能归属与分享（已完成）](#p6-技能归属与分享1608-镜像-已完成)
 - [3. 验收口径](#3-验收口径每批通用)
 - [4. 修改范围速查（按代码区域）](#4-修改范围速查按代码区域)
 - [5. 进度记录规范（防中断）](#5-进度记录规范防中断)
@@ -299,9 +299,9 @@
 
 > 每轮完成后在对应格标注 ✅+日期；失败归零重跑时清空后续格并记入进度日志。
 
-### P6 技能归属与分享（#1608 镜像，待启动）
+### P6 技能归属与分享（#1608 镜像，✅ 已完成）
 
-> 2026-12-02 立项。P1 数据归属模型延伸到技能域；启动前需用户确认优先级。
+> 2026-12-02 立项并完成。P1 数据归属模型延伸到技能域。
 
 1. **DB v52**：skills 表加 `owner`（存量回填 admin）、`visibility`('private'|'group'|'public')、`shared_with_users`(JSON)、`shared_with_user_groups`(JSON)；users 加 `allow_user_skill_import`(bool，默认 false)。
 2. **后端**：skill_service 读路径按 data_scope 过滤（admin 全见；非 admin = owner OR public OR 被分享）；写路径归属守卫；`allow_user_skill_import=false` 时非 admin 导入/发现安装拒绝；删用户级联 `removeUserFromSkillShares`。
@@ -324,6 +324,7 @@
 | 2026-12-01 | **P5 终验 50 轮串行全量测试完成（50/50 ✅）**：每轮 cargo test + tsc + vitest run 串行执行；第 45 轮 1 例偶发失败（并发门竞态测试等待窗口耗尽），修复后退避重试模式后归零重跑，45-50 轮全过；最终基线 Rust 571 / tsc 零错误 / 前端 2197 |
 | 2026-12-01 | **P3-6 个人上游 OAuth 完成（用户裁定：实施）**：DB v51（oauth_upstream_tokens 加 username 维度，存量回填 admin=全局授权）；oauth_upstream 全链按用户（stores/flows/has_credentials/status_of/disconnect/resolve_authorization_header 的 _for 变体）；`mcp/principal_pool.rs` 按 (username, server) 键控隔离客户端（复用 session_pool 模式，仅「非 admin + 有本人授权」路由，admin/免登录/无授权走共享池=现状）；路由接入 bridge tools/call + 3 个 REST 调用点；命令 personal_oauth_connect/status/disconnect；ServerCard「连接我的账号/断开我的授权」菜单（非 admin 登录用户 + OAuth 远程服务器）；级联清理（服务器断开/删除、用户删除）；六语言；Rust 574 + 前端 2197 全过 |
 | 2026-12-01 | **收尾文档**：changelog 补 P4-1/P4-2/3/4 条目；AGENTS.md §4.4 增「多用户体系镜像 P1–P5 收口」条目；§0 功能总表状态标记刷新为已实施 |
+| 2026-12-02 | **P6 技能归属与分享完成（origin #1608 镜像）**：DB v52（skills 加 owner/visibility/shared_with_users/shared_with_user_groups，users 加 allow_user_skill_import）；skill_service 全 SELECT/构造扩展 + skill_ownership helper + update_skill_sharing（owner-or-admin 守卫）+ cascade_remove_skill_share；data_scope.skill_visible/can_edit_skill 谓词；命令门控（import 需 allow_user_skill_import、delete owner 守卫、list/search/get 归属过滤、update_skill_sharing 命令注册）；用户删除级联移出技能分享；前端 SharingEditor（ViewDialog 内可见性+分享编辑，admin/owner 可见）+ EditUserForm「允许导入技能」开关 + tauriClient/skillService 映射；六语言；Rust 575 + tsc 0 错 + 前端 2197 全过 |
 
 ## 7. 已修复的前置 bug（本轮，2026-11-29）
 - 设置分区非 admin 不显示（内层旧权限模型）→ 旧 key→权限点映射。

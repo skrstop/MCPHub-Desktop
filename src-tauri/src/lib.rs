@@ -658,6 +658,7 @@ pub fn run() {
             commands::skills::get_skill,
             commands::skills::import_skills,
             commands::skills::scan_folder_for_skills,
+            commands::skills::update_skill_sharing,
             commands::skills::discover_skills,
             commands::skills::install_remote_skill,
             commands::skills::cleanup_remote_skill,

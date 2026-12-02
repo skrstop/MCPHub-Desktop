@@ -431,6 +431,8 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
         newPassword: b?.newPassword,
         permissions: b?.permissions,
         newUsername: b?.newUsername,
+        userGroups: b?.userGroups,
+        allowUserSkillImport: b?.allowUserSkillImport,
       },
     };
   }
@@ -842,6 +844,24 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
     if (segs[1] === 'uninstall' && m === 'POST') {
       const b = body as { skillId?: string; agentId?: string } | null;
       return { command: 'uninstall_skill', args: { skillId: b?.skillId ?? '', agentId: b?.agentId ?? '' } };
+    }
+
+    // PUT /skills/:id/sharing — update visibility + shares (P6, origin #1608)
+    if (segs.length === 3 && segs[2] === 'sharing' && m === 'PUT') {
+      const b = body as {
+        visibility?: string;
+        sharedWithUsers?: string[];
+        sharedWithUserGroups?: string[];
+      } | null;
+      return {
+        command: 'update_skill_sharing',
+        args: {
+          id: decodeURIComponent(segs[1]),
+          visibility: b?.visibility ?? 'private',
+          sharedWithUsers: b?.sharedWithUsers ?? [],
+          sharedWithUserGroups: b?.sharedWithUserGroups ?? [],
+        },
+      };
     }
 
     // DELETE /skills/:id — plain library delete (kept for compatibility)

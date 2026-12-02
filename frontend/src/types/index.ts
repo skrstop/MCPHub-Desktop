@@ -248,6 +248,11 @@ export interface Skill {
   sourcePath?: string;
   createdAt?: string;
   exports: SkillExport[];
+  /** P6 (origin #1608): ownership/sharing. */
+  owner?: string;
+  visibility?: 'private' | 'public';
+  sharedWithUsers?: string[];
+  sharedWithUserGroups?: string[];
 }
 
 // Per (skill, agent) result of an export operation.
@@ -1033,6 +1038,8 @@ export interface UserUpdateData {
   newUsername?: string;
   /** 权限点勾选数组；管理员忽略（后端不落库）。 */
   permissions?: string[];
+  /** P6 (origin #1608): allow importing skills into the shared library. */
+  allowUserSkillImport?: boolean;
 }
 
 export interface UserStats {

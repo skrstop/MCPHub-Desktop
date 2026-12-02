@@ -9,7 +9,7 @@ use anyhow::{anyhow, Result};
 use sqlx::{Row, SqlitePool};
 
 /// Current target schema version — bump this when adding new migrations.
-pub const TARGET_VERSION: i64 = 51;
+pub const TARGET_VERSION: i64 = 52;
 
 /// Check whether any migration is pending (schema version below target).
 /// Used by the pre-migration backup step in `db::initialize`.
@@ -294,6 +294,7 @@ async fn apply_migration(pool: &SqlitePool, version: i64) -> Result<()> {
         49 => migrate_v49(pool).await,
         50 => migrate_v50(pool).await,
         51 => migrate_v51(pool).await,
+        52 => migrate_v52(pool).await,
         _ => Err(anyhow!("Unknown migration version: {}", version)),
     }
 }
@@ -828,6 +829,57 @@ async fn migrate_v51(pool: &SqlitePool) -> Result<()> {
         tx.commit().await?;
     }
     log::info!("[db] migration v51: oauth_upstream_tokens.username (personal upstream OAuth)");
+    Ok(())
+}
+
+/// v51 → v52 (P6, origin #1608 parity): skills gain the P1 data-ownership
+/// model (owner/visibility/shared_* — same shape as servers/groups); users
+/// gain `allow_user_skill_import` (non-admin import gate, default false).
+/// Existing rows re-owned to 'admin' (the pre-personal global owner).
+async fn migrate_v52(pool: &SqlitePool) -> Result<()> {
+    let skill_cols: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM pragma_table_info('skills')",
+    )
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|v: String| v)
+    .collect();
+    let has = |c: &str| skill_cols.iter().any(|x| x == c);
+    if !has("owner") {
+        sqlx::query("ALTER TABLE skills ADD COLUMN owner TEXT NOT NULL DEFAULT 'admin'")
+            .execute(pool)
+            .await?;
+    }
+    if !has("visibility") {
+        sqlx::query("ALTER TABLE skills ADD COLUMN visibility TEXT NOT NULL DEFAULT 'public'")
+            .execute(pool)
+            .await?;
+    }
+    if !has("shared_with_users") {
+        sqlx::query("ALTER TABLE skills ADD COLUMN shared_with_users TEXT NOT NULL DEFAULT '[]'")
+            .execute(pool)
+            .await?;
+    }
+    if !has("shared_with_user_groups") {
+        sqlx::query("ALTER TABLE skills ADD COLUMN shared_with_user_groups TEXT NOT NULL DEFAULT '[]'")
+            .execute(pool)
+            .await?;
+    }
+    let user_cols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('users')")
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .map(|v: String| v)
+        .collect();
+    if !user_cols.iter().any(|x| x == "allow_user_skill_import") {
+        sqlx::query(
+            "ALTER TABLE users ADD COLUMN allow_user_skill_import INTEGER NOT NULL DEFAULT 0",
+        )
+        .execute(pool)
+        .await?;
+    }
+    log::info!("[db] migration v52: skills owner/visibility/shared_* + users.allow_user_skill_import");
     Ok(())
 }
 

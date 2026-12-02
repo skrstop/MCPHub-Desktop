@@ -36,6 +36,7 @@ pub async fn update_user(
     permissions: Option<Vec<String>>,
     new_username: Option<String>,
     user_groups: Option<Vec<String>>,
+    allow_user_skill_import: Option<bool>,
 ) -> Result<UpdateUserResult, String> {
     require_admin(&session).await?;
     // admin 是系统保留账户：任何模式下都禁止改名（登录/种子/单用户钉名
@@ -52,6 +53,7 @@ pub async fn update_user(
         permissions.as_ref(),
         new_username.as_deref(),
         user_groups.as_ref(),
+        allow_user_skill_import,
     )
     .await
     .map_err(|e| e.to_string())?;

@@ -41,6 +41,9 @@ pub struct User {
     /// 表单维护；服务器/分组分享与 key scopes 引用组名。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_groups: Option<Vec<String>>,
+    /// 上游 #1608：允许非 admin 导入技能（默认 false）。
+    #[serde(default)]
+    pub allow_user_skill_import: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -61,6 +64,9 @@ pub struct UserInfo {
     /// 用户组名列表（多用户体系）：分享与 key scopes 引用。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_groups: Option<Vec<String>>,
+    /// 上游 #1608：允许非 admin 导入技能。
+    #[serde(default)]
+    pub allow_user_skill_import: bool,
     pub created_at: String,
 }
 
@@ -74,6 +80,7 @@ impl From<User> for UserInfo {
             suspended_until: u.suspended_until,
             permissions: u.permissions,
             user_groups: u.user_groups,
+            allow_user_skill_import: u.allow_user_skill_import,
             created_at: u.created_at,
         }
     }
@@ -92,4 +99,7 @@ pub struct UserPayload {
     /// 用户组名列表（多用户体系）。
     #[serde(default)]
     pub user_groups: Option<Vec<String>>,
+    /// 上游 #1608：允许非 admin 导入技能（默认 false）。
+    #[serde(default)]
+    pub allow_user_skill_import: bool,
 }

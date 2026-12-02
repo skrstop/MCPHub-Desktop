@@ -673,7 +673,7 @@ pub async fn search_library_paged(
                 // 全量读（原生 dir_name 序），Rust 侧 FS 过滤 + 命中数稳定排序
                 let counts: HashMap<String, i64> = weighted.into_iter().collect();
                 let rows = sqlx::query(
-                    "SELECT id, dir_name, name, description, source_agent, source_path, created_at \
+                    "SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups \
                      FROM skills WHERE status='ok' ORDER BY dir_name",
                 )
                 .fetch_all(db::pool())
@@ -688,6 +688,7 @@ pub async fn search_library_paged(
                         continue; // FS 过滤（与原路径一致）
                     }
                     let id: String = row.try_get("id").unwrap_or_default();
+                    let (owner, visibility, swu, swg) = skill_ownership(row);
                     let exports = exports_by_skill.get(&id).cloned().unwrap_or_default();
                     all.push(Skill {
                         exports,
@@ -698,6 +699,10 @@ pub async fn search_library_paged(
                         source_agent: row.try_get("source_agent").ok().flatten(),
                         source_path: row.try_get("source_path").ok().flatten(),
                         created_at: row.try_get("created_at").ok().flatten(),
+                        owner,
+                        visibility,
+                        shared_with_users: swu,
+                        shared_with_user_groups: swg,
                     });
                 }
                 all.sort_by_key(|sk| {
@@ -732,7 +737,7 @@ pub async fn search_library_paged(
 
     let rows = if key.is_empty() {
         sqlx::query(
-            "SELECT id, dir_name, name, description, source_agent, source_path, created_at \
+            "SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups \
              FROM skills WHERE status='ok' ORDER BY dir_name",
         )
         .fetch_all(db::pool())
@@ -743,7 +748,7 @@ pub async fn search_library_paged(
         // the % wildcard entirely. Same chain as prompt/resource services.
         let pattern = format!("%{}%", key.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
         sqlx::query(
-            "SELECT id, dir_name, name, description, source_agent, source_path, created_at \
+            "SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups \
              FROM skills WHERE status='ok' AND \
              (LOWER(dir_name) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(name, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(description, '')) LIKE ? ESCAPE '\\') \
              ORDER BY dir_name",
@@ -765,6 +770,7 @@ pub async fn search_library_paged(
                 return None;
             }
             let id: String = r.try_get("id").ok()?;
+            let (owner, visibility, swu, swg) = skill_ownership(r);
             let exports = exports_by_skill.get(&id).cloned().unwrap_or_default();
             Some(Ok(Skill {
                 exports,
@@ -775,6 +781,10 @@ pub async fn search_library_paged(
                 source_agent: r.try_get("source_agent").ok().flatten(),
                 source_path: r.try_get("source_path").ok().flatten(),
                 created_at: r.try_get("created_at").ok().flatten(),
+                owner,
+                visibility,
+                shared_with_users: swu,
+                shared_with_user_groups: swg,
             }))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -794,11 +804,26 @@ pub async fn search_library_paged(
     })
 }
 
+
+/// P6: read the ownership columns from a skills row (defaults for legacy rows).
+fn skill_ownership(
+    r: &sqlx::sqlite::SqliteRow,
+) -> (String, String, Option<Vec<String>>, Option<Vec<String>>) {
+    let owner: String = r.try_get("owner").unwrap_or_else(|_| "admin".to_string());
+    let visibility: String = r.try_get("visibility").unwrap_or_else(|_| "public".to_string());
+    let swu: Option<String> = r.try_get("shared_with_users").ok();
+    let swg: Option<String> = r.try_get("shared_with_user_groups").ok();
+    let parse = |v: Option<String>| -> Option<Vec<String>> {
+        v.and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok()).filter(|l| !l.is_empty())
+    };
+    (owner, visibility, parse(swu), parse(swg))
+}
+
 pub async fn list_library(app: &AppHandle) -> Result<Vec<Skill>> {
     let lib = library_dir(app)?;
     let exports_by_skill = verified_exports_by_skill().await?;
     let rows = sqlx::query(
-        "SELECT id, dir_name, name, description, source_agent, source_path, created_at \
+        "SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups \
          FROM skills WHERE status='ok' ORDER BY dir_name",
     )
     .fetch_all(db::pool())
@@ -812,6 +837,7 @@ pub async fn list_library(app: &AppHandle) -> Result<Vec<Skill>> {
                 return None;
             }
             let id: String = r.try_get("id").ok()?;
+            let (owner, visibility, swu, swg) = skill_ownership(r);
             let exports = exports_by_skill.get(&id).cloned().unwrap_or_default();
             Some(Ok(Skill {
                 exports,
@@ -822,6 +848,10 @@ pub async fn list_library(app: &AppHandle) -> Result<Vec<Skill>> {
                 source_agent: r.try_get("source_agent").ok().flatten(),
                 source_path: r.try_get("source_path").ok().flatten(),
                 created_at: r.try_get("created_at").ok().flatten(),
+                owner,
+                visibility,
+                shared_with_users: swu,
+                shared_with_user_groups: swg,
             }))
         })
         .collect()
@@ -847,6 +877,7 @@ pub async fn get_skill(app: &AppHandle, id: &str) -> Result<Option<Skill>> {
     }
     let exports_by_skill = verified_exports_by_skill().await?;
     let skill_id: String = r.try_get("id")?;
+    let (owner, visibility, swu, swg) = skill_ownership(&r);
     let exports = exports_by_skill.get(&skill_id).cloned().unwrap_or_default();
     Ok(Some(Skill {
         id: skill_id,
@@ -856,8 +887,87 @@ pub async fn get_skill(app: &AppHandle, id: &str) -> Result<Option<Skill>> {
         source_agent: r.try_get("source_agent").ok().flatten(),
         source_path: r.try_get("source_path").ok().flatten(),
         created_at: r.try_get("created_at").ok().flatten(),
+        owner,
+        visibility,
+        shared_with_users: swu,
+        shared_with_user_groups: swg,
         exports,
     }))
+}
+
+
+// ── P6: ownership (origin #1608 parity) ─────────────────────────────────────
+
+/// Update a skill's visibility/sharing. Owner-or-admin guard; visibility
+/// validated against the P1 three-tier model; share lists normalized
+/// (empty → NULL semantics via '[]').
+pub async fn update_skill_sharing(
+    app: &AppHandle,
+    id: &str,
+    principal: &crate::services::data_scope::DataPrincipal,
+    visibility: &str,
+    shared_with_users: Option<Vec<String>>,
+    shared_with_user_groups: Option<Vec<String>>,
+) -> Result<()> {
+    if visibility != "private" && visibility != "group" && visibility != "public" {
+        return Err(anyhow!("invalid visibility '{visibility}'"));
+    }
+    let row = sqlx::query("SELECT owner FROM skills WHERE id=? AND status='ok'")
+        .bind(id)
+        .fetch_optional(db::pool())
+        .await?
+        .ok_or_else(|| anyhow!("skill '{id}' not found"))?;
+    let owner: String = row.try_get("owner").unwrap_or_else(|_| "admin".to_string());
+    if !crate::services::data_scope::can_edit_skill(principal, &owner) {
+        return Err(anyhow!("Permission denied: not the skill owner"));
+    }
+    let swu = shared_with_users
+        .as_ref()
+        .map(|l| serde_json::to_string(l).unwrap_or_else(|_| "[]".to_string()))
+        .unwrap_or_else(|| "[]".to_string());
+    let swg = shared_with_user_groups
+        .as_ref()
+        .map(|l| serde_json::to_string(l).unwrap_or_else(|_| "[]".to_string()))
+        .unwrap_or_else(|| "[]".to_string());
+    sqlx::query(
+        "UPDATE skills SET visibility=?, shared_with_users=?, shared_with_user_groups=? WHERE id=?",
+    )
+    .bind(visibility)
+    .bind(&swu)
+    .bind(&swg)
+    .bind(id)
+    .execute(db::pool())
+    .await?;
+    let _ = app; // library dir untouched; parameter kept for command symmetry
+    Ok(())
+}
+
+/// 删除用户时的级联清理（P6）：从 skills.shared_with_users 移除该用户。
+pub async fn cascade_remove_skill_share(username: &str) -> Result<bool> {
+    let rows =
+        sqlx::query("SELECT id, shared_with_users FROM skills WHERE shared_with_users != '[]'")
+            .fetch_all(db::pool())
+            .await?;
+    let mut changed = false;
+    for r in rows {
+        let id: String = r.try_get("id")?;
+        let list: Vec<String> = r
+            .try_get::<Option<String>, _>("shared_with_users")
+            .ok()
+            .flatten()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let remaining: Vec<String> = list.iter().filter(|u| *u != username).cloned().collect();
+        if remaining.len() != list.len() {
+            sqlx::query("UPDATE skills SET shared_with_users=? WHERE id=?")
+                .bind(serde_json::to_string(&remaining).unwrap_or_else(|_| "[]".to_string()))
+                .bind(&id)
+                .execute(db::pool())
+                .await?;
+            changed = true;
+        }
+    }
+    Ok(changed)
 }
 
 // ── 2.3: import ─────────────────────────────────────────────────────────────
@@ -871,7 +981,7 @@ pub async fn get_skill(app: &AppHandle, id: &str) -> Result<Option<Skill>> {
 /// State machine: INSERT pending → copy_dir_recursive → UPDATE ok on success;
 /// on failure the partial dir + row are removed. Crash mid-copy → status=pending
 /// → reconcile_pending cleans at next startup.
-pub async fn import_skills(app: &AppHandle, items: Vec<ImportItem>) -> Result<ImportSummary> {
+pub async fn import_skills(app: &AppHandle, items: Vec<ImportItem>, owner: &str) -> Result<ImportSummary> {
     // Same tree-mutation contract as export/uninstall/delete: concurrent
     // import-vs-import of the same dir_name would both pass the exists()
     // check and both copy_dir_recursive into the same dst (copy_dir_inner
@@ -942,8 +1052,8 @@ pub async fn import_skills(app: &AppHandle, items: Vec<ImportItem>) -> Result<Im
 
         // 1. pending insert (placeholder; counts as not-imported until ok)
         if let Err(e) = sqlx::query(
-            "INSERT INTO skills (id, dir_name, name, description, source_agent, source_path, status) \
-             VALUES (?, ?, ?, ?, ?, ?, 'pending')",
+            "INSERT INTO skills (id, dir_name, name, description, source_agent, source_path, status, owner, visibility) \
+             VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, 'private')",
         )
         .bind(&id)
         .bind(&dir_name)
@@ -951,6 +1061,7 @@ pub async fn import_skills(app: &AppHandle, items: Vec<ImportItem>) -> Result<Im
         .bind(&description)
         .bind(&source_agent_id)
         .bind(src.to_string_lossy().to_string())
+        .bind(owner)
         .execute(db::pool())
         .await
         {

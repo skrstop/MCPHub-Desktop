@@ -274,6 +274,7 @@ pub async fn import_from_json(json: &str) -> Result<ImportSummary> {
         for raw in users {
             if let Some(password) = raw.password {
                 let payload = UserPayload {
+                    allow_user_skill_import: false,
                     username: raw.username.clone(),
                     password,
                     role: if raw.admin.unwrap_or(false) {

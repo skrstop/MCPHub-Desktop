@@ -2187,7 +2187,8 @@
     "permissionDenied": "Permiso denegado",
     "adminRenameLocked": "Cuenta reservada del sistema (renombrar deshabilitado)",
     "suspendUntilPrompt": "Duración de la suspensión: días (p. ej. 7) o fecha fin (p. ej. 2026-12-31), vacío = permanente",
-    "suspendUntilInvalid": "Duración/fecha de suspensión no válida"
+    "suspendUntilInvalid": "Duración/fecha de suspensión no válida",
+    "allowSkillImport": "Permitir importar habilidades a la biblioteca compartida"
   },
   "api": {
     "errors": {
@@ -2591,7 +2592,15 @@
     "discoverSearchPlaceholder": "Busca en skills.sh o pega un enlace de GitHub / skills.sh…",
     "discoverInstall": "Instalar",
     "discoverInstalls": "{{count}} instalaciones",
-    "discoverNothingToInstall": "No se encontró ninguna skill importable en ese enlace"
+    "discoverNothingToInstall": "No se encontró ninguna skill importable en ese enlace",
+    "visibilityPrivate": "Privado",
+    "visibilityPublic": "Público",
+    "sharing": "Compartir",
+    "shareUsersPlaceholder": "Compartir con usuarios (nombres separados por comas)",
+    "shareGroupsPlaceholder": "Compartir con grupos (nombres separados por comas)",
+    "shareSaved": "Configuración de uso compartido guardada",
+    "shareSaveError": "Error al guardar la configuración de uso compartido",
+    "allowSkillImport": "Permitir importar habilidades a la biblioteca compartida"
   },
   "tray": {
     "about": "Acerca de MCPHub Desktop",

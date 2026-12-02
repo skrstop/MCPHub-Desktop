@@ -88,6 +88,24 @@ export const getSkill = async (id: string): Promise<Skill> => {
 };
 
 /**
+ * P6 (origin #1608): update a skill's visibility and user/group shares.
+ * Owner or admin only (enforced server-side).
+ */
+export const updateSkillSharing = async (
+  id: string,
+  payload: { visibility: 'private' | 'public'; sharedWithUsers: string[]; sharedWithUserGroups: string[] },
+): Promise<Skill> => {
+  const response: ApiResponse<Skill> = await apiPut(
+    `/skills/${encodeURIComponent(id)}/sharing`,
+    payload,
+  );
+  if (!response.success) {
+    throw new Error(response.message || 'Failed to update skill sharing');
+  }
+  return response.data!;
+};
+
+/**
  * Import selected skills into the app library. Agent-grouped items set `agentId`
  * (source = <agent.skillsPath>/<dirName>, a source-agent record is written);
  * manual items set `path` (source = that folder, no source-agent record).
