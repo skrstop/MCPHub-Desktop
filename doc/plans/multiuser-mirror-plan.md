@@ -14,6 +14,7 @@
   - [P3 账户与生态](#p3-oauth-归属--用户偏好--安全加固--其余)
   - [P4 UI/UX 镜像](#p4-uiux-镜像与用户体系无关可并行)
   - [P5 终验：50 轮串行全量测试](#p5-终验50-轮串行全量测试)
+  - [P6 技能归属与分享（待启动）](#p6-技能归属与分享待启动)
 - [3. 验收口径](#3-验收口径每批通用)
 - [4. 修改范围速查（按代码区域）](#4-修改范围速查按代码区域)
 - [5. 进度记录规范（防中断）](#5-进度记录规范防中断)
@@ -298,6 +299,16 @@
 
 > 每轮完成后在对应格标注 ✅+日期；失败归零重跑时清空后续格并记入进度日志。
 
+### P6 技能归属与分享（#1608 镜像，待启动）
+
+> 2026-12-02 立项。P1 数据归属模型延伸到技能域；启动前需用户确认优先级。
+
+1. **DB v52**：skills 表加 `owner`（存量回填 admin）、`visibility`('private'|'group'|'public')、`shared_with_users`(JSON)、`shared_with_user_groups`(JSON)；users 加 `allow_user_skill_import`(bool，默认 false)。
+2. **后端**：skill_service 读路径按 data_scope 过滤（admin 全见；非 admin = owner OR public OR 被分享）；写路径归属守卫；`allow_user_skill_import=false` 时非 admin 导入/发现安装拒绝；删用户级联 `removeUserFromSkillShares`。
+3. **命令门控**：skills.manage 类命令从 require_admin 放开为「admin OR (owner 且本人技能)」；skills.view 保持权限点。
+4. **前端**：SkillsPage 归属 UI（可见性选择器 + 分享编辑，复用 ServerForm 模式）；用户表单加「允许导入技能」开关；canManageSkills 路由守卫放开到登录用户（页面内按权限点+归属显隐写按钮）。
+5. **六语言 + 测试**（过滤矩阵 + 级联 + 门控）。
+
 ## 6. 进度日志
 
 | 日期 | 事项 |
@@ -328,3 +339,13 @@
 - ✅ 已镜像（2026-12-01 第二轮）：#1612 `oauth.authorizationParams` 透传（ServerOauthConfig 加字段 + 校验仅 access_type/prompt + authorize URL 拼接冲突检测 + 前端 round-trip）；#1619 查询 embedding 缓存（**用户裁定做成配置**：`systemConfig.mv.queryEmbeddingCache` 默认关、开启默认 300s 可调 [10,3600]，置于向量模型设置卡；LRU 256 + TTL + 在途去重；接入 smart_routing/rag 查询路径；模型切换/重建索引自动清空）
 - ⚖️ 后续评估 2：#1587 分组技能暴露为 MCP 工具（native/tools/both）、#1606 SEP-2640 技能目录 resources
 - 🚫 不镜像 7：#1591（SSO 域）、#1600（无 MCP Apps UI 域）、#1604（无对外 spec 下载端点）、#1605（Rust 日志域不同）、#1611（上游仓库脚本）、#1616（docs）、#1618（staging 域裁定不镜像）
+
+### 2026-12-02 origin 增量核查第二轮（e154ad6 → origin/main，3 commit）✅
+
+| # | commit | 内容 | 桌面现状 | 裁定 |
+|---|---|---|---|---|
+| 1 | 6200c127 #1608 | **技能归属与分享**（feat，大）：Skill 加 owner/visibility(private\|group\|public)/sharedWithUsers/sharedWithUserGroups（与服务器/分组同一套 P1 模型）；用户加 `allowUserSkillImport` 标志（非 admin 可导入）；canManageSkills 从 admin-only 放开到登录用户（配合可见性过滤）；技能工具/发布按 canUserSeeSkill 过滤（走 DataService.filterData）；删用户级联移出技能分享 | 技能是 admin 管理的本地库，无归属概念 | 🔧 **建议镜像（P6 批次）**——P1「数据跟着用户走」原则的直接延伸；工作量中-大（DB v52 skills 表加列 + skill_service 过滤 + 命令门控 + SkillsPage 归属 UI + 用户表单标志 + 级联） |
+| 2 | 62cf63be #1627 | **每工具结果压缩豁免**（feat，小）：工具级 `disableResultCompression` 配置，压缩服务跳过该工具 | ⚠️ **重要发现**：桌面的工具结果压缩只有前端 SettingsContext 配置面，**Rust 后端零消费者**——压缩本体在桌面未实现（config-only 占位） | ⚖️ **暂缓（MIRROR-LATER）**——前置（压缩本体）不存在；若要补需先实现压缩引擎再加 per-tool 豁免，独立立项评估 |
+| 3 | 49c58e81 #1626 | OIDC logout redirect 可配置（fix，Better Auth 域） | 桌面无 Better Auth/SSO | 🚫 不镜像（既定裁定） |
+
+> **附带发现（2026-12-02）**：桌面 `toolResultCompression` 配置自始为前端占位（SettingsContext 持有 + 设置分区渲染，但 src-tauri 无任何读取/消费点）。上游的压缩是真实生效的（toolResultCompressionService 在工具调用链上拦截）。后续若镜像 #1627 或压缩本体，需先核实桌面该功能的产品意图。
