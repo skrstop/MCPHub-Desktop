@@ -748,6 +748,7 @@ pub fn decision_tool_catalog() -> Vec<Tool> {
         .unwrap_or_else(|| crate::services::tool_i18n::decision_tool_description(&lang).to_string());
     vec![Tool {
         hidden_params: None,
+            disable_result_compression: None,
         name: "decision_decide".to_string(),
         description: Some(description),
         input_schema: serde_json::json!({

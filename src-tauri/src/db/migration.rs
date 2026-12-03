@@ -9,7 +9,7 @@ use anyhow::{anyhow, Result};
 use sqlx::{Row, SqlitePool};
 
 /// Current target schema version — bump this when adding new migrations.
-pub const TARGET_VERSION: i64 = 52;
+pub const TARGET_VERSION: i64 = 53;
 
 /// Check whether any migration is pending (schema version below target).
 /// Used by the pre-migration backup step in `db::initialize`.
@@ -295,6 +295,7 @@ async fn apply_migration(pool: &SqlitePool, version: i64) -> Result<()> {
         50 => migrate_v50(pool).await,
         51 => migrate_v51(pool).await,
         52 => migrate_v52(pool).await,
+        53 => migrate_v53(pool).await,
         _ => Err(anyhow!("Unknown migration version: {}", version)),
     }
 }
@@ -880,6 +881,28 @@ async fn migrate_v52(pool: &SqlitePool) -> Result<()> {
         .await?;
     }
     log::info!("[db] migration v52: skills owner/visibility/shared_* + users.allow_user_skill_import");
+    Ok(())
+}
+
+/// v52 → v53 (origin #1627 parity): per-tool result-compression opt-out.
+/// `server_tool_config.disable_result_compression` (INTEGER NULL): NULL =
+/// inherit the global `systemConfig.toolResultCompression` setting; 1 = skip
+/// compression for this tool; 0 = explicitly re-enable.
+async fn migrate_v53(pool: &SqlitePool) -> Result<()> {
+    let cols: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM pragma_table_info('server_tool_config')",
+    )
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|v: String| v)
+    .collect();
+    if !cols.iter().any(|x| x == "disable_result_compression") {
+        sqlx::query("ALTER TABLE server_tool_config ADD COLUMN disable_result_compression INTEGER")
+            .execute(pool)
+            .await?;
+    }
+    log::info!("[db] migration v53: server_tool_config.disable_result_compression");
     Ok(())
 }
 

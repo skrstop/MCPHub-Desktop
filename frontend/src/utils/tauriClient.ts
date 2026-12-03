@@ -213,6 +213,23 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
   if (
     segs[0] === 'servers' &&
     segs.length >= 5 &&
+    segs[2] === 'tools' &&
+    segs[4] === 'result-compression' &&
+    m === 'PUT'
+  ) {
+    const b = body as { disableResultCompression?: boolean } | null;
+    return {
+      command: 'set_tool_result_compression',
+      args: {
+        serverName: decodeURIComponent(segs[1]),
+        toolName: decodeURIComponent(segs[3]),
+        disableResultCompression: b?.disableResultCompression === true,
+      },
+    };
+  }
+  if (
+    segs[0] === 'servers' &&
+    segs.length >= 5 &&
     (segs[2] === 'tools' || segs[2] === 'prompts' || segs[2] === 'resources') &&
     segs[4] === 'description'
   ) {

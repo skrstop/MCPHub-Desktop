@@ -310,13 +310,15 @@
       "securityUnsupportedNotice": "Ce spec déclare {{summary}}, que MCPHub ne peut pas représenter ({{reason}}). Configurez l’authentification manuellement.",
       "httpCredentialsBasicHint": "Saisissez utilisateur:motdepasse (encodé automatiquement) ou un Base64 pré-encodé.",
       "specSecurityToggle": "L'URL de la spécification nécessite une authentification distincte",
-      "specSecurityHelp": "Activez uniquement si le document de spécification est protégé différemment de l'API (ex. /v3/api-docs protégé par Basic derrière une API en Bearer). Sinon, la configuration de sécurité ci-dessus est utilisée pour les deux.",
+      "specSecurityHelp": "Authentification du téléchargement de la spécification OpenAPI. Hériter reprend le comportement d'authentification de l'API ; « Aucune » télécharge le document anonymement ; les autres types désignent un identifiant utilisé uniquement pour le téléchargement du document.",
       "cookieSession": "Gestion de session Cookie",
       "cookieSessionHelp": "Capture les Set-Cookie des réponses de connexion en amont et les renvoie lors des appels ultérieurs dans la même session aval. Isolé par session MCP ; non persistant.",
       "statsMeasuring": "Mesure de la liste d'outils générée…",
       "statsSummary": "{{toolCount}} outils · ~{{bytes}} de définitions · ~{{tokens}} jetons",
       "statsWarning": "Cette liste d'outils peut à elle seule approcher ou dépasser les fenêtres de contexte courantes des modèles. Envisagez d'exposer moins d'outils : créez un groupe ou désactivez des outils individuels sur le serveur.",
-      "statsUnavailable": "La spécification n'a pas pu être mesurée. Vous pouvez continuer ; le serveur la validera lors de l'envoi."
+      "statsUnavailable": "La spécification n'a pas pu être mesurée. Vous pouvez continuer ; le serveur la validera lors de l'envoi.",
+      "specSecurityTitle": "Sécurité du téléchargement de la spécification",
+      "specSecurityInherit": "Hériter de l'authentification API"
     },
     "oauth": {
       "sectionTitle": "Configuration OAuth",
@@ -1458,7 +1460,10 @@
     "item": "Élément {{index}}",
     "addItem": "Ajouter un élément {{key}}",
     "enterKey": "Entrez {{key}}",
-    "new": "Nouveau"
+    "new": "Nouveau",
+    "skipResultCompression": "Ignorer la compression des résultats",
+    "skipResultCompressionHelp": "Conserver la réponse complète de cet outil, en contournant le paramètre de compression global.",
+    "resultCompressionSaveFailed": "Échec de la mise à jour du paramètre de compression des résultats"
   },
   "prompt": {
     "run": "Obtenir",

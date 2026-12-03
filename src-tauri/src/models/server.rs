@@ -93,6 +93,13 @@ pub struct OpenApiConfig {
     pub version: String,
     /// Security configuration
     pub security: Option<OpenApiSecurity>,
+    /// Authentication for the specification download (origin #1079/#1604).
+    /// Omission inherits API authentication behaviour (user headers attached,
+    /// no `security` credentials). Explicit `type: "none"` downloads
+    /// anonymously — no credentials and no static headers. Other types name a
+    /// dedicated credential used only for the document fetch.
+    #[serde(default)]
+    pub spec_security: Option<OpenApiSecurity>,
     /// Headers to pass through to the target API
     #[serde(default)]
     pub passthrough_headers: Vec<String>,
@@ -418,6 +425,11 @@ pub struct Tool {
     /// never sent upstream).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden_params: Option<Vec<String>>,
+    /// #1627: per-tool result-compression opt-out (projection only —
+    /// reported to the dashboard so the toggle reflects the stored setting;
+    /// never sent upstream).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disable_result_compression: Option<bool>,
     /// Tool icons (MCP Apps).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icons: Option<serde_json::Value>,

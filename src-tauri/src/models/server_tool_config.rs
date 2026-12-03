@@ -18,6 +18,11 @@ pub struct ServerToolConfig {
     /// required parameters are never hidden. NULL = setting absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden_params: Option<Vec<String>>,
+    /// Per-tool result-compression opt-out (origin #1627). NULL = inherit the
+    /// global `systemConfig.toolResultCompression` setting; Some(true) = skip
+    /// compression for this tool; Some(false) = explicitly re-enable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disable_result_compression: Option<bool>,
     pub created_at: String,
     pub updated_at: String,
 }

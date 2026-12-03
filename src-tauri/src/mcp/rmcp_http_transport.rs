@@ -68,6 +68,16 @@ impl rmcp::ClientHandler for BridgeClientHandler {
                 .with_form(rmcp::model::FormElicitationCapability::new())
                 .with_url(rmcp::model::UrlElicitationCapability::new()),
         );
+        // MCP Apps (origin #1600): declare ui support under BOTH `extensions`
+        // (SEP-1724 standard map) and `experimental` (legacy key) — upstream
+        // servers that gate app-only tools on client capability then serve
+        // them to the bridge, so end clients keep their widgets.
+        let mut extensions = rmcp::model::ExtensionCapabilities::new();
+        crate::mcp::mcp_apps::insert_ui_extension(&mut extensions);
+        info.capabilities.extensions = Some(extensions);
+        let mut experimental = rmcp::model::ExperimentalCapabilities::new();
+        crate::mcp::mcp_apps::insert_ui_experimental(&mut experimental);
+        info.capabilities.experimental = Some(experimental);
         info
     }
 
@@ -554,6 +564,7 @@ impl McpTransport for RmcpHttpTransport {
             .into_iter()
             .map(|t| Tool {
                 hidden_params: None,
+            disable_result_compression: None,
                 name: t.name.to_string(),
                 description: t.description.map(|d| d.to_string()),
                 input_schema: Value::Object(t.input_schema.as_ref().clone()),

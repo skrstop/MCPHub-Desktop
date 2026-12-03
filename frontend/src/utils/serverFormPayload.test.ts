@@ -228,6 +228,68 @@ describe('buildServerPayload', () => {
     ).toBeUndefined();
   });
 
+  it('builds openapi specSecurity variants (origin #1079/#1604)', () => {
+    // '' (inherit) → no specSecurity emitted.
+    const inheritForm = {
+      ...baseForm,
+      openapi: { inputMode: 'url', specSecurityType: '' },
+    } as unknown as ServerFormData;
+    expect(
+      buildServerPayload({ formData: inheritForm, serverType: 'openapi', envVars: [], headerVars: [] })
+        .config.openapi!.specSecurity,
+    ).toBeUndefined();
+
+    // 'none' → anonymous download marker.
+    const noneForm = {
+      ...baseForm,
+      openapi: { inputMode: 'url', specSecurityType: 'none' },
+    } as unknown as ServerFormData;
+    expect(
+      buildServerPayload({ formData: noneForm, serverType: 'openapi', envVars: [], headerVars: [] })
+        .config.openapi!.specSecurity,
+    ).toEqual({ type: 'none' });
+
+    // apiKey → dedicated header credential.
+    const apiKeyForm = {
+      ...baseForm,
+      openapi: {
+        inputMode: 'url',
+        specSecurityType: 'apiKey',
+        specApiKeyName: 'X-Spec-Key',
+        specApiKeyValue: 'sv',
+      },
+    } as unknown as ServerFormData;
+    expect(
+      buildServerPayload({ formData: apiKeyForm, serverType: 'openapi', envVars: [], headerVars: [] })
+        .config.openapi!.specSecurity,
+    ).toEqual({ type: 'apiKey', apiKey: { name: 'X-Spec-Key', in: 'header', value: 'sv' } });
+
+    // http → dedicated basic/bearer credential.
+    const httpForm = {
+      ...baseForm,
+      openapi: {
+        inputMode: 'url',
+        specSecurityType: 'http',
+        specHttpScheme: 'basic',
+        specHttpCredentials: 'cred',
+      },
+    } as unknown as ServerFormData;
+    expect(
+      buildServerPayload({ formData: httpForm, serverType: 'openapi', envVars: [], headerVars: [] })
+        .config.openapi!.specSecurity,
+    ).toEqual({ type: 'http', http: { scheme: 'basic', credentials: 'cred' } });
+
+    // oauth2 → static token only.
+    const oauth2Form = {
+      ...baseForm,
+      openapi: { inputMode: 'url', specSecurityType: 'oauth2', specOauth2Token: 'tok' },
+    } as unknown as ServerFormData;
+    expect(
+      buildServerPayload({ formData: oauth2Form, serverType: 'openapi', envVars: [], headerVars: [] })
+        .config.openapi!.specSecurity,
+    ).toEqual({ type: 'oauth2', oauth2: { token: 'tok' } });
+  });
+
   it('throws on invalid schema JSON', () => {
     const form = {
       ...baseForm,

@@ -830,6 +830,11 @@ impl HubBridge {
                     if let Some(s) = &t.output_schema {
                         entry["outputSchema"] = s.clone();
                     }
+                    // MCP Apps (origin #1600): pass tool `_meta` through so
+                    // app-only tools carry their ui hints to end clients.
+                    if let Some(m) = &t.meta {
+                        entry["meta"] = m.clone();
+                    }
                 }
                 tools.push(entry);
             }
@@ -1018,6 +1023,11 @@ fn to_rmcp_tools(entries: &[Value]) -> Result<Vec<rmcp::model::Tool>, ErrorData>
         };
         let tool = match annotations {
             Some(a) => tool.with_annotations(a),
+            None => tool,
+        };
+        // MCP Apps (origin #1600): tool `_meta` passthrough (ui hints etc.).
+        let tool = match e.get("meta").and_then(|m| m.as_object()) {
+            Some(m) => tool.with_meta(rmcp::model::MetaObject(m.clone())),
             None => tool,
         };
         out.push(tool);
@@ -1747,6 +1757,7 @@ impl HubBridge {
             let dur = start.elapsed().as_millis() as i64;
             Self::log_call_activity(&sn, &orig_name, dur, &args, result.as_ref(), source_ip.as_deref(), bearer).await;
             let result = result.map_err(|e| Self::err(e.to_string()))?;
+            let result = Self::maybe_compress_result(result, &sn, &orig_name).await;
             return Ok(to_call_response(result, strip_2024, sep_2322));
         }
 
@@ -1771,6 +1782,7 @@ impl HubBridge {
                 let dur = start.elapsed().as_millis() as i64;
                 Self::log_call_activity(&sn, &orig_name, dur, &args, result.as_ref(), source_ip.as_deref(), bearer).await;
                 let result = result.map_err(|e| Self::err(e.to_string()))?;
+                let result = Self::maybe_compress_result(result, &sn, &orig_name).await;
                 return Ok(to_call_response(result, strip_2024, sep_2322));
             }
         }
@@ -1786,7 +1798,45 @@ impl HubBridge {
         let dur = start.elapsed().as_millis() as i64;
         Self::log_call_activity(&sn, &orig_name, dur, &args, result.as_ref(), source_ip.as_deref(), bearer).await;
         let result = result.map_err(|e| Self::err(e.to_string()))?;
+        let result = Self::maybe_compress_result(result, &sn, &orig_name).await;
         Ok(to_call_response(result, strip_2024, sep_2322))
+    }
+
+    /// Origin #1627: compress a tool result's text blocks before the client
+    /// sees them. Runs AFTER the activity-log write, so the log keeps the
+    /// ORIGINAL upstream output (operator visibility parity). The per-tool
+    /// opt-out (`server_tool_config.disable_result_compression`) bypasses
+    /// compression entirely; a disabled global setting is a no-op.
+    async fn maybe_compress_result(
+        result: crate::models::server::ToolCallResult,
+        server: &str,
+        tool: &str,
+    ) -> crate::models::server::ToolCallResult {
+        let disable = crate::services::server_tool_config_service::get_config(server, "tool", tool)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|c| c.disable_result_compression)
+            .unwrap_or(false);
+        let config = crate::services::tool_result_compression::ToolResultCompressionConfig::runtime(
+        )
+        .await;
+        let serialized = match serde_json::to_value(&result) {
+            Ok(v) => v,
+            Err(_) => return result,
+        };
+        let ctx = crate::services::tool_result_compression::CompressionContext {
+            server_name: Some(server.to_string()),
+            tool_name: Some(tool.to_string()),
+            group: None,
+            disable_result_compression: disable,
+        };
+        let compressed = crate::services::tool_result_compression::maybe_compress_tool_result(
+            serialized,
+            &ctx,
+            &config,
+        );
+        serde_json::from_value(compressed).unwrap_or(result)
     }
 
     /// Activity-log parity helper (see execute_tool_call comment).
@@ -1932,7 +1982,16 @@ impl ServerHandler for HubBridge {
             rmcp::model::TASKS_EXTENSION_ID.to_string(),
             serde_json::from_value(json!({})).expect("empty object is a valid JsonObject"),
         );
+        // MCP Apps (origin #1600): advertise the ui extension under BOTH
+        // `extensions` (SEP-1724 standard map) and `experimental` (legacy
+        // key) — some hosts only read one of the two, so dual-key advertising
+        // keeps app-only tools visible to every client. Detection
+        // (mcp_apps::has_mcp_apps_capability) reads both keys too.
+        crate::mcp::mcp_apps::insert_ui_extension(&mut extensions);
         caps.extensions = Some(extensions);
+        let mut experimental = rmcp::model::ExperimentalCapabilities::new();
+        crate::mcp::mcp_apps::insert_ui_experimental(&mut experimental);
+        caps.experimental = Some(experimental);
         ServerConfig::new(caps)
             .with_server_info(rmcp::model::Implementation::new("mcphub-desktop", env!("CARGO_PKG_VERSION")))
     }

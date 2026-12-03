@@ -1093,6 +1093,7 @@ pub async fn builtin_meta_tools() -> Vec<crate::models::server::Tool> {
             .into_iter()
             .map(|v| crate::models::server::Tool {
                 hidden_params: None,
+            disable_result_compression: None,
                 name: v.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string(),
                 description: v.get("description").and_then(|d| d.as_str()).map(String::from),
                 input_schema: v.get("inputSchema").cloned().unwrap_or(json!({})),
@@ -1113,6 +1114,7 @@ pub async fn builtin_meta_tools() -> Vec<crate::models::server::Tool> {
     for v in crate::smart_routing::code_mode::build_listing_tools(&cm) {
         tools.push(crate::models::server::Tool {
             hidden_params: None,
+            disable_result_compression: None,
             name: v.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string(),
             description: v.get("description").and_then(|d| d.as_str()).map(String::from),
             input_schema: v.get("inputSchema").cloned().unwrap_or(json!({})),

@@ -310,13 +310,15 @@
       "securityUnsupportedNotice": "Bu spec {{summary}} bildiriyor; MCPHub bunu temsil edemiyor ({{reason}}). Kimlik doğrulamayı elle yapılandırın.",
       "httpCredentialsBasicHint": "kullanıcı:şifre (otomatik kodlanır) veya önceden kodlanmış Base64 girin.",
       "specSecurityToggle": "Şartname URL'si ayrı kimlik doğrulama gerektirir",
-      "specSecurityHelp": "Yalnızca şartname belgesi API'den farklı şekilde korunuyorsa etkinleştirin (örn. Bearer korumalı API arkasında Basic ile korunan /v3/api-docs). Kapalıyken yukarıdaki güvenlik yapılandırması her ikisi için de kullanılır.",
+      "specSecurityHelp": "OpenAPI şartnamesi indirmesi için kimlik doğrulama. Devral, API kimlik doğrulama davranışını kullanır; 'Yok' belgeyi anonim indirir; diğer türler yalnızca belge indirmesi için kullanılan bir kimlik belirtir.",
       "cookieSession": "Cookie Oturum Yönetimi",
       "cookieSessionHelp": "Yukarı akış oturum açma yanıtlarındaki Set-Cookie değerini yakalar ve aynı aşağı akış oturumundaki sonraki çağrılarda yeniden gönderir. MCP oturumu başına izole edilir; kalıcı değildir.",
       "statsMeasuring": "Oluşturulan araç listesi ölçülüyor…",
       "statsSummary": "{{toolCount}} araç · tanımlar ~{{bytes}} · ~{{tokens}} token",
       "statsWarning": "Bu araç listesi tek başına yaygın model bağlam pencerelerine yaklaşabilir veya bunları aşabilir. Daha az araç göstermeyi düşünün: bir grup oluşturun veya sunucuda tek tek araçları devre dışı bırakın.",
-      "statsUnavailable": "Belirtim ölçülemedi. Devam edebilirsiniz; sunucu gönderim sırasında içe aktarmayı doğrular."
+      "statsUnavailable": "Belirtim ölçülemedi. Devam edebilirsiniz; sunucu gönderim sırasında içe aktarmayı doğrular.",
+      "specSecurityTitle": "Şartname indirme kimlik doğrulaması",
+      "specSecurityInherit": "API kimlik doğrulamasını devral"
     },
     "oauth": {
       "sectionTitle": "OAuth Yapılandırması",
@@ -1458,7 +1460,10 @@
     "item": "Öğe {{index}}",
     "addItem": "{{key}} öğesi ekle",
     "enterKey": "{{key}} girin",
-    "new": "Yeni"
+    "new": "Yeni",
+    "skipResultCompression": "Sonuç sıkıştırmayı atla",
+    "skipResultCompressionHelp": "Bu aracın tam yanıtını koru, global sonuç sıkıştırma ayarını atla.",
+    "resultCompressionSaveFailed": "Sonuç sıkıştırma ayarı güncellenemedi"
   },
   "prompt": {
     "run": "Getir",

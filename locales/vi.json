@@ -314,13 +314,15 @@
       "securityUnsupportedNotice": "Thông số này khai báo {{summary}}, mà MCPHub không thể biểu diễn ({{reason}}). Vui lòng cấu hình xác thực thủ công.",
       "httpCredentialsBasicHint": "Nhập user:password (được mã hóa tự động) hoặc chuỗi Base64 đã mã hóa sẵn.",
       "specSecurityToggle": "URL thông số yêu cầu xác thực riêng biệt",
-      "specSecurityHelp": "Chỉ bật khi bản thân tài liệu spec được bảo vệ khác với API (ví dụ: /v3/api-docs được bảo vệ bằng Basic Auth nhưng API thì dùng Bearer). Khi tắt, cấu hình bảo mật ở trên sẽ dùng cho cả hai.",
+      "specSecurityHelp": "Xác thực cho việc tải tài liệu đặc tả OpenAPI. Kế thừa dùng hành vi xác thực API; 'Không' tải tài liệu ẩn danh; các loại khác chỉ định thông tin xác thực chỉ dùng cho việc tải tài liệu.",
       "cookieSession": "Xử lý phiên Cookie",
       "cookieSessionHelp": "Bắt Set-Cookie từ phản hồi đăng nhập upstream và phát lại chúng trong các lệnh gọi sau thuộc cùng phiên downstream. Được cách ly theo phiên MCP; không lưu trữ bền vững.",
       "statsMeasuring": "Đang đo lường danh sách công cụ được tạo…",
       "statsSummary": "{{toolCount}} công cụ · ~{{bytes}} định nghĩa · ~{{tokens}} token",
       "statsWarning": "Danh sách công cụ này có thể chạm mức hoặc vượt quá cửa sổ ngữ cảnh thông thường của mô hình. Hãy cân nhắc cung cấp ít công cụ hơn — tạo nhóm hoặc tắt bớt các công cụ lẻ trên máy chủ.",
-      "statsUnavailable": "Không thể đo lường thông số kỹ thuật. Bạn vẫn có thể tiếp tục; máy chủ sẽ xác thực quá trình nhập khi bạn gửi đi."
+      "statsUnavailable": "Không thể đo lường thông số kỹ thuật. Bạn vẫn có thể tiếp tục; máy chủ sẽ xác thực quá trình nhập khi bạn gửi đi.",
+      "specSecurityTitle": "Xác thực tải đặc tả",
+      "specSecurityInherit": "Kế thừa xác thực API"
     },
     "oauth": {
       "sectionTitle": "Cấu hình OAuth",
@@ -1458,7 +1460,10 @@
     "item": "Mục {{index}}",
     "addItem": "Thêm mục {{key}}",
     "enterKey": "Nhập {{key}}",
-    "new": "Mới"
+    "new": "Mới",
+    "skipResultCompression": "Bỏ qua nén kết quả",
+    "skipResultCompressionHelp": "Giữ nguyên phản hồi đầy đủ của công cụ này, bỏ qua cài đặt nén kết quả toàn cục.",
+    "resultCompressionSaveFailed": "Không thể cập nhật cài đặt nén kết quả"
   },
   "prompt": {
     "run": "Lấy",

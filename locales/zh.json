@@ -314,13 +314,15 @@
       "securityUnsupportedNotice": "该规范声明了 {{summary}}，但 MCPHub 无法表示该方案（{{reason}}）。请手动配置认证。",
       "httpCredentialsBasicHint": "可输入 user:password（自动编码）或已编码的 Base64。",
       "specSecurityToggle": "规范文档需要单独的认证",
-      "specSecurityHelp": "仅当规范文档本身与 API 使用不同的认证时启用（例如 /v3/api-docs 使用 Basic 保护，而 API 需要 Bearer）。关闭时，上方的安全配置同时用于两者。",
+      "specSecurityHelp": "OpenAPI 规范文档下载的鉴权方式。继承沿用 API 鉴权行为；「无」匿名下载文档；其余类型指定仅用于文档下载的凭据。",
       "cookieSession": "Cookie 会话处理",
       "cookieSessionHelp": "捕获上游登录响应中的 Set-Cookie，并在同一下游会话的后续调用中自动携带。按 MCP 会话隔离，不持久化存储。",
       "statsMeasuring": "正在测量生成的工具列表…",
       "statsSummary": "{{toolCount}} 个工具 · 定义约 {{bytes}} · 约 {{tokens}} tokens",
       "statsWarning": "仅此工具列表就可能接近或超过常见模型的上下文窗口。建议只暴露部分工具：创建分组，或在服务器上按工具禁用。",
-      "statsUnavailable": "暂时无法测量此规范。仍可继续，提交时服务器会再次校验导入。"
+      "statsUnavailable": "暂时无法测量此规范。仍可继续，提交时服务器会再次校验导入。",
+      "specSecurityTitle": "规范下载鉴权",
+      "specSecurityInherit": "继承 API 鉴权"
     },
     "oauth": {
       "sectionTitle": "OAuth 配置",
@@ -1458,7 +1460,10 @@
     "item": "项目 {{index}}",
     "addItem": "添加 {{key}} 项目",
     "enterKey": "输入 {{key}}",
-    "new": "新"
+    "new": "新",
+    "skipResultCompression": "跳过结果压缩",
+    "skipResultCompressionHelp": "保留此工具的完整响应，绕过全局结果压缩设置。",
+    "resultCompressionSaveFailed": "更新结果压缩设置失败"
   },
   "prompt": {
     "run": "获取",

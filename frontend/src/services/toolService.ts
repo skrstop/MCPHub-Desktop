@@ -227,6 +227,40 @@ export const updateToolHiddenParams = async (
 };
 
 /**
+ * Set a tool's result-compression opt-out (origin #1627). `disable` true
+ * skips compression for this tool; false inherits the global setting.
+ */
+export const updateToolResultCompression = async (
+  serverName: string,
+  toolName: string,
+  disableResultCompression: boolean,
+): Promise<{ success: boolean; error?: string; disableResultCompression?: boolean }> => {
+  try {
+    const response = await apiPut<any>(
+      `/servers/${encodeURIComponent(serverName)}/tools/${encodeURIComponent(toolName)}/result-compression`,
+      { disableResultCompression },
+      {
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem('mcphub_token')}`,
+        },
+      },
+    );
+
+    return {
+      success: response.success,
+      error: response.success ? undefined : response.message,
+      disableResultCompression: response.data?.disableResultCompression,
+    };
+  } catch (error) {
+    console.error('Error updating tool result compression', { serverName, toolName, error });
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error occurred',
+    };
+  }
+};
+
+/**
  * Reset a tool's description override for a specific server
  */
 export const resetToolDescription = async (

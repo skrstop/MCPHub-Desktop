@@ -6,7 +6,7 @@ use sqlx::Row;
 use std::collections::HashMap;
 use uuid::Uuid;
 
-const SELECT_COLS: &str = "id, server_name, item_type, item_name, enabled, description, pinned, hidden_params, created_at, updated_at";
+const SELECT_COLS: &str = "id, server_name, item_type, item_name, enabled, description, pinned, hidden_params, disable_result_compression, created_at, updated_at";
 
 fn row_to_config(r: &sqlx::sqlite::SqliteRow) -> ServerToolConfig {
     ServerToolConfig {
@@ -22,6 +22,11 @@ fn row_to_config(r: &sqlx::sqlite::SqliteRow) -> ServerToolConfig {
             .ok()
             .flatten()
             .and_then(|s| serde_json::from_str(&s).ok()),
+        disable_result_compression: r
+            .try_get::<Option<i64>, _>("disable_result_compression")
+            .ok()
+            .flatten()
+            .map(|v| v != 0),
         created_at: r.try_get("created_at").unwrap_or_default(),
         updated_at: r.try_get("updated_at").unwrap_or_default(),
     }
@@ -327,6 +332,31 @@ pub async fn update_hidden_params(
     Ok(stored.unwrap_or_default())
 }
 
+/// Per-tool result-compression opt-out (origin #1627). `disable` true skips
+/// compression for this tool; false explicitly re-enables. Returns the saved
+/// value. Preserves enabled/description/pinned/hidden_params: only this
+/// column is touched.
+pub async fn set_disable_result_compression(
+    server_name: &str,
+    item_name: &str,
+    disable: bool,
+) -> Result<bool> {
+    sqlx::query(
+        "INSERT INTO server_tool_config (id, server_name, item_type, item_name, enabled, description, disable_result_compression)
+         VALUES (?, ?, ?, ?, 1, NULL, ?)
+         ON CONFLICT(server_name, item_type, item_name)
+         DO UPDATE SET disable_result_compression=excluded.disable_result_compression, updated_at=datetime('now')",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(server_name)
+    .bind("tool")
+    .bind(item_name)
+    .bind(if disable { 1i64 } else { 0 })
+    .execute(db::pool())
+    .await?;
+    Ok(disable)
+}
+
 /// The configured hidden names that take effect: required ones never do
 /// (origin `getEffectiveHiddenParams` parity).
 pub fn effective_hidden_params(schema: Option<&serde_json::Value>, hidden: &[String]) -> Vec<String> {
@@ -444,6 +474,8 @@ pub async fn apply_tool_filters(server_name: &str, tools: Vec<Tool>) -> Result<V
                 if let Some(h) = cfg.hidden_params.as_ref().filter(|h| !h.is_empty()) {
                     apply_hidden_params_to_tool(&mut tool, h);
                 }
+                // #1627: per-tool result-compression opt-out projection.
+                tool.disable_result_compression = cfg.disable_result_compression;
             }
             tool
         })
@@ -470,6 +502,7 @@ mod tests {
             icons: None,
             meta: None,
             hidden_params: None,
+            disable_result_compression: None,
             description_overridden: false,
         }
     }

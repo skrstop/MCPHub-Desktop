@@ -1,7 +1,7 @@
 /// Global MCP connection pool — manages live connections to all enabled servers.
 use super::{
     client::McpClient,
-    openapi_transport::{OpenApiConfig as TransportOpenApiConfig, OpenApiSecurity as TransportOpenApiSecurity, OpenapiTransport},
+    openapi_transport::{OpenApiConfig as TransportOpenApiConfig, OpenApiSecurity as TransportOpenApiSecurity, SpecSecurity, OpenapiTransport},
     rmcp_http_transport::RmcpHttpTransport,
     sse_transport::SseTransport,
 };
@@ -160,6 +160,47 @@ pub(crate) async fn build_client_for(cfg: &ServerConfig, username: &str) -> Resu
                 }
             });
 
+            // Spec-download auth (origin #1079/#1604): `type: "none"` names an
+            // anonymous document fetch; other types name a dedicated
+            // credential used only for the spec. Absent inherits the default
+            // behaviour (user headers, no `security` credentials).
+            let spec_security = openapi_cfg.spec_security.as_ref().map(|s| {
+                if s.security_type.eq_ignore_ascii_case("none") {
+                    SpecSecurity::Anonymous
+                } else {
+                    match s {
+                        crate::models::server::OpenApiSecurity { api_key: Some(ak), .. } => {
+                            SpecSecurity::Credential(TransportOpenApiSecurity::ApiKey {
+                                name: ak.name.clone(),
+                                location: ak.location.clone(),
+                                value: ak.value.clone(),
+                            })
+                        }
+                        crate::models::server::OpenApiSecurity { http: Some(h), .. } => {
+                            SpecSecurity::Credential(TransportOpenApiSecurity::Http {
+                                scheme: h.scheme.clone(),
+                                credentials: h.credentials.clone(),
+                            })
+                        }
+                        crate::models::server::OpenApiSecurity { oauth2: Some(o), .. } => {
+                            SpecSecurity::Credential(TransportOpenApiSecurity::OAuth2 {
+                                token: o.token.clone(),
+                            })
+                        }
+                        crate::models::server::OpenApiSecurity { open_id_connect: Some(oidc), .. } => {
+                            SpecSecurity::Credential(TransportOpenApiSecurity::OpenIdConnect {
+                                url: oidc.url.clone(),
+                                token: oidc.token.clone(),
+                            })
+                        }
+                        // Declared type with missing payload: treat as
+                        // anonymous rather than inheriting user headers — the
+                        // user explicitly asked for spec-only auth.
+                        _ => SpecSecurity::Anonymous,
+                    }
+                }
+            });
+
             // Build passthrough headers from the config
             let mut passthrough_headers = HashMap::new();
             for header_name in &openapi_cfg.passthrough_headers {
@@ -175,6 +216,7 @@ pub(crate) async fn build_client_for(cfg: &ServerConfig, username: &str) -> Resu
                 spec_schema: openapi_cfg.schema.clone(),
                 version: openapi_cfg.version.clone(),
                 security,
+                spec_security,
                 passthrough_headers,
                 // OAuth (v1.1.1004 §A3): inject flow/static token credentials
                 // into the default headers (user Authorization wins).

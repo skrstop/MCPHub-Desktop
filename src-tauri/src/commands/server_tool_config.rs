@@ -218,3 +218,31 @@ pub async fn update_server_tool_hidden_params(
         .map_err(|e| e.to_string())?;
     Ok(serde_json::json!({ "success": true, "hiddenParams": stored }))
 }
+
+/// Per-tool result-compression opt-out (origin #1627). `disable` true skips
+/// compression for this tool; false inherits/re-enables the global setting.
+#[tauri::command]
+pub async fn set_tool_result_compression(
+    session: State<'_, SessionState>,
+    server_name: String,
+    tool_name: String,
+    disable_result_compression: bool,
+) -> Result<serde_json::Value, String> {
+    // Write op: same admin gate as toggle/description/pin.
+    crate::commands::config::require_access(&session, "servers.tools").await?;
+    if server_name.is_empty() || tool_name.is_empty() {
+        return Err("Server name and tool name are required".to_string());
+    }
+    // The dashboard sends the bare upstream name (pool caches bare names);
+    // accept a runtime (prefixed) name too, as a direct caller may send it.
+    let prefix = format!("{server_name}{}", crate::smart_routing::meta::tool_name_separator().await);
+    let bare = tool_name.strip_prefix(&prefix).unwrap_or(&tool_name);
+    let saved = server_tool_config_service::set_disable_result_compression(
+        &server_name,
+        bare,
+        disable_result_compression,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "success": true, "disableResultCompression": saved }))
+}

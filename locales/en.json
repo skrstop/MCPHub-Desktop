@@ -314,13 +314,15 @@
       "securityUnsupportedNotice": "This spec declares {{summary}}, which MCPHub cannot represent ({{reason}}). Configure authentication manually.",
       "httpCredentialsBasicHint": "Enter user:password (encoded automatically) or pre-encoded Base64.",
       "specSecurityToggle": "Specification URL requires separate authentication",
-      "specSecurityHelp": "Enable only when the spec document itself is protected differently from the API (e.g. Basic-protected /v3/api-docs behind a Bearer-protected API). When off, the security configuration above is used for both.",
+      "specSecurityHelp": "Authentication for the OpenAPI specification download. Inherit uses the API auth behaviour; 'None' downloads the document anonymously; others name a credential used only for the document fetch.",
       "cookieSession": "Cookie Session Handling",
       "cookieSessionHelp": "Capture Set-Cookie from upstream login responses and replay them on later calls within the same downstream session. Isolated per MCP session; not persisted.",
       "statsMeasuring": "Measuring the generated tool list…",
       "statsSummary": "{{toolCount}} tools · ~{{bytes}} of definitions · ~{{tokens}} tokens",
       "statsWarning": "This tool list alone may approach or exceed common model context windows. Consider exposing fewer tools — create a group or disable individual tools on the server.",
-      "statsUnavailable": "The specification could not be measured. You can still continue; the server will validate the import when it is submitted."
+      "statsUnavailable": "The specification could not be measured. You can still continue; the server will validate the import when it is submitted.",
+      "specSecurityTitle": "Spec Download Security",
+      "specSecurityInherit": "Inherit API authentication"
     },
     "oauth": {
       "sectionTitle": "OAuth Configuration",
@@ -1458,7 +1460,10 @@
     "item": "Item {{index}}",
     "addItem": "Add {{key}} item",
     "enterKey": "Enter {{key}}",
-    "new": "New"
+    "new": "New",
+    "skipResultCompression": "Skip result compression",
+    "skipResultCompressionHelp": "Preserve the full response for this tool, bypassing the global result-compression setting.",
+    "resultCompressionSaveFailed": "Failed to update result compression setting"
   },
   "prompt": {
     "run": "Get",

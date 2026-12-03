@@ -170,6 +170,35 @@ const buildOpenApiConfig = (formData: ServerFormData): NonNullable<ServerConfig[
     };
   }
 
+  // Spec download security (origin #1079/#1604). Omitted ('') inherits API
+  // auth behaviour; explicit 'none' downloads anonymously; other types name a
+  // dedicated credential used only for the document fetch.
+  const specSecurityType = formData.openapi?.specSecurityType;
+  if (specSecurityType && formData.openapi) {
+    const oa = formData.openapi;
+    openapi.specSecurity = {
+      type: specSecurityType,
+      ...(specSecurityType === 'apiKey' && {
+        apiKey: {
+          name: oa.specApiKeyName || '',
+          in: 'header' as const,
+          value: oa.specApiKeyValue || '',
+        },
+      }),
+      ...(specSecurityType === 'http' && {
+        http: {
+          scheme: oa.specHttpScheme || 'bearer',
+          credentials: oa.specHttpCredentials || '',
+        },
+      }),
+      ...(specSecurityType === 'oauth2' && {
+        oauth2: {
+          token: oa.specOauth2Token || '',
+        },
+      }),
+    };
+  }
+
   return openapi;
 };
 

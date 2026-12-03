@@ -29,6 +29,7 @@ pub mod fts_service;
 pub mod mcpb_service;
 pub mod tool_call_guard;
 pub mod tool_policy;
+pub mod tool_result_compression;
 pub mod capability_snapshot_service;
 pub mod decision_service;
 pub mod tool_i18n;

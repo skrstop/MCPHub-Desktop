@@ -325,6 +325,8 @@
 | 2026-12-01 | **P3-6 个人上游 OAuth 完成（用户裁定：实施）**：DB v51（oauth_upstream_tokens 加 username 维度，存量回填 admin=全局授权）；oauth_upstream 全链按用户（stores/flows/has_credentials/status_of/disconnect/resolve_authorization_header 的 _for 变体）；`mcp/principal_pool.rs` 按 (username, server) 键控隔离客户端（复用 session_pool 模式，仅「非 admin + 有本人授权」路由，admin/免登录/无授权走共享池=现状）；路由接入 bridge tools/call + 3 个 REST 调用点；命令 personal_oauth_connect/status/disconnect；ServerCard「连接我的账号/断开我的授权」菜单（非 admin 登录用户 + OAuth 远程服务器）；级联清理（服务器断开/删除、用户删除）；六语言；Rust 574 + 前端 2197 全过 |
 | 2026-12-01 | **收尾文档**：changelog 补 P4-1/P4-2/3/4 条目；AGENTS.md §4.4 增「多用户体系镜像 P1–P5 收口」条目；§0 功能总表状态标记刷新为已实施 |
 | 2026-12-02 | **P6 技能归属与分享完成（origin #1608 镜像）**：DB v52（skills 加 owner/visibility/shared_with_users/shared_with_user_groups，users 加 allow_user_skill_import）；skill_service 全 SELECT/构造扩展 + skill_ownership helper + update_skill_sharing（owner-or-admin 守卫）+ cascade_remove_skill_share；data_scope.skill_visible/can_edit_skill 谓词；命令门控（import 需 allow_user_skill_import、delete owner 守卫、list/search/get 归属过滤、update_skill_sharing 命令注册）；用户删除级联移出技能分享；前端 SharingEditor（ViewDialog 内可见性+分享编辑，admin/owner 可见）+ EditUserForm「允许导入技能」开关 + tauriClient/skillService 映射；六语言；Rust 575 + tsc 0 错 + 前端 2197 全过 |
+| 2026-12-03 | **origin 增量核查第三轮（17 commit）**：feat/fix 5 个（#1620 staging 契约提示→不镜像、#1643 group 路由 builtin 暴露→先核查再裁定、#1645 BASE_PATH 只读→不镜像、#1631 cache hints 容错→随 recovery 域核查、#1628 per-user allowStdioInstall→建议评估）；chore/docs 12 个→不镜像。无阻塞项 |
+| 2026-12-03 | **三项镜像实施完成（用户裁定：#1627 完整移植 + #1600 + #1604）**：**#1627**——DB v53（server_tool_config.disable_result_compression，NULL=继承）；压缩引擎 `services/tool_result_compression.rs`（五策略 auto/json/log/search/diff/text 完整移植 + minTokens/maxOutputTokens + 标记行 + 活动日志记原始输出）；tools/call 三链路接入（隔离/主体隔离/共享池，日志后返回前）；`set_tool_result_compression` 命令 + tauriClient 路由 + ToolCard「跳过结果压缩」开关 + apply_tool_filters 投影；设置卡接通真实引擎。**#1600**——`mcp/mcp_apps.rs`（常量 + 双字段 insert + has_mcp_apps_capability 检测，3 测试）；rmcp_bridge get_info 广告 ui 扩展（extensions+experimental）；BridgeClientHandler（http+stdio）双字段声明；tools/list 工具 _meta 透传。**#1604**——OpenApiConfig.specSecurity（模型+传输+pool 转换，None=匿名/专用凭据覆盖用户头）；fetch_spec 三语义；ServerForm「规范下载鉴权」选择器 + 凭据子表单 + payload 贯通。六语言；Rust 596 + tsc 0 错 + 前端 2198 全过；AGENTS.md §4.4 基线推进 e54aad8c |
 
 ## 7. 已修复的前置 bug（本轮，2026-11-29）
 - 设置分区非 admin 不显示（内层旧权限模型）→ 旧 key→权限点映射。
@@ -350,3 +352,18 @@
 | 3 | 49c58e81 #1626 | OIDC logout redirect 可配置（fix，Better Auth 域） | 桌面无 Better Auth/SSO | 🚫 不镜像（既定裁定） |
 
 > **附带发现（2026-12-02）**：桌面 `toolResultCompression` 配置自始为前端占位（SettingsContext 持有 + 设置分区渲染，但 src-tauri 无任何读取/消费点）。上游的压缩是真实生效的（toolResultCompressionService 在工具调用链上拦截）。后续若镜像 #1627 或压缩本体，需先核实桌面该功能的产品意图。
+
+### 2026-12-03 origin 增量核查第三轮（49c58e81 → origin/main，17 commit）✅
+
+| # | commit | 内容 | 桌面现状 | 裁定 |
+|---|---|---|---|---|
+| 1 | e54aad8c #1620 | feat(staging)：staged 工具标注 mcpfile 契约提示（fileStaging/toolHints.ts，staging 域） | 桌面无 file staging 域 | 🚫 不镜像（既定裁定：staging 域，#1618 同批） |
+| 2 | 730ed003 #1643 | feat(groups)：内置 prompts/resources 绑定到 MCP group 路由（BuiltinPromptDao/BuiltinResourceDao 扩展 + GroupBuiltinPublication UI + publicationGroup.ts） | 桌面 group 已有 tool/prompt/resource 选择（ServerToolConfig prompts/resources "all" 或列表），需核查 group 路由是否真正暴露 builtin prompts/resources | ⚖️ 后续评估（MIRROR-LATER）——桌面已有配置面，先核查 MCP group 路由的 prompts/resources 实际暴露链路再裁定 |
+| 3 | 0bfcb172 #1645 | fix(auth)：BASE_PATH 设置时允许只读 tool calls（middlewares/auth.ts 3 行） | 桌面无 BASE_PATH 部署形态（本机应用） | 🚫 不镜像（部署域，桌面无反向代理场景） |
+| 4 | 9da403a9 #1631 | fix：容忍省略的 2026-07-28 cache hints + 隔离 secondary discovery 错误（legacyMcpClient.ts 新建 132 行 + mcpService.ts） | 桌面 recovery.rs backoff 域已有（第一轮 #1602 已等价）；cache hints 容错需核查桌面 client.rs 是否已容忍 | ⚖️ 后续评估——先核查桌面 mcp/client.rs 对省略 cache hints 的容忍度，缺则随 recovery 域补齐（未实施） |
+| 5 | 9f06a360 #1628 | feat(auth)：per-user allowStdioInstall 权限与 admin 解耦（users.allow_stdio_install + servers.requires_stdio_owner_grant + 用户表单开关 + serverPermissions.ts） | 桌面权限树已有细粒度权限点；stdio 安装门控需核查是否已有对应权限点/归属守卫 | ⚖️ 后续评估——桌面「权限点 × 归属两层」模型的直接延伸；工作量小-中（未实施；注意 DB v53 已被 #1627 占用，实施时顺延 v54） |
+| 6-14 | 669fa763 #1644 等 9 个 | chore(deps)：dependabot 依赖/CI action 版本维护 | — | 🚫 不镜像（依赖维护域） |
+
+> **第三轮小结**：17 commit 中 feat/fix 5 个（#1620/#1643/#1645/#1631/#1628）、chore/docs 12 个。桌面相关域：stdio 安装权限（#1628，建议随 P6 后续批次评估）、group 路由 builtin 暴露（#1643，先核查再裁定）、cache hints 容错（#1631，随 recovery 域核查）。无阻塞项。
+>
+> **2026-12-03 实施（用户裁定三项全做）**：#1627 **完整移植落地**（压缩引擎五策略 + DB v53 per-tool 豁免 + tools/call 三链路 + ToolCard 开关 + 设置卡接通，前置「压缩本体」随本轮补齐，第二轮 MIRROR-LATER 裁定撤销）；#1600 **落地**（mcp_apps 模块双字段广告 + 桥接客户端双字段声明 + 工具 _meta 透传，第二轮「无 MCP Apps UI 域」裁定撤销——桥接透传语义下广告有价值）；#1604 **落地**（specSecurity 缺省继承/none 匿名/专用凭据 + 表单选择器，第二轮「无对外 spec 下载端点」裁定撤销——规范抓取侧鉴权配置有价值）。Rust 596 + tsc 0 错 + 前端 2198 全过。#1643/#1631/#1628 仍为后续评估（未实施）。

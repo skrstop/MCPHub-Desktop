@@ -4936,6 +4936,7 @@ mod openapi_tests {
     fn coerce_query_args_converts_schema_types() {
         let tool = Tool {
             hidden_params: None,
+            disable_result_compression: None,
             name: "t".to_string(),
             description: None,
             input_schema: json!({
@@ -5041,6 +5042,7 @@ mod openapi_tests {
     fn spec_shape_routes_simple_tools_to_get_and_complex_to_post() {
         let mk = |schema: serde_json::Value| Tool {
             hidden_params: None,
+            disable_result_compression: None,
             name: "echo".to_string(),
             description: None,
             input_schema: schema,
@@ -5085,6 +5087,7 @@ mod openapi_tests {
     fn spec_operation_ids_are_unique_across_servers() {
         let mk_tool = |name: &str| Tool {
             hidden_params: None,
+            disable_result_compression: None,
             name: name.to_string(),
             description: None,
             input_schema: json!({"type": "object", "properties": {"q": {"type": "number"}}}),

@@ -897,6 +897,7 @@ mod tests {
             icons: None,
             meta: None,
             hidden_params: None,
+            disable_result_compression: None,
             description_overridden: false,
         };
         let kept = policy.filter_tools("srv", vec![mk("ok"), mk("no")], "-");

@@ -25,10 +25,25 @@ pub struct OpenApiConfig {
     pub version: String,
     /// Security configuration
     pub security: Option<OpenApiSecurity>,
+    /// Authentication for the spec document download (origin #1079/#1604).
+    /// `None` inherits the default behaviour (user headers attached, no
+    /// `security` credentials). `Some(Anonymous)` downloads with no
+    /// credentials and no static headers. `Some(Credential)` names a
+    /// dedicated credential applied only to the document fetch.
+    pub spec_security: Option<SpecSecurity>,
     /// Headers to pass through to the API
     pub passthrough_headers: HashMap<String, String>,
     /// Extra headers configured for this server
     pub headers: HashMap<String, String>,
+}
+
+/// Spec-download authentication (origin #1079/#1604).
+#[derive(Debug, Clone)]
+pub enum SpecSecurity {
+    /// Fetch the document anonymously: no credentials, no static headers.
+    Anonymous,
+    /// Dedicated credential applied only to the spec fetch.
+    Credential(OpenApiSecurity),
 }
 
 #[derive(Debug, Clone)]
@@ -153,10 +168,26 @@ impl OpenapiTransport {
                 .map_err(|e| anyhow::anyhow!("UNSAFE_URL: spec-fetch client build failed: {e}"))?;
             let mut req = client.get(url);
 
-            // Add any configured headers (values redacted: they routinely
-            // carry Authorization/apiKey and app_logger persists info/debug
-            // lines into the log database)
-            for (k, v) in &self.config.headers {
+            // Spec-fetch headers per `specSecurity` (origin #1079/#1604):
+            // absent → user static headers (inherit); `none` → anonymous (no
+            // credentials, no static headers); dedicated credential → user
+            // headers plus the named credential applied only to this fetch.
+            let spec_headers: Vec<(String, String)> = match &self.config.spec_security {
+                Some(SpecSecurity::Anonymous) => {
+                    log::info!(
+                        "[{}] specSecurity=none: fetching spec anonymously (no credentials, no static headers)",
+                        self.server_name
+                    );
+                    Vec::new()
+                }
+                Some(SpecSecurity::Credential(sec)) => {
+                    let mut headers = self.config.headers.clone();
+                    Self::apply_spec_credential(&mut headers, sec, self.server_name.as_str())?;
+                    headers.into_iter().collect()
+                }
+                None => self.config.headers.clone().into_iter().collect(),
+            };
+            for (k, v) in &spec_headers {
                 // Validate name/value: RequestBuilder::header PANICS on invalid
                 // HeaderName/HeaderValue (non-ASCII, control chars) — a bad
                 // user config would crash the connect path. Same guard as
@@ -248,6 +279,61 @@ impl OpenapiTransport {
     /// mismatch) and `config.security` was dead config (logged, never used).
     /// Query/cookie-placed apiKey cannot ride default headers; those fall back
     /// to whatever the spec's security schemes define.
+    /// Apply a dedicated spec-download credential to the header map (origin
+    /// #1079/#1604): the named credential is used ONLY for the document
+    /// fetch — API-call credentials (`security`) never mix into it. A
+    /// credential carrying Authorization overwrites the user header, matching
+    /// "the spec endpoint authenticates differently from the API".
+    fn apply_spec_credential(
+        headers: &mut HashMap<String, String>,
+        sec: &OpenApiSecurity,
+        server_name: &str,
+    ) -> anyhow::Result<()> {
+        // Malformed fallback (pool.rs parity): all-empty fields mean "no
+        // usable credential" — skip instead of emitting empty header values.
+        let malformed = match sec {
+            OpenApiSecurity::ApiKey { name, value, .. } => name.is_empty() && value.is_empty(),
+            OpenApiSecurity::Http { credentials, .. } => credentials.is_empty(),
+            OpenApiSecurity::OAuth2 { token } => token.is_empty(),
+            OpenApiSecurity::OpenIdConnect { token, .. } => token.is_empty(),
+        };
+        if malformed {
+            log::warn!(
+                "[{}] specSecurity malformed (missing payload); skipping spec auth headers",
+                server_name
+            );
+            return Ok(());
+        }
+        match sec {
+            OpenApiSecurity::ApiKey { name, location, value } => {
+                if location.eq_ignore_ascii_case("header") {
+                    headers.insert(name.clone(), value.clone());
+                } else {
+                    return Err(anyhow!(
+                        "server '{}': specSecurity apiKey location '{}' is not supported (only 'header')",
+                        server_name,
+                        location
+                    ));
+                }
+            }
+            OpenApiSecurity::Http { scheme, credentials } => {
+                let v = if scheme.eq_ignore_ascii_case("basic") {
+                    format!("Basic {}", credentials)
+                } else {
+                    format!("Bearer {}", credentials)
+                };
+                headers.insert("Authorization".to_string(), v);
+            }
+            OpenApiSecurity::OAuth2 { token } => {
+                headers.insert("Authorization".to_string(), format!("Bearer {}", token));
+            }
+            OpenApiSecurity::OpenIdConnect { token, .. } => {
+                headers.insert("Authorization".to_string(), format!("Bearer {}", token));
+            }
+        }
+        Ok(())
+    }
+
     fn build_default_headers(&self) -> anyhow::Result<reqwest::header::HeaderMap> {
         let mut map = reqwest::header::HeaderMap::new();
         let mut insert = |name: &str, value: &str| {
@@ -548,6 +634,7 @@ impl McpTransport for OpenapiTransport {
                 let input_schema = crate::services::openapi_schema::from_openapi_schema(&input_schema);
                 Tool {
                     hidden_params: None,
+            disable_result_compression: None,
                     name: t.name.into_owned(),
                     description,
                     input_schema,
@@ -700,5 +787,128 @@ mod tests {
         });
         let url = OpenapiTransport::extract_base_url(&spec, None).expect("should resolve");
         assert_eq!(url.as_str(), "https://api.example.com/v3");
+    }
+
+    // ── specSecurity (origin #1079/#1604) ──────────────────────────────────
+
+    fn spec_headers(config: OpenApiConfig) -> Vec<(String, String)> {
+        // Mirrors the fetch_spec header selection: absent → user headers;
+        // Anonymous → none; Credential → user headers + named credential.
+        match &config.spec_security {
+            Some(SpecSecurity::Anonymous) => Vec::new(),
+            Some(SpecSecurity::Credential(sec)) => {
+                let mut headers = config.headers.clone();
+                OpenapiTransport::apply_spec_credential(&mut headers, sec, "test").unwrap();
+                headers.into_iter().collect()
+            }
+            None => config.headers.clone().into_iter().collect(),
+        }
+    }
+
+    #[test]
+    fn spec_security_absent_inherits_user_headers() {
+        let config = OpenApiConfig {
+            spec_url: None,
+            spec_schema: None,
+            version: "3.1.0".into(),
+            security: None,
+            spec_security: None,
+            passthrough_headers: HashMap::new(),
+            headers: [("X-Custom".to_string(), "v".to_string())].into_iter().collect(),
+        };
+        let headers = spec_headers(config);
+        assert!(headers.contains(&("X-Custom".to_string(), "v".to_string())));
+    }
+
+    #[test]
+    fn spec_security_none_downloads_anonymously() {
+        let config = OpenApiConfig {
+            spec_url: None,
+            spec_schema: None,
+            version: "3.1.0".into(),
+            security: None,
+            spec_security: Some(SpecSecurity::Anonymous),
+            passthrough_headers: HashMap::new(),
+            headers: [("Authorization".to_string(), "Bearer x".to_string())].into_iter().collect(),
+        };
+        assert!(spec_headers(config).is_empty());
+    }
+
+    #[test]
+    fn spec_security_credential_applies_only_to_spec_fetch() {
+        let config = OpenApiConfig {
+            spec_url: None,
+            spec_schema: None,
+            version: "3.1.0".into(),
+            security: None,
+            spec_security: Some(SpecSecurity::Credential(OpenApiSecurity::Http {
+                scheme: "basic".into(),
+                credentials: "dXNlcjpwYXNz".into(),
+            })),
+            passthrough_headers: HashMap::new(),
+            headers: [("X-Custom".to_string(), "v".to_string())].into_iter().collect(),
+        };
+        let headers = spec_headers(config);
+        assert!(headers.contains(&("X-Custom".to_string(), "v".to_string())));
+        let auth = headers
+            .iter()
+            .find(|(k, _)| k == "Authorization")
+            .map(|(_, v)| v.clone())
+            .expect("spec credential applied");
+        assert!(auth.starts_with("Basic "));
+    }
+
+    #[test]
+    fn spec_security_credential_overwrites_user_authorization() {
+        let config = OpenApiConfig {
+            spec_url: None,
+            spec_schema: None,
+            version: "3.1.0".into(),
+            security: None,
+            spec_security: Some(SpecSecurity::Credential(OpenApiSecurity::OAuth2 {
+                token: "spec-token".into(),
+            })),
+            passthrough_headers: HashMap::new(),
+            headers: [("Authorization".to_string(), "Bearer api-token".to_string())]
+                .into_iter()
+                .collect(),
+        };
+        let headers = spec_headers(config);
+        let auth = headers
+            .iter()
+            .find(|(k, _)| k == "Authorization")
+            .map(|(_, v)| v.clone())
+            .expect("authorization present");
+        assert!(auth.ends_with("spec-token"));
+    }
+
+    #[test]
+    fn spec_security_malformed_credential_skips_headers() {
+        let mut headers = HashMap::new();
+        headers.insert("X-Custom".to_string(), "v".to_string());
+        OpenapiTransport::apply_spec_credential(
+            &mut headers,
+            &OpenApiSecurity::Http { scheme: "bearer".into(), credentials: String::new() },
+            "test",
+        )
+        .unwrap();
+        // Malformed (empty payload) → no auth header added, user headers kept.
+        assert!(!headers.contains_key("Authorization"));
+        assert!(headers.contains_key("X-Custom"));
+    }
+
+    #[test]
+    fn spec_security_api_key_query_location_rejected() {
+        let mut headers = HashMap::new();
+        let err = OpenapiTransport::apply_spec_credential(
+            &mut headers,
+            &OpenApiSecurity::ApiKey {
+                name: "api_key".into(),
+                location: "query".into(),
+                value: "v".into(),
+            },
+            "test",
+        );
+        assert!(err.is_err());
     }
 }

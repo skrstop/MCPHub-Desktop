@@ -17,6 +17,7 @@ import {
   updateToolDescription,
   resetToolDescription,
   updateToolHiddenParams,
+  updateToolResultCompression,
 } from '@/services/toolService';
 import { useSettingsData } from '@/hooks/useSettingsData';
 import { useToast } from '@/contexts/ToastContext';
@@ -78,6 +79,10 @@ const ToolCard = ({ tool, server, isNew = false, readOnly = false, onToggle, onD
   const [copiedToolName, setCopiedToolName] = useState(false);
   const [hiddenParams, setHiddenParams] = useState<string[]>(tool.hiddenParams || []);
   const [isSavingHiddenParams, setIsSavingHiddenParams] = useState(false);
+  const [skipCompression, setSkipCompression] = useState(
+    tool.disableResultCompression === true,
+  );
+  const [isSavingCompression, setIsSavingCompression] = useState(false);
 
   // Focus the input when editing mode is activated
   useEffect(() => {
@@ -104,6 +109,25 @@ const ToolCard = ({ tool, server, isNew = false, readOnly = false, onToggle, onD
   useEffect(() => {
     setHiddenParams(tool.hiddenParams || []);
   }, [tool.hiddenParams]);
+
+  useEffect(() => {
+    setSkipCompression(tool.disableResultCompression === true);
+  }, [server, tool.name, tool.disableResultCompression]);
+
+  const handleCompressionChange = async (disabled: boolean) => {
+    if (readOnly) return;
+    setIsSavingCompression(true);
+    try {
+      const result = await updateToolResultCompression(server, tool.name, disabled);
+      if (result.success) {
+        setSkipCompression(disabled);
+      } else {
+        showToast(result.error || t('tool.resultCompressionSaveFailed'), 'error');
+      }
+    } finally {
+      setIsSavingCompression(false);
+    }
+  };
 
   const schemaProperties = Object.keys(tool.inputSchema?.properties || {});
   const requiredParams: string[] = Array.isArray(tool.inputSchema?.required)
@@ -519,6 +543,25 @@ const ToolCard = ({ tool, server, isNew = false, readOnly = false, onToggle, onD
                 })}
               </div>
             </div>
+          )}
+
+          {/* Result Compression Opt-out (origin #1627) */}
+          {!showRunForm && (
+            <label
+              style={{
+                display: 'flex', alignItems: 'center', gap: 8, cursor: readOnly ? 'default' : 'pointer',
+                fontSize: 12.5, color: 'var(--hub-ink-2)',
+              }}
+              title={t('tool.skipResultCompressionHelp')}
+            >
+              <input
+                type="checkbox"
+                checked={skipCompression}
+                disabled={readOnly || isSavingCompression}
+                onChange={(e) => handleCompressionChange(e.target.checked)}
+              />
+              {t('tool.skipResultCompression')}
+            </label>
           )}
 
           {/* Schema Display */}

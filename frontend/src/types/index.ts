@@ -135,6 +135,9 @@ export interface Tool {
   defaultDescription?: string;
   hasDescriptionOverride?: boolean;
   hiddenParams?: string[];
+  /// Per-tool result-compression opt-out (origin #1627): true skips
+  /// compression for this tool; absent inherits the global setting.
+  disableResultCompression?: boolean;
   inputSchema: ToolInputSchema;
   annotations?: Record<string, unknown>;
   _meta?: Record<string, unknown>;
@@ -772,6 +775,10 @@ export interface ServerConfig {
     schema?: Record<string, any>; // Complete OpenAPI JSON schema
     version?: string; // OpenAPI version (default: '3.1.0')
     security?: OpenAPISecurityConfig; // Security configuration for API calls
+    // Authentication for the specification download (origin #1079/#1604).
+    // Omission inherits API auth behaviour. Explicit `none` skips credentials
+    // and static headers. OAuth2/OpenID Connect require a pre-obtained token.
+    specSecurity?: OpenAPISecurityConfig;
     passthroughHeaders?: string[]; // Header names to pass through from tool call requests to upstream OpenAPI endpoints
   };
 }
@@ -954,6 +961,14 @@ export interface ServerFormData {
     openIdConnectClientId?: string;
     openIdConnectClientSecret?: string;
     openIdConnectToken?: string;
+    // Spec download security (origin #1079/#1604): '' inherits API auth,
+    // 'none' downloads anonymously, others name a dedicated credential.
+    specSecurityType?: '' | 'none' | 'apiKey' | 'http' | 'oauth2';
+    specApiKeyName?: string;
+    specApiKeyValue?: string;
+    specHttpScheme?: 'basic' | 'bearer';
+    specHttpCredentials?: string;
+    specOauth2Token?: string;
     // Passthrough headers
     passthroughHeaders?: string; // Comma-separated list of header names
   };

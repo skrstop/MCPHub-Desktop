@@ -1,5 +1,6 @@
 pub mod client;
 pub mod elicitation;
+pub mod mcp_apps;
 pub mod stdio_transport;
 pub mod rmcp_stdio_transport;
 pub mod sse_transport;

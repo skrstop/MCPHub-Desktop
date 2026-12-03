@@ -267,7 +267,7 @@
       "httpCredentials": "Credenciales",
       "httpCredentialsBasicHint": "Introduce usuario:contraseña (se codifica automáticamente) o Base64 precodificado.",
       "specSecurityToggle": "La URL de la especificación requiere autenticación independiente",
-      "specSecurityHelp": "Habilítalo solo cuando el propio documento de la especificación esté protegido de forma distinta a la API (p. ej., /v3/api-docs protegido con Basic detrás de una API protegida con Bearer). Si está desactivado, la configuración de seguridad anterior se usa para ambos.",
+      "specSecurityHelp": "Autenticación para la descarga de la especificación OpenAPI. Heredar usa el comportamiento de autenticación de la API; 'Ninguna' descarga el documento de forma anónima; los demás tipos designan una credencial usada solo para la descarga del documento.",
       "httpSchemeBasic": "Basic",
       "httpSchemeBearer": "Bearer",
       "httpSchemeDigest": "Digest",
@@ -286,7 +286,9 @@
       "statsMeasuring": "Midiendo la lista de herramientas generada…",
       "statsSummary": "{{toolCount}} herramientas · ~{{bytes}} de definiciones · ~{{tokens}} tokens",
       "statsWarning": "Esta lista de herramientas por sí sola puede acercarse o superar las ventanas de contexto habituales de los modelos. Considera exponer menos herramientas: crea un grupo o deshabilita herramientas individuales en el servidor.",
-      "statsUnavailable": "No se ha podido medir la especificación. Puedes continuar; el servidor validará la importación al enviarla."
+      "statsUnavailable": "No se ha podido medir la especificación. Puedes continuar; el servidor validará la importación al enviarla.",
+      "specSecurityTitle": "Seguridad de descarga de especificación",
+      "specSecurityInherit": "Heredar autenticación de la API"
     },
     "oauth": {
       "sectionTitle": "Configuración de OAuth",
@@ -1497,7 +1499,10 @@
     "item": "Elemento {{index}}",
     "addItem": "Añadir elemento {{key}}",
     "enterKey": "Introduce {{key}}",
-    "new": "Nueva"
+    "new": "Nueva",
+    "skipResultCompression": "Omitir compresión de resultados",
+    "skipResultCompressionHelp": "Conservar la respuesta completa de esta herramienta, omitiendo el ajuste global de compresión.",
+    "resultCompressionSaveFailed": "No se pudo actualizar el ajuste de compresión de resultados"
   },
   "prompt": {
     "run": "Obtener",
