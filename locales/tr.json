@@ -2145,7 +2145,8 @@
     "adminRenameLocked": "Sistem rezerve hesabı (yeniden adlandırma kapalı)",
     "suspendUntilPrompt": "Askıya alma süresi: gün (ör. 7) veya bitiş tarihi (ör. 2026-12-31), boş = süresiz",
     "suspendUntilInvalid": "Geçersiz askıya alma süresi/tarihi",
-    "allowSkillImport": "Becerileri paylaşılan kitaplığa içe aktarmaya izin ver"
+    "allowSkillImport": "Becerileri paylaşılan kitaplığa içe aktarmaya izin ver",
+    "allowStdioInstall": "stdio sunucuları yüklemeye izin ver"
   },
   "api": {
     "errors": {

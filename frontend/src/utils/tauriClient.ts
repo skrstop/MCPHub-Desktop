@@ -450,6 +450,7 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
         newUsername: b?.newUsername,
         userGroups: b?.userGroups,
         allowUserSkillImport: b?.allowUserSkillImport,
+        allowStdioInstall: b?.allowStdioInstall,
       },
     };
   }

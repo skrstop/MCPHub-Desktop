@@ -2511,6 +2511,7 @@ pub async fn builtin_server_info() -> Option<crate::models::server::ServerInfo> 
         visibility: "private".to_string(),
         shared_with_users: None,
         shared_with_user_groups: None,
+            requires_stdio_owner_grant: None,
         },
         status: ServerStatus {
             name: BUILTIN_SERVER_NAME.to_string(),

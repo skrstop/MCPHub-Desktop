@@ -289,6 +289,27 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
     // the lock — otherwise reclaim_stalled's 600s budget could expire during
     // the wait and fire a duplicate attempt that tears down this connection.
     super::recovery::touch_claim(&name).await;
+    // 上游 #1628：stdio 服务器运行时资格——owner 失去 allow_stdio_install 后
+    // 即时阻断启动（撤销授权断开既有连接的路径也经由本函数）。
+    if let Err(e) = crate::services::server_service::stdio_runtime_eligible(cfg).await {
+        let msg = format!("[{}] {}", name, e);
+        log::warn!("{}", msg);
+        app_logger::log_to_db("warn", &msg);
+        let status = ServerStatus {
+            name: name.clone(),
+            connected: false,
+            starting: false,
+            start_on_demand: cfg.start_on_demand.unwrap_or(false),
+            tool_count: 0,
+            error: Some(e.to_string()),
+            last_connected: None,
+            server_version: None,
+            protocol_version: None,
+        };
+        let mut map = pool().write().await;
+        map.insert(name.clone(), PoolEntry { client: None, status: status.clone(), tools: vec![], per_session_client, start_on_demand: cfg.start_on_demand.unwrap_or(false), is_remote });
+        return status;
+    }
     {
         let map = pool().read().await;
         if let Some(entry) = map.get(&name) {

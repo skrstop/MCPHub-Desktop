@@ -145,6 +145,24 @@ const AddUserForm = ({ onAdd, onCancel }: AddUserFormProps) => {
                 {t('users.adminRole')}
               </label>
             </div>
+
+            <div className="flex items-center pt-2">
+              <input
+                type="checkbox"
+                id="allowStdioInstall"
+                name="allowStdioInstall"
+                checked={formData.allowStdioInstall ?? false}
+                onChange={handleInputChange}
+                className="h-5 w-5 text-blue-600 focus:ring-blue-500 border-gray-300 rounded transition-colors duration-200"
+                disabled={isSubmitting || formData.isAdmin}
+              />
+              <label
+                htmlFor="allowStdioInstall"
+                className="ml-3 block text-sm font-medium text-gray-700 cursor-pointer select-none"
+              >
+                {t('users.allowStdioInstall')}
+              </label>
+            </div>
           </div>
 
           <div className="flex justify-end space-x-2 mt-6">

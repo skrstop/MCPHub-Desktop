@@ -1034,6 +1034,8 @@ export interface User {
   suspendedUntil?: string | null;
   /** 权限点勾选数组。 */
   permissions?: string[];
+  /** 上游 #1628：允许非 admin 安装 stdio 服务器。 */
+  allowStdioInstall?: boolean;
 }
 
 export interface UserFormData {
@@ -1043,6 +1045,8 @@ export interface UserFormData {
   email?: string;
   /** 权限点勾选数组；管理员忽略。 */
   permissions?: string[];
+  /** 上游 #1628：允许非 admin 安装 stdio 服务器。 */
+  allowStdioInstall?: boolean;
 }
 
 export interface UserUpdateData {
@@ -1055,6 +1059,8 @@ export interface UserUpdateData {
   permissions?: string[];
   /** P6 (origin #1608): allow importing skills into the shared library. */
   allowUserSkillImport?: boolean;
+  /** 上游 #1628：允许非 admin 安装 stdio 服务器。 */
+  allowStdioInstall?: boolean;
 }
 
 export interface UserStats {

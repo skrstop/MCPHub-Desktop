@@ -9,7 +9,7 @@ use anyhow::{anyhow, Result};
 use sqlx::{Row, SqlitePool};
 
 /// Current target schema version — bump this when adding new migrations.
-pub const TARGET_VERSION: i64 = 53;
+pub const TARGET_VERSION: i64 = 54;
 
 /// Check whether any migration is pending (schema version below target).
 /// Used by the pre-migration backup step in `db::initialize`.
@@ -296,6 +296,7 @@ async fn apply_migration(pool: &SqlitePool, version: i64) -> Result<()> {
         51 => migrate_v51(pool).await,
         52 => migrate_v52(pool).await,
         53 => migrate_v53(pool).await,
+        54 => migrate_v54(pool).await,
         _ => Err(anyhow!("Unknown migration version: {}", version)),
     }
 }
@@ -903,6 +904,42 @@ async fn migrate_v53(pool: &SqlitePool) -> Result<()> {
             .await?;
     }
     log::info!("[db] migration v53: server_tool_config.disable_result_compression");
+    Ok(())
+}
+
+/// v53 → v54 (origin #1628 parity): per-user stdio install permission.
+/// `users.allow_stdio_install` (default false) grants a non-admin the right
+/// to create/edit/import their own stdio servers; `servers.requires_stdio_
+/// owner_grant` is set by the hub when a non-admin saves a stdio config —
+/// the server stays startable only while its owner holds the grant (or is
+/// admin). Admin-saved configs keep 0 (runtime eligibility retained).
+async fn migrate_v54(pool: &SqlitePool) -> Result<()> {
+    let user_cols: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('users')")
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .map(|v: String| v)
+        .collect();
+    if !user_cols.iter().any(|x| x == "allow_stdio_install") {
+        sqlx::query("ALTER TABLE users ADD COLUMN allow_stdio_install INTEGER NOT NULL DEFAULT 0")
+            .execute(pool)
+            .await?;
+    }
+    let server_cols: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM pragma_table_info('servers')")
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .map(|v: String| v)
+            .collect();
+    if !server_cols.iter().any(|x| x == "requires_stdio_owner_grant") {
+        sqlx::query(
+            "ALTER TABLE servers ADD COLUMN requires_stdio_owner_grant INTEGER NOT NULL DEFAULT 0",
+        )
+        .execute(pool)
+        .await?;
+    }
+    log::info!("[db] migration v54: users.allow_stdio_install + servers.requires_stdio_owner_grant");
     Ok(())
 }
 

@@ -5,7 +5,7 @@ import { useServerContext } from '../contexts/ServerContext';
 import TagInput from './ui/TagInput';
 import { getServerTagOptions, normalizeTags } from '../utils/serverTags';
 import { X } from 'lucide-react';
-import { Server, EnvVar, ServerFormData } from '@/types';
+import { Server, EnvVar, ServerFormData, User } from '@/types';
 import { buildServerPayload } from '../utils/serverFormPayload';
 import { getInitialMetadataLinks } from '../utils/serverMetadataLinks';
 import { isTauri } from '../utils/tauriClient';
@@ -531,7 +531,11 @@ const ServerForm = ({
             <ServerTypeSelector
               value={serverType}
               onChange={(nextType) => updateServerType(nextType)}
-              isAdmin={!!auth.user?.isAdmin}
+              // 上游 #1628：stdio 安装资格 = admin 或持有 allowStdioInstall。
+              isAdmin={
+                !!auth.user?.isAdmin ||
+                !!(auth.user as User | null)?.allowStdioInstall
+              }
             />
           </div>
 

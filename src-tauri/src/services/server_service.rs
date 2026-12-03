@@ -238,8 +238,58 @@ fn validate_metadata_links(cfg: &ServerConfig) -> Result<()> {
     Ok(())
 }
 
-pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {
-    // The name "RAG" is reserved for the builtin RAG server (see
+/// 上游 #1628：stdio 形配置判定（显式 stdio 类型、command/args、或无远程目标）。
+pub fn is_stdio_shaped(cfg: &ServerConfig) -> bool {
+    cfg.server_type == ServerType::Stdio
+        || cfg.command.is_some()
+        || cfg.args.as_ref().is_some_and(|a| !a.is_empty())
+        || (cfg.url.is_none()
+            && cfg
+                .openapi
+                .as_ref()
+                .map(|o| o.url.is_none() && o.schema.is_none())
+                .unwrap_or(true))
+}
+
+/// 上游 #1628：始终 admin 专属的配置项（per-user stdio 权限永不授予）。
+pub fn has_admin_only_options(cfg: &ServerConfig) -> bool {
+    cfg.passthrough_headers
+        .as_ref()
+        .is_some_and(|h| !h.is_empty())
+        || cfg
+            .openapi
+            .as_ref()
+            .is_some_and(|o| !o.passthrough_headers.is_empty())
+        || cfg
+            .oauth
+            .as_ref()
+            .is_some_and(|o| o.allow_insecure_token_endpoint == Some(true))
+}
+
+/// 上游 #1628：stdio 服务器的运行时资格——owner 仍持有 allow_stdio_install
+/// （或 owner 是 admin）才可启动。权限撤销即时生效：失权后该服务器断开且
+/// 不可再启动，直至重新授权。非 stdio / 未置位标记的配置恒合格。
+pub async fn stdio_runtime_eligible(cfg: &ServerConfig) -> Result<()> {
+    if cfg.server_type != ServerType::Stdio || !cfg.requires_stdio_owner_grant.unwrap_or(false) {
+        return Ok(());
+    }
+    let owner = cfg.owner.as_deref().unwrap_or("admin");
+    let eligible = match crate::services::user_service::find_by_username(owner).await? {
+        Some(u) => u.role == crate::models::user::UserRole::Admin || u.allow_stdio_install,
+        None => false,
+    };
+    if eligible {
+        Ok(())
+    } else {
+        Err(anyhow!(
+            "stdio server '{}' is blocked: owner '{}' no longer holds the stdio install permission",
+            cfg.name,
+            owner
+        ))
+    }
+}
+
+pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {    // The name "RAG" is reserved for the builtin RAG server (see
     // rag::service::BUILTIN_SERVER_NAME). Reject custom servers using it so a
     // group referencing "RAG" always means the builtin, never a custom server.
     if cfg.name.eq_ignore_ascii_case(crate::rag::service::BUILTIN_SERVER_NAME) {
@@ -286,8 +336,8 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {
 
     let mut tx = db::pool().begin().await?;
     sqlx::query(
-        "INSERT INTO servers (id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO servers (id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&cfg.name)
@@ -317,6 +367,7 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {
     .bind(&visibility)
     .bind(shared_users_json.as_deref().unwrap_or("[]"))
     .bind(shared_groups_json.as_deref().unwrap_or("[]"))
+    .bind(cfg.requires_stdio_owner_grant.unwrap_or(false) as i64)
     .execute(&mut *tx)
     .await
     .map_err(|e| {
@@ -391,7 +442,7 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
     let mut tx = db::pool().begin().await?;
     let result = sqlx::query(
         "UPDATE servers SET name=?, server_type=?, description=?, command=?, args=?, env=?, url=?,
-         headers=?, options=?, openapi=?, per_session_client=?, start_on_demand=?, idle_timeout_ms=?, proxy=?, enable_keep_alive=?, keep_alive_interval=?, protocol_negotiation=?, passthrough_headers=?, oauth=?, tags=?, repositoryUrl=?, documentationUrl=?, enabled=?, owner=?, visibility=?, shared_with_users=?, shared_with_user_groups=?, updated_at=datetime('now') WHERE name=?",
+         headers=?, options=?, openapi=?, per_session_client=?, start_on_demand=?, idle_timeout_ms=?, proxy=?, enable_keep_alive=?, keep_alive_interval=?, protocol_negotiation=?, passthrough_headers=?, oauth=?, tags=?, repositoryUrl=?, documentationUrl=?, enabled=?, owner=?, visibility=?, shared_with_users=?, shared_with_user_groups=?, requires_stdio_owner_grant=?, updated_at=datetime('now') WHERE name=?",
     )
     .bind(&cfg.name)
     .bind(server_type)
@@ -420,6 +471,7 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
     .bind(if cfg.visibility.is_empty() { "private".to_string() } else { cfg.visibility.clone() })
     .bind(cfg.shared_with_users.as_ref().map(serde_json::to_string).transpose()?.as_deref().unwrap_or("[]"))
     .bind(cfg.shared_with_user_groups.as_ref().map(serde_json::to_string).transpose()?.as_deref().unwrap_or("[]"))
+    .bind(cfg.requires_stdio_owner_grant.unwrap_or(false) as i64)
     .bind(name)
     .execute(&mut *tx)
     .await
@@ -899,6 +951,11 @@ fn map_row(r: sqlx::sqlite::SqliteRow) -> Result<ServerConfig> {
             .unwrap_or_else(|| "public".to_string()),
         shared_with_users: lenient_json_col(&r, "shared_with_users"),
         shared_with_user_groups: lenient_json_col(&r, "shared_with_user_groups"),
+        requires_stdio_owner_grant: r
+            .try_get::<Option<i64>, _>("requires_stdio_owner_grant")
+            .ok()
+            .flatten()
+            .map(|v| v != 0),
     })
 }
 
@@ -936,6 +993,7 @@ mod protocol_negotiation_tests {
         visibility: "private".to_string(),
         shared_with_users: None,
         shared_with_user_groups: None,
+        requires_stdio_owner_grant: None,
         }
     }
 

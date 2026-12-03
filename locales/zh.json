@@ -2145,7 +2145,8 @@
     "adminRenameLocked": "系统保留账户，不可改名",
     "suspendUntilPrompt": "封禁时长：天数（如 7）或截止日期（如 2026-12-31），留空=永久",
     "suspendUntilInvalid": "无效的封禁时长/日期",
-    "allowSkillImport": "允许导入技能到共享库"
+    "allowSkillImport": "允许导入技能到共享库",
+    "allowStdioInstall": "允许安装 stdio 服务器"
   },
   "api": {
     "errors": {

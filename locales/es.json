@@ -2193,7 +2193,8 @@
     "adminRenameLocked": "Cuenta reservada del sistema (renombrar deshabilitado)",
     "suspendUntilPrompt": "Duración de la suspensión: días (p. ej. 7) o fecha fin (p. ej. 2026-12-31), vacío = permanente",
     "suspendUntilInvalid": "Duración/fecha de suspensión no válida",
-    "allowSkillImport": "Permitir importar habilidades a la biblioteca compartida"
+    "allowSkillImport": "Permitir importar habilidades a la biblioteca compartida",
+    "allowStdioInstall": "Permitir instalar servidores stdio"
   },
   "api": {
     "errors": {

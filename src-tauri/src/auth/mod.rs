@@ -172,6 +172,7 @@ mod tests {
             permissions: None,
             user_groups: None,
             allow_user_skill_import: false,
+                allow_stdio_install: false,
         })
         .await
         .unwrap();
@@ -205,6 +206,7 @@ mod tests {
             permissions: None,
             user_groups: None,
             allow_user_skill_import: false,
+            allow_stdio_install: false,
         })
         .await
         .unwrap();

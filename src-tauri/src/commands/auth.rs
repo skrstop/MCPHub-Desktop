@@ -168,6 +168,7 @@ pub async fn get_current_user(session: State<'_, SessionState>) -> Result<Option
                 permissions: None,
                 user_groups: None,
                 allow_user_skill_import: false,
+                allow_stdio_install: false,
                 created_at: chrono::Utc::now().to_rfc3339(),
             }));
         }

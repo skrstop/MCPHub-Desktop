@@ -44,6 +44,9 @@ pub struct User {
     /// 上游 #1608：允许非 admin 导入技能（默认 false）。
     #[serde(default)]
     pub allow_user_skill_import: bool,
+    /// 上游 #1628：允许非 admin 创建/编辑/导入自己的 stdio 服务器（默认 false）。
+    #[serde(default)]
+    pub allow_stdio_install: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -67,6 +70,9 @@ pub struct UserInfo {
     /// 上游 #1608：允许非 admin 导入技能。
     #[serde(default)]
     pub allow_user_skill_import: bool,
+    /// 上游 #1628：允许非 admin 安装 stdio 服务器。
+    #[serde(default)]
+    pub allow_stdio_install: bool,
     pub created_at: String,
 }
 
@@ -81,6 +87,7 @@ impl From<User> for UserInfo {
             permissions: u.permissions,
             user_groups: u.user_groups,
             allow_user_skill_import: u.allow_user_skill_import,
+            allow_stdio_install: u.allow_stdio_install,
             created_at: u.created_at,
         }
     }
@@ -102,4 +109,7 @@ pub struct UserPayload {
     /// 上游 #1608：允许非 admin 导入技能（默认 false）。
     #[serde(default)]
     pub allow_user_skill_import: bool,
+    /// 上游 #1628：允许非 admin 安装 stdio 服务器（默认 false）。
+    #[serde(default)]
+    pub allow_stdio_install: bool,
 }

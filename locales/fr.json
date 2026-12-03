@@ -2145,7 +2145,8 @@
     "adminRenameLocked": "Compte système réservé (renommage désactivé)",
     "suspendUntilPrompt": "Durée de suspension : jours (ex. 7) ou date de fin (ex. 2026-12-31), vide = permanent",
     "suspendUntilInvalid": "Durée/date de suspension invalide",
-    "allowSkillImport": "Autoriser l'importation de compétences dans la bibliothèque partagée"
+    "allowSkillImport": "Autoriser l'importation de compétences dans la bibliothèque partagée",
+    "allowStdioInstall": "Autoriser l'installation de serveurs stdio"
   },
   "api": {
     "errors": {

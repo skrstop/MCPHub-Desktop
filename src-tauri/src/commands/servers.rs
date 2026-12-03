@@ -345,6 +345,34 @@ pub async fn add_server(
     } else {
         config.owner = Some(principal.username.clone());
     }
+
+    // 上游 #1628：特权配置门控（权限点之外的第三道门）。非 admin（持有
+    // servers.manage 权限点）仅当 allow_stdio_install 时可创建/编辑 stdio 形
+    // 配置；调用方头转发 / HTTP OAuth token 例外始终 admin 专属。非 admin
+    // 保存的 stdio 配置置位 requires_stdio_owner_grant（owner 失权后不可再
+    // 启动）；admin 保存清除该标记（运行时资格保留）。
+    {
+        let principal = crate::services::data_scope::principal_from_session(&session)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("Not authenticated")?;
+        if !principal.is_admin {
+            if server_service::has_admin_only_options(&config) {
+                return Err("Only admins can manage servers with caller header forwarding or HTTP OAuth token exceptions".to_string());
+            }
+            if server_service::is_stdio_shaped(&config) {
+                let granted = crate::services::user_service::allow_stdio_install_of(&principal.username)
+                    .await
+                    .unwrap_or(false);
+                if !granted {
+                    return Err("Only admins can create or modify stdio-based servers (ask an administrator for stdio install permission)".to_string());
+                }
+                config.requires_stdio_owner_grant = Some(true);
+            }
+        } else if server_service::is_stdio_shaped(&config) {
+            config.requires_stdio_owner_grant = Some(false);
+        }
+    }
     let saved = server_service::create(&config).await.map_err(|e| e.to_string())?;
     if saved.enabled {
         // Connect in background so the API returns immediately
@@ -400,6 +428,34 @@ pub async fn update_server(
             if !principal.is_admin {
                 config.owner = prev.owner.clone();
             }
+        }
+    }
+
+    // 上游 #1628：特权配置门控（权限点之外的第三道门）。非 admin（持有
+    // servers.manage 权限点）仅当 allow_stdio_install 时可创建/编辑 stdio 形
+    // 配置；调用方头转发 / HTTP OAuth token 例外始终 admin 专属。非 admin
+    // 保存的 stdio 配置置位 requires_stdio_owner_grant（owner 失权后不可再
+    // 启动）；admin 保存清除该标记（运行时资格保留）。
+    {
+        let principal = crate::services::data_scope::principal_from_session(&session)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("Not authenticated")?;
+        if !principal.is_admin {
+            if server_service::has_admin_only_options(&config) {
+                return Err("Only admins can manage servers with caller header forwarding or HTTP OAuth token exceptions".to_string());
+            }
+            if server_service::is_stdio_shaped(&config) {
+                let granted = crate::services::user_service::allow_stdio_install_of(&principal.username)
+                    .await
+                    .unwrap_or(false);
+                if !granted {
+                    return Err("Only admins can create or modify stdio-based servers (ask an administrator for stdio install permission)".to_string());
+                }
+                config.requires_stdio_owner_grant = Some(true);
+            }
+        } else if server_service::is_stdio_shaped(&config) {
+            config.requires_stdio_owner_grant = Some(false);
         }
     }
 

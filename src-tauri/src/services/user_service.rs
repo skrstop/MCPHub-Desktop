@@ -127,6 +127,18 @@ pub async fn allow_user_skill_import_of(username: &str) -> Option<bool> {
     v.map(|n| n != 0)
 }
 
+/// users.allow_stdio_install read (origin #1628, non-admin stdio gate).
+pub async fn allow_stdio_install_of(username: &str) -> Option<bool> {
+    let v: Option<i64> =
+        sqlx::query_scalar("SELECT allow_stdio_install FROM users WHERE username = ?")
+            .bind(username)
+            .fetch_optional(db::pool())
+            .await
+            .ok()
+            .flatten();
+    v.map(|n| n != 0)
+}
+
 pub async fn user_groups_of(username: &str) -> Result<Vec<String>> {
     let v: Option<String> = sqlx::query_scalar("SELECT user_groups FROM users WHERE username = ?")
         .bind(username)
@@ -138,7 +150,7 @@ pub async fn user_groups_of(username: &str) -> Result<Vec<String>> {
 
 pub async fn find_by_username(username: &str) -> Result<Option<User>> {
     let row = sqlx::query(
-        "SELECT id, username, password_hash, role, suspended, suspended_until, permissions, user_groups, allow_user_skill_import, created_at, updated_at FROM users WHERE username = ?",
+        "SELECT id, username, password_hash, role, suspended, suspended_until, permissions, user_groups, allow_user_skill_import, allow_stdio_install, created_at, updated_at FROM users WHERE username = ?",
     )
     .bind(username)
     .fetch_optional(db::pool())
@@ -159,6 +171,7 @@ pub async fn find_by_username(username: &str) -> Result<Option<User>> {
                 permissions: permissions_from_str(r_user.try_get("permissions").ok().flatten()),
                 user_groups: json_string_list(r_user.try_get::<Option<String>, _>("user_groups").ok().flatten()),
                 allow_user_skill_import: r_user.try_get::<i64, _>("allow_user_skill_import").unwrap_or(0) != 0,
+                allow_stdio_install: r_user.try_get::<i64, _>("allow_stdio_install").unwrap_or(0) != 0,
                 created_at: r_user.try_get("created_at")?,
                 updated_at: r_user.try_get("updated_at")?,
             };
@@ -170,7 +183,7 @@ pub async fn find_by_username(username: &str) -> Result<Option<User>> {
 
 pub async fn list_all() -> Result<Vec<UserInfo>> {
     let rows = sqlx::query(
-        "SELECT id, username, role, suspended, suspended_until, permissions, user_groups, allow_user_skill_import, created_at FROM users ORDER BY username",
+        "SELECT id, username, role, suspended, suspended_until, permissions, user_groups, allow_user_skill_import, allow_stdio_install, created_at FROM users ORDER BY username",
     )
     .fetch_all(db::pool())
     .await?;
@@ -186,6 +199,7 @@ pub async fn list_all() -> Result<Vec<UserInfo>> {
                 permissions: permissions_from_str(r.try_get("permissions").ok().flatten()),
                 user_groups: json_string_list(r.try_get::<Option<String>, _>("user_groups").ok().flatten()),
                 allow_user_skill_import: r.try_get::<i64, _>("allow_user_skill_import").unwrap_or(0) != 0,
+                allow_stdio_install: r.try_get::<i64, _>("allow_stdio_install").unwrap_or(0) != 0,
                 created_at: r.try_get("created_at")?,
             })
         })
@@ -248,7 +262,7 @@ pub async fn create(payload: &UserPayload) -> Result<UserInfo> {
         return Err(anyhow::anyhow!("Username '{}' already exists", payload.username));
     }
     sqlx::query(
-        "INSERT INTO users (id, username, password_hash, role, suspended, permissions, user_groups, allow_user_skill_import, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?)",
+        "INSERT INTO users (id, username, password_hash, role, suspended, permissions, user_groups, allow_user_skill_import, allow_stdio_install, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&payload.username)
@@ -257,6 +271,7 @@ pub async fn create(payload: &UserPayload) -> Result<UserInfo> {
     .bind(&permissions_json)
     .bind(payload.user_groups.as_ref().map(serde_json::to_string).transpose()?.unwrap_or_else(|| "[]".to_string()))
     .bind(payload.allow_user_skill_import)
+    .bind(payload.allow_stdio_install)
     .bind(&now)
     .bind(&now)
     .execute(&mut *tx)
@@ -271,6 +286,7 @@ pub async fn create(payload: &UserPayload) -> Result<UserInfo> {
         permissions: (role != "admin").then(|| effective_perms.clone()).filter(|l| !l.is_empty()),
         user_groups: payload.user_groups.clone(),
         allow_user_skill_import: payload.allow_user_skill_import,
+        allow_stdio_install: payload.allow_stdio_install,
         created_at: now,
         suspended_until: None,
 })
@@ -316,6 +332,7 @@ pub async fn update_by_username(
     new_username: Option<&str>,
     user_groups: Option<&Vec<String>>,
     allow_user_skill_import: Option<bool>,
+    allow_stdio_install: Option<bool>,
 ) -> Result<UserInfo> {
     let now = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
     // Validate BEFORE any write: previously the role UPDATE committed first
@@ -456,6 +473,14 @@ pub async fn update_by_username(
     }
     if let Some(flag) = allow_user_skill_import {
         sqlx::query("UPDATE users SET allow_user_skill_import=?, updated_at=? WHERE username=?")
+            .bind(flag)
+            .bind(&now)
+            .bind(&target)
+            .execute(&mut *tx)
+            .await?;
+    }
+    if let Some(flag) = allow_stdio_install {
+        sqlx::query("UPDATE users SET allow_stdio_install=?, updated_at=? WHERE username=?")
             .bind(flag)
             .bind(&now)
             .bind(&target)
@@ -673,6 +698,7 @@ mod tests {
             permissions: perms,
             user_groups: None,
             allow_user_skill_import: false,
+            allow_stdio_install: false,
         }
     }
 
@@ -697,7 +723,7 @@ mod tests {
         assert_eq!(admin.permissions, None);
 
         // Update: empty map clears all grants.
-        update_by_username(&name, None, None, Some(&Vec::new()), None, None, None)
+        update_by_username(&name, None, None, Some(&Vec::new()), None, None, None, None)
             .await
             .unwrap();
         let cleared = find_by_username(&name).await.unwrap().unwrap();
@@ -719,7 +745,7 @@ mod tests {
         // Rename onto a taken name → same friendly message.
         let other = format!("dup_other_{}", uuid::Uuid::new_v4().simple());
         create(&payload(&other, false, None)).await.unwrap();
-        let err = update_by_username(&other, None, None, None, Some(&name), None, None)
+        let err = update_by_username(&other, None, None, None, Some(&name), None, None, None)
             .await
             .unwrap_err();
         assert!(err.to_string().contains("already exists"), "got: {err}");
@@ -744,6 +770,7 @@ mod update_perm_tests {
             permissions: None,
             user_groups: None,
             allow_user_skill_import: false,
+            allow_stdio_install: false,
         })
         .await
         .unwrap();
@@ -754,7 +781,7 @@ mod update_perm_tests {
             "servers.manage".to_string(),
             "settings.bearerKeys".to_string(),
         ];
-        let updated = update_by_username(&name, None, None, Some(&grants), None, None, None)
+        let updated = update_by_username(&name, None, None, Some(&grants), None, None, None, None)
             .await
             .unwrap();
         assert_eq!(updated.permissions.as_ref(), Some(&grants));
@@ -763,7 +790,7 @@ mod update_perm_tests {
         assert_eq!(read.permissions.as_ref(), Some(&grants));
         // Re-grant with a different set (second save).
         let grants2 = vec!["dashboard".to_string(), "rag.manage".to_string()];
-        let updated2 = update_by_username(&name, None, None, Some(&grants2), None, None, None)
+        let updated2 = update_by_username(&name, None, None, Some(&grants2), None, None, None, None)
             .await
             .unwrap();
         assert_eq!(updated2.permissions.as_ref(), Some(&grants2));

@@ -2145,7 +2145,8 @@
     "adminRenameLocked": "Tài khoản hệ thống (không thể đổi tên)",
     "suspendUntilPrompt": "Thời gian đình chỉ: số ngày (vd. 7) hoặc ngày kết thúc (vd. 2026-12-31), để trống = vĩnh viễn",
     "suspendUntilInvalid": "Thời gian/ngày đình chỉ không hợp lệ",
-    "allowSkillImport": "Cho phép nhập kỹ năng vào thư viện dùng chung"
+    "allowSkillImport": "Cho phép nhập kỹ năng vào thư viện dùng chung",
+    "allowStdioInstall": "Cho phép cài đặt máy chủ stdio"
   },
   "api": {
     "errors": {

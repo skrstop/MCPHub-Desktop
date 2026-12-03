@@ -2145,7 +2145,8 @@
     "adminRenameLocked": "System reserved account (rename disabled)",
     "suspendUntilPrompt": "Suspension duration: days (e.g. 7) or end date (e.g. 2026-12-31), empty = permanent",
     "suspendUntilInvalid": "Invalid suspension duration/date",
-    "allowSkillImport": "Allow importing skills to the shared library"
+    "allowSkillImport": "Allow importing skills to the shared library",
+    "allowStdioInstall": "Allow installing stdio servers"
   },
   "api": {
     "errors": {

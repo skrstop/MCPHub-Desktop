@@ -21,6 +21,7 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
     isAdmin: user.isAdmin,
     email: user.email || '',
     allowUserSkillImport: (user as User & { allowUserSkillImport?: boolean }).allowUserSkillImport ?? false,
+    allowStdioInstall: (user as User & { allowStdioInstall?: boolean }).allowStdioInstall ?? false,
     newPassword: '',
     confirmPassword: '',
   });
@@ -47,6 +48,7 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
         isAdmin: formData.isAdmin,
         email: formData.email,
         allowUserSkillImport: formData.allowUserSkillImport,
+        allowStdioInstall: formData.allowStdioInstall,
         // 改名：与原用户名不同才携带（后端校验唯一/保留名；自改名返回重签 token）
         newUsername:
           formData.username.trim() && formData.username.trim() !== user.username
@@ -169,6 +171,26 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
                 className="ml-3 block text-sm font-medium text-gray-700 cursor-pointer select-none"
               >
                 {t('users.allowSkillImport')}
+              </label>
+            </div>
+            )}
+
+            {user.username !== 'admin' && (
+            <div className="flex items-center pt-2">
+              <input
+                type="checkbox"
+                id="allowStdioInstall"
+                name="allowStdioInstall"
+                checked={formData.allowStdioInstall}
+                onChange={handleInputChange}
+                className="h-5 w-5 text-blue-600 focus:ring-blue-500 border-gray-300 rounded transition-colors duration-200"
+                disabled={isSubmitting}
+              />
+              <label
+                htmlFor="allowStdioInstall"
+                className="ml-3 block text-sm font-medium text-gray-700 cursor-pointer select-none"
+              >
+                {t('users.allowStdioInstall')}
               </label>
             </div>
             )}

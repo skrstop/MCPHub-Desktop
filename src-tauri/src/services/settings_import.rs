@@ -257,6 +257,7 @@ pub async fn import_from_json(json: &str) -> Result<ImportSummary> {
         visibility: "private".to_string(),
         shared_with_users: None,
         shared_with_user_groups: None,
+            requires_stdio_owner_grant: None,
             };
 
             match server_service::create(&cfg).await {
@@ -275,6 +276,7 @@ pub async fn import_from_json(json: &str) -> Result<ImportSummary> {
             if let Some(password) = raw.password {
                 let payload = UserPayload {
                     allow_user_skill_import: false,
+                allow_stdio_install: false,
                     username: raw.username.clone(),
                     password,
                     role: if raw.admin.unwrap_or(false) {

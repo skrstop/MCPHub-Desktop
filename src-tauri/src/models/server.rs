@@ -295,6 +295,11 @@ pub struct ServerConfig {
     /// visibility=group 时点名的用户组列表（组名，见 users.userGroups）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_with_user_groups: Option<Vec<String>>,
+    /// 上游 #1628：非 admin 保存的 stdio 配置由 hub 置位——仅在 owner 仍持有
+    /// allow_stdio_install（或为 admin）时可启动。admin 保存的配置保持未置位
+    /// （运行时资格保留）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requires_stdio_owner_grant: Option<bool>,
 }
 
 fn default_true() -> bool { true }

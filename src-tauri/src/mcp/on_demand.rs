@@ -201,6 +201,10 @@ async fn ensure_on_demand_client(
 
     let idle_ms = cfg.idle_timeout_ms.unwrap_or(DEFAULT_IDLE_MS);
 
+    // 上游 #1628：按需冷启动同样受 stdio 运行时资格门控。
+    if let Err(e) = crate::services::server_service::stdio_runtime_eligible(&cfg).await {
+        return Err(e);
+    }
     let (client, tools, server_version, protocol_version) = match build_and_connect(&cfg).await {
         Ok(t) => t,
         Err(e) => {
