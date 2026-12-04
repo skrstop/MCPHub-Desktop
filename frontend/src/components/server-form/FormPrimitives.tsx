@@ -1,12 +1,18 @@
-import React from 'react';
+import { Switch } from '@/components/ui/ToggleGroup';
+import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Eye, EyeOff, FileCode2, Globe, Plus, Radio, Terminal, Trash2 } from 'lucide-react';
-
-/**
- * P4-2/P4-3: shared form primitives for the server form, mirroring upstream
- * mcphub-origin `components/server-form/FormPrimitives.tsx` (SectionCard,
- * FieldLabel, control classes, card-style ServerTypeSelector, list editors).
- */
+import {
+  Eye,
+  EyeOff,
+  FileCode2,
+  Globe,
+  Plus,
+  Radio,
+  Terminal,
+  Trash2,
+} from 'lucide-react';
+import type { EnvVar } from '@/types';
+import type { ServerType } from '../../utils/serverFormUi';
 
 export const FORM_CONTROL_CLASS =
   'w-full h-9 px-3 text-[13px] form-input transition-colors';
@@ -78,21 +84,52 @@ export const FieldLabel: React.FC<FieldLabelProps> = ({
   </div>
 );
 
+interface PasswordInputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'> {
+  inputClassName?: string;
+}
+
+export const PasswordInput: React.FC<PasswordInputProps> = ({
+  inputClassName = FORM_CONTROL_CLASS,
+  className = '',
+  ...props
+}) => {
+  const { t } = useTranslation();
+  const [visible, setVisible] = useState(false);
+
+  return (
+    <div className={`relative ${className}`}>
+      <input
+        {...props}
+        type={visible ? 'text' : 'password'}
+        className={`${inputClassName} pr-9`}
+      />
+      <button
+        type="button"
+        onClick={() => setVisible((prev) => !prev)}
+        disabled={props.disabled}
+        aria-label={visible ? t('server.hideSecret', 'Hide secret') : t('server.showSecret', 'Show secret')}
+        className="hub-icon-btn sm absolute right-1 top-1/2 -translate-y-1/2"
+      >
+        {visible ? <EyeOff size={14} /> : <Eye size={14} />}
+      </button>
+    </div>
+  );
+};
+
 interface KeyValueListEditorProps {
   label: string;
   addLabel: string;
-  items: Array<{ key: string; value: string; visible?: boolean; savedHidden?: boolean }>;
+  items: EnvVar[];
   onAdd: () => void;
-  onChange: (index: number, field: 'key' | 'value', value: string) => void;
+  onChange: (index: number, field: 'key' | 'value' | 'visible', value: string | boolean) => void;
   onRemove: (index: number) => void;
   keyPlaceholder: string;
   valuePlaceholder: string;
+  visibilityLabel: string;
+  savedValuePlaceholder: string;
+  visibleAfterSavePlaceholder: string;
   getRemoveAriaLabel: (index: number) => string;
   separator?: string;
-  /** 上游 #1646：值可见性开关（提供时渲染眼睛按钮；缺省行不回显明文）。 */
-  onVisibilityChange?: (index: number, visible: boolean) => void;
-  /** 已保存且隐藏的值占位文案。 */
-  hiddenValuePlaceholder?: string;
 }
 
 export const KeyValueListEditor: React.FC<KeyValueListEditorProps> = ({
@@ -104,10 +141,11 @@ export const KeyValueListEditor: React.FC<KeyValueListEditorProps> = ({
   onRemove,
   keyPlaceholder,
   valuePlaceholder,
+  visibilityLabel,
+  savedValuePlaceholder,
+  visibleAfterSavePlaceholder,
   getRemoveAriaLabel,
   separator = ':',
-  onVisibilityChange,
-  hiddenValuePlaceholder,
 }) => (
   <div>
     <div className="flex items-center justify-between gap-2 mb-2">
@@ -120,38 +158,107 @@ export const KeyValueListEditor: React.FC<KeyValueListEditorProps> = ({
     {items.length > 0 && (
       <div className="space-y-2">
         {items.map((item, index) => (
-          <div key={index} className="flex items-center gap-2">
+          <div
+            key={index}
+            className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_auto]"
+          >
             <input
               type="text"
               value={item.key}
+              readOnly={item.retain && item.hidden}
               onChange={(e) => onChange(index, 'key', e.target.value)}
               className={`${FORM_CONTROL_CLASS} flex-1 min-w-0 hub-mono`}
               placeholder={keyPlaceholder}
             />
             <span className="text-xs text-[var(--hub-ink-3)] select-none">{separator}</span>
             <input
-              type="text"
-              value={item.visible ? item.value : ''}
+              type={item.visible ? 'text' : 'password'}
+              autoComplete="new-password"
+              value={item.value}
               onChange={(e) => onChange(index, 'value', e.target.value)}
-              disabled={onVisibilityChange ? !item.visible : false}
               className={`${FORM_CONTROL_CLASS} flex-1 min-w-0`}
-              placeholder={item.visible ? valuePlaceholder : (hiddenValuePlaceholder ?? '••••••••')}
+              placeholder={
+                item.retain && item.hidden
+                  ? item.visible
+                    ? visibleAfterSavePlaceholder
+                    : savedValuePlaceholder
+                  : valuePlaceholder
+              }
             />
-            {onVisibilityChange && (
-              <button
-                type="button"
-                onClick={() => onVisibilityChange(index, !item.visible)}
-                aria-label={item.visible ? 'Hide value' : 'Show value'}
-                title={item.visible ? 'Hide value' : 'Show value'}
-                className="hub-icon-btn sm flex-shrink-0"
-              >
-                {item.visible ? <Eye size={14} /> : <EyeOff size={14} />}
-              </button>
-            )}
+            <label className="col-span-2 row-start-2 inline-flex items-center gap-1.5 text-xs sm:col-span-1 sm:col-start-4 sm:row-start-1">
+              <Switch
+                checked={item.visible === true}
+                onCheckedChange={(checked) => onChange(index, 'visible', checked)}
+                size="compact"
+                aria-label={`${visibilityLabel} ${item.key || index + 1}`}
+              />
+              {visibilityLabel}
+              <span aria-live="polite" className="sr-only">
+                {item.retain && item.hidden && item.visible ? visibleAfterSavePlaceholder : ''}
+              </span>
+            </label>
             <button
               type="button"
               onClick={() => onRemove(index)}
               aria-label={getRemoveAriaLabel(index + 1)}
+              className="hub-icon-btn sm col-start-3 row-start-2 justify-self-end hover:text-[var(--hub-err)] sm:col-start-5 sm:row-start-1"
+            >
+              <Trash2 size={14} />
+            </button>
+          </div>
+        ))}
+      </div>
+    )}
+  </div>
+);
+
+interface ArgumentListEditorProps {
+  label: string;
+  hint: string;
+  addLabel: string;
+  args: string[];
+  onAdd: () => void;
+  onChange: (index: number, value: string) => void;
+  onRemove: (index: number) => void;
+  getItemAriaLabel: (index: number) => string;
+  getRemoveAriaLabel: (index: number) => string;
+}
+
+export const ArgumentListEditor: React.FC<ArgumentListEditorProps> = ({
+  label,
+  hint,
+  addLabel,
+  args,
+  onAdd,
+  onChange,
+  onRemove,
+  getItemAriaLabel,
+  getRemoveAriaLabel,
+}) => (
+  <div>
+    <div className="flex items-center justify-between gap-2 mb-1">
+      <span className="text-[12.5px] font-medium text-[var(--hub-ink-2)]">{label}</span>
+      <button type="button" onClick={onAdd} className="hub-btn sm">
+        <Plus size={13} />
+        {addLabel}
+      </button>
+    </div>
+    <p className="text-xs text-[var(--hub-ink-3)] mb-2">{hint}</p>
+    {args.length > 0 && (
+      <div className="space-y-2">
+        {args.map((arg, index) => (
+          <div key={index} className="flex items-center gap-2">
+            <input
+              type="text"
+              aria-label={getItemAriaLabel(index + 1)}
+              value={arg}
+              onChange={(e) => onChange(index, e.target.value)}
+              className={`${FORM_CONTROL_CLASS} flex-1 min-w-0 hub-mono`}
+            />
+            <button
+              type="button"
+              aria-label={getRemoveAriaLabel(index + 1)}
+              onClick={() => onRemove(index)}
               className="hub-icon-btn sm flex-shrink-0 hover:text-[var(--hub-err)]"
             >
               <Trash2 size={14} />
@@ -164,13 +271,13 @@ export const KeyValueListEditor: React.FC<KeyValueListEditorProps> = ({
 );
 
 interface ServerTypeSelectorProps {
-  value: 'stdio' | 'sse' | 'streamable-http' | 'openapi';
-  onChange: (type: 'stdio' | 'sse' | 'streamable-http' | 'openapi') => void;
-  isAdmin: boolean;
+  value: ServerType;
+  onChange: (type: ServerType) => void;
+  canInstallStdio: boolean;
 }
 
 const SERVER_TYPE_OPTIONS: Array<{
-  type: 'stdio' | 'sse' | 'streamable-http' | 'openapi';
+  type: ServerType;
   id: string;
   labelKey: string;
   hintKey: string;
@@ -214,19 +321,15 @@ const SERVER_TYPE_OPTIONS: Array<{
 export const ServerTypeSelector: React.FC<ServerTypeSelectorProps> = ({
   value,
   onChange,
-  isAdmin,
+  canInstallStdio,
 }) => {
   const { t } = useTranslation();
 
   return (
-    <div
-      role="radiogroup"
-      aria-label={t('server.type')}
-      className="grid grid-cols-2 sm:grid-cols-4 gap-2"
-    >
+    <div role="radiogroup" aria-label={t('server.type')} className="grid grid-cols-2 sm:grid-cols-4 gap-2">
       {SERVER_TYPE_OPTIONS.map(({ type, id, labelKey, hintKey, fallbackHint, icon: Icon }) => {
         const selected = value === type;
-        const disabled = type === 'stdio' && !isAdmin;
+        const disabled = type === 'stdio' && !canInstallStdio;
 
         return (
           <label
@@ -241,6 +344,7 @@ export const ServerTypeSelector: React.FC<ServerTypeSelectorProps> = ({
               value={type}
               checked={selected}
               disabled={disabled}
+              aria-describedby={disabled ? 'local-execution-permission' : undefined}
               onChange={() => onChange(type)}
               className="sr-only"
             />

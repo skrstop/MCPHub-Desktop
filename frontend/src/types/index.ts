@@ -889,8 +889,12 @@ export interface EnvVar {
   value: string;
   /** 上游 #1646：该值是否明文回显（默认隐藏）。 */
   visible?: boolean;
-  /** 该键的值已保存且当前不可见（出口脱敏，值不可读）。 */
-  savedHidden?: boolean;
+  /** 保留存量值：本轮未重填，提交时不携带 value，由后端从存量取回。 */
+  retain?: boolean;
+  /** 该键在存量配置中是隐藏值（出口脱敏，值不可读）。 */
+  hidden?: boolean;
+  /** 该键在存量配置中不存在（新建行）。 */
+  missing?: boolean;
 }
 
 /** 上游 #1646：env/headers 的键列表（值可见性控制域）。 */
@@ -989,6 +993,7 @@ export interface ServerFormData {
     // 'none' downloads anonymously, others name a dedicated credential.
     specSecurityType?: '' | 'none' | 'apiKey' | 'http' | 'oauth2';
     specApiKeyName?: string;
+    specApiKeyIn?: 'header' | 'query' | 'cookie';
     specApiKeyValue?: string;
     specHttpScheme?: 'basic' | 'bearer';
     specHttpCredentials?: string;

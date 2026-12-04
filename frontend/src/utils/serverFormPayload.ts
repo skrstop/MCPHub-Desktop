@@ -8,20 +8,16 @@ interface BuildServerPayloadInput {
   serverType: ServerType;
   envVars: EnvVar[];
   headerVars: EnvVar[];
+  /** 编辑开始时的存量键列表（#1646：用于推导被删除的隐藏键）。 */
+  originalKeys?: ServerValueKeys;
 }
 
-const buildKeyValueRecord = (vars: EnvVar[]): Record<string, string> => {
-  const record: Record<string, string> = {};
-
-  vars.forEach(({ key, value }) => {
-    const trimmedKey = key.trim();
-    if (trimmedKey) {
-      record[trimmedKey] = value;
-    }
-  });
-
-  return record;
-};
+const buildKeyValueRecord = (vars: EnvVar[]): Record<string, string> =>
+  Object.fromEntries(
+    vars
+      .filter(({ key, retain, missing }) => key.trim() && !retain && !missing)
+      .map(({ key, value }) => [key.trim(), value]),
+  );
 
 const parseCommaSeparatedList = (value?: string): string[] => {
   if (!value) {
@@ -207,42 +203,12 @@ export const buildServerPayload = ({
   serverType,
   envVars,
   headerVars,
+  originalKeys,
 }: BuildServerPayloadInput) => {
   const env = buildKeyValueRecord(envVars);
   const headers = buildKeyValueRecord(headerVars);
   const options = buildOptions(formData.options);
   const description = formData.description?.trim() || '';
-
-  // 上游 #1646：值可见性。visibleValues = 明文回显的键；已保存且隐藏、本轮
-  // 未重填的键走 retainValues（值由后端从存量取回）；被删除的隐藏键走
-  // removeValues；expectedVisibleValues 为编辑开始时的可见键快照（乐观并发）。
-  const visibleKeys = (vars: EnvVar[]): string[] =>
-    vars.filter((v) => v.visible && v.key.trim()).map((v) => v.key.trim());
-  const retainedKeys = (vars: EnvVar[]): string[] =>
-    vars.filter((v) => v.savedHidden && !v.visible && v.key.trim()).map((v) => v.key.trim());
-  const removedKeys = (vars: EnvVar[]): string[] =>
-    vars.filter((v) => v.savedHidden && !v.key.trim()).map((v) => v.key.trim());
-
-  const envVisible = visibleKeys(envVars);
-  const headerVisible = visibleKeys(headerVars);
-  const envRetained = retainedKeys(envVars);
-  const headerRetained = retainedKeys(headerVars);
-  const envRemoved = removedKeys(envVars);
-  const headerRemoved = removedKeys(headerVars);
-  const visibleValues: ServerValueKeys | undefined =
-    envVisible.length || headerVisible.length
-      ? { ...(envVisible.length && { env: envVisible }), ...(headerVisible.length && { headers: headerVisible }) }
-      : undefined;
-  const retainValues: ServerValueKeys | undefined =
-    envRetained.length || headerRetained.length
-      ? { ...(envRetained.length && { env: envRetained }), ...(headerRetained.length && { headers: headerRetained }) }
-      : undefined;
-  const removeValues: ServerValueKeys | undefined =
-    envRemoved.length || headerRemoved.length
-      ? { ...(envRemoved.length && { env: envRemoved }), ...(headerRemoved.length && { headers: headerRemoved }) }
-      : undefined;
-  const initialVisible = formData.visibleValuesSnapshot;
-  const expectedVisibleValues: ServerValueKeys | undefined = initialVisible;
 
   const config: Partial<ServerConfig> = {
     type: serverType,
@@ -300,10 +266,22 @@ export const buildServerPayload = ({
   config.proxy = formData.proxy;
 
   // 上游 #1646：值可见性字段（后端合并语义见 server_value_visibility.rs）。
-  config.visibleValues = visibleValues;
-  config.retainValues = retainValues;
-  config.removeValues = removeValues;
-  config.expectedVisibleValues = expectedVisibleValues;
+  // visibleValues = 明文回显的键；retain = 本轮未重填的存量隐藏键（值由后端
+  // 取回）；removeValues = originalKeys 中已被删除的键。
+  for (const [field, rows] of [['env', envVars], ['headers', headerVars]] as const) {
+    if (config[field] === undefined) continue;
+    const visible = rows
+      .filter((row) => row.visible && !row.missing && row.key.trim())
+      .map((row) => row.key.trim());
+    const retained = rows.filter((row) => row.retain && row.key.trim()).map((row) => row.key);
+    if (visible.length) (config.visibleValues ??= {})[field] = visible;
+    if (retained.length) (config.retainValues ??= {})[field] = retained;
+    if (originalKeys) {
+      const currentKeys = new Set(rows.map((row) => row.key.trim()));
+      const removed = (originalKeys[field] ?? []).filter((key) => !currentKeys.has(key));
+      if (removed.length) (config.removeValues ??= {})[field] = removed;
+    }
+  }
 
   return {
     name: formData.name.trim(),

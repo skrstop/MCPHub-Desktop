@@ -402,3 +402,18 @@
 
 
 
+
+### 2026-12-04 #1547 追补镜像（服务器表单分段导航重设计）✅
+
+用户反馈桌面服务器添加/编辑表单仍是旧单列样式（截图对比上游分段页签）。定位：上游 #1547（ba911edf，4116 行）从未镜像（早于第四轮扫描基线 e54aad8c）。
+
+| 项 | 内容 | 裁定/实施 |
+|---|------|----------|
+| #1547 主体 | ServerForm 重写为导航 rail + 四页签（connection/auth/access/runtime；openapi 无 runtime）+ configuredTabs 圆点 + isDirty 关闭确认 + 校验按 tab 跳转聚焦 | ✅ 已镜像——ServerForm.tsx 重写（28.7KB）+ server-form/ 四 Section + FormPrimitives + serverFormUi.ts + shareUserSelection.ts + UserGroupSelection + hub-server-modal/nav CSS + serverFormUi.test.ts 11 测试 |
+| 桌面剥离域 | authorization relay、identityMode/personal OAuth 表单、credentialTemplate、OpenAPI 安全自动检测/tool-stats、cookieSession、staging | 桌面无后端域，UI 一并剥离（避免可开关但后端丢弃的假功能） |
+| #1646 对齐 | EnvVar 由 visible/savedHidden 对齐为上游 visible/retain/hidden/missing 四标志；payload 改 originalKeys 推导 removeValues；expectedVisibleValues 由 handleSubmit 注入 | ✅ 后端 server_value_visibility.rs 语义本就按上游 #1646 实现，前端对齐后无需 Rust 改动 |
+| #1628 接入 | canInstallStdio 加入 serverPermissions.ts（admin 或 allowStdioInstall）；ServerTypeSelector stdio 选项禁用门控 | ✅ |
+| 分享候选 | 上游走 `/servers/:name/share-candidates`；桌面无该端点 | 改为 `/users` 列表过滤（排除 admin 与当前用户）；用户组选择器仅在存量配置带 sharedWithUserGroups 时渲染 |
+| 六语言 | valueVisible/valueSaved/valueVisibleAfterSave ×6 补齐；tabConnection 等已有 | ✅ |
+
+验证：tsc 0 错 + 前端 2228 全过（Rust 无改动）。

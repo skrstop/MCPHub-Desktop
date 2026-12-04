@@ -7,7 +7,13 @@ type ServerLike = {
 type UserLike = {
   username: string;
   isAdmin?: boolean;
+  /** 上游 #1628：允许非 admin 安装 stdio 服务器。 */
+  allowStdioInstall?: boolean;
 } | null | undefined;
+
+/** 上游 #1628：stdio 安装资格 = admin 或显式授权（与后端 can_install_stdio 对齐）。 */
+export const canInstallStdio = (user: UserLike): boolean =>
+  user?.isAdmin === true || user?.allowStdioInstall === true;
 
 export const canManageServer = (server: ServerLike, user: UserLike): boolean => {
   if (!user) {
