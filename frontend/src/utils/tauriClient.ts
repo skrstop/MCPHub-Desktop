@@ -779,6 +779,14 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
     if (segs[1] === 'scan' && m === 'GET')
       return { command: 'scan_skills_for_import', args: {} };
 
+    // GET /skills/discover?q= — search the skills.sh catalog (P4-1).
+    // Must match BEFORE the /skills/:id catch-all below, otherwise
+    // "discover" is treated as a skill id ("skill 'discover' not found").
+    if (segs[1] === 'discover' && m === 'GET') {
+      const url = new URL(fullUrl, 'http://local');
+      return { command: 'discover_skills', args: { query: url.searchParams.get('q') ?? '' } };
+    }
+
     // GET /skills/:id — single skill with exports (Phase 2.3: real command)
     if (m === 'GET' && segs.length === 2)
       return { command: 'get_skill', args: { id: decodeURIComponent(segs[1]) } };
@@ -799,13 +807,6 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
       const b = body as { path?: string } | null;
       return { command: 'scan_folder_for_skills', args: { path: b?.path ?? '' } };
     }
-
-    // GET /skills/discover?q= — search the skills.sh catalog (P4-1)
-    if (segs[1] === 'discover' && m === 'GET') {
-      const url = new URL(fullUrl, 'http://local');
-      return { command: 'discover_skills', args: { query: url.searchParams.get('q') ?? '' } };
-    }
-
     // POST /skills/install-remote — download a remote skill (GitHub tree /
     // skills.sh URL) into a temp dir and scan it for import (P4-1)
     if (segs[1] === 'install-remote' && m === 'POST') {

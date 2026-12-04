@@ -355,7 +355,8 @@
       "personalDisconnect": "断开授权",
       "personalError": "个人授权失败",
       "personalSuccess": "个人授权已保存，请返回 Dashboard → 服务器。",
-      "allowInsecureTokenEndpointHelpDesktop": "默认关闭。将以非 TLS 方式向该上游服务器发送凭据与令牌。仅应在可信网络中启用；推荐使用 HTTPS。"
+      "allowInsecureTokenEndpointHelpDesktop": "默认关闭。将以非 TLS 方式向该上游服务器发送凭据与令牌。仅应在可信网络中启用；推荐使用 HTTPS。",
+      "providerDefault": "使用提供方默认值"
     },
     "duplicate": "创建副本",
     "nameInvalid": "服务器名称只能包含字母、数字、点、下划线和连字符（不能包含空格或特殊字符）",
@@ -462,7 +463,8 @@
       "connectFailed": "启动个人授权失败",
       "disconnectSuccess": "已断开个人授权",
       "disconnectFailed": "断开个人授权失败"
-    }
+    },
+    "revealValue": "显示已保存的值"
   },
   "status": {
     "sleeping": "休眠",
@@ -1270,7 +1272,11 @@
     "risk_create": "创建",
     "risk_update": "更新",
     "risk_delete": "删除",
-    "risk_other": "其他 / 未分类"
+    "risk_other": "其他 / 未分类",
+    "viewTools": "查看工具",
+    "toolsEmpty": "该分组未暴露任何工具",
+    "tabGeneral": "基本",
+    "tabServers": "服务器"
   },
   "market": {
     "title": "本地安装",

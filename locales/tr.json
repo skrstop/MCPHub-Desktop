@@ -351,7 +351,8 @@
       "personalDisconnect": "Bağlantıyı kes",
       "personalError": "Kişisel yetkilendirme başarısız",
       "personalSuccess": "Kişisel yetkilendirme kaydedildi. Panel → Sunucular bölümüne dönün.",
-      "allowInsecureTokenEndpointHelpDesktop": "Varsayılan olarak kapalıdır. Bu üst sunucuya kimlik bilgilerini ve jetonları TLS olmadan gönderir. Yalnızca güvenilen ağlarda etkinleştirin; HTTPS önerilir."
+      "allowInsecureTokenEndpointHelpDesktop": "Varsayılan olarak kapalıdır. Bu üst sunucuya kimlik bilgilerini ve jetonları TLS olmadan gönderir. Yalnızca güvenilen ağlarda etkinleştirin; HTTPS önerilir.",
+      "providerDefault": "Sağlayıcı varsayılanı"
     },
     "duplicate": "Çoğalt",
     "nameInvalid": "Sunucu adı yalnızca harf, rakam, nokta, alt çizgi ve tire içerebilir (boşluk veya özel karakter içeremez)",
@@ -462,7 +463,8 @@
       "connectFailed": "Kişisel yetkilendirme başlatılamadı",
       "disconnectSuccess": "Kişisel yetkilendirme kesildi",
       "disconnectFailed": "Kişisel yetkilendirme kesilemedi"
-    }
+    },
+    "revealValue": "Kayıtlı değeri göster"
   },
   "status": {
     "sleeping": "Uykuda",
@@ -1270,7 +1272,11 @@
     "risk_create": "Oluşturma",
     "risk_update": "Güncelleme",
     "risk_delete": "Silme",
-    "risk_other": "Diğer / sınıflandırılmamış"
+    "risk_other": "Diğer / sınıflandırılmamış",
+    "viewTools": "Araçları görüntüle",
+    "toolsEmpty": "Bu grup hiçbir araca erişim vermiyor",
+    "tabGeneral": "Genel",
+    "tabServers": "Sunucular"
   },
   "market": {
     "title": "Yerel Kurulum",

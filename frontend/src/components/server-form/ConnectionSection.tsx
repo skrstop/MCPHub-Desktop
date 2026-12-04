@@ -25,11 +25,13 @@ interface ConnectionSectionProps {
   tagSuggestions: string[];
   envVars: EnvVar[];
   onAddEnvVar: () => void;
-  onEnvVarChange: (index: number, field: 'key' | 'value' | 'visible', value: string | boolean) => void;
+  onEnvVarChange: (index: number, field: 'key' | 'value', value: string) => void;
+  onRevealEnvVar?: (index: number) => void;
   onRemoveEnvVar: (index: number) => void;
   headerVars: EnvVar[];
   onAddHeaderVar: () => void;
-  onHeaderVarChange: (index: number, field: 'key' | 'value' | 'visible', value: string | boolean) => void;
+  onHeaderVarChange: (index: number, field: 'key' | 'value', value: string) => void;
+  onRevealHeaderVar?: (index: number) => void;
   onRemoveHeaderVar: (index: number) => void;
   onFieldMutated: () => void;
 }
@@ -46,10 +48,12 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
   envVars,
   onAddEnvVar,
   onEnvVarChange,
+  onRevealEnvVar,
   onRemoveEnvVar,
   headerVars,
   onAddHeaderVar,
   onHeaderVarChange,
+  onRevealHeaderVar,
   onRemoveHeaderVar,
   onFieldMutated,
 }) => {
@@ -279,9 +283,7 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
               <KeyValueListEditor
                 label={t('server.headers')}
                 addLabel={t('server.addHeader', 'Add header')}
-                visibilityLabel={t('server.valueVisible')}
                 savedValuePlaceholder={t('server.valueSaved')}
-                visibleAfterSavePlaceholder={t('server.valueVisibleAfterSave')}
                 items={headerVars}
                 onAdd={() => {
                   onFieldMutated();
@@ -291,6 +293,7 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
                   onFieldMutated();
                   onHeaderVarChange(index, field, value);
                 }}
+                onReveal={(index) => onRevealHeaderVar?.(index)}
                 onRemove={(index) => {
                   onFieldMutated();
                   onRemoveHeaderVar(index);
@@ -331,9 +334,7 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
               <KeyValueListEditor
                 label={t('server.headers')}
                 addLabel={t('server.addHeader', 'Add header')}
-                visibilityLabel={t('server.valueVisible')}
                 savedValuePlaceholder={t('server.valueSaved')}
-                visibleAfterSavePlaceholder={t('server.valueVisibleAfterSave')}
                 items={headerVars}
                 onAdd={() => {
                   onFieldMutated();
@@ -343,6 +344,7 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
                   onFieldMutated();
                   onHeaderVarChange(index, field, value);
                 }}
+                onReveal={(index) => onRevealHeaderVar?.(index)}
                 onRemove={(index) => {
                   onFieldMutated();
                   onRemoveHeaderVar(index);
@@ -357,9 +359,7 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
               <KeyValueListEditor
                 label={t('server.envVars')}
                 addLabel={t('server.addEnvVar', 'Add variable')}
-                visibilityLabel={t('server.valueVisible')}
                 savedValuePlaceholder={t('server.valueSaved')}
-                visibleAfterSavePlaceholder={t('server.valueVisibleAfterSave')}
                 items={envVars}
                 onAdd={() => {
                   onFieldMutated();
@@ -369,6 +369,7 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
                   onFieldMutated();
                   onEnvVarChange(index, field, value);
                 }}
+                onReveal={(index) => onRevealEnvVar?.(index)}
                 onRemove={(index) => {
                   onFieldMutated();
                   onRemoveEnvVar(index);
@@ -433,9 +434,7 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
               <KeyValueListEditor
                 label={t('server.envVars')}
                 addLabel={t('server.addEnvVar', 'Add variable')}
-                visibilityLabel={t('server.valueVisible')}
                 savedValuePlaceholder={t('server.valueSaved')}
-                visibleAfterSavePlaceholder={t('server.valueVisibleAfterSave')}
                 items={envVars}
                 onAdd={() => {
                   onFieldMutated();
@@ -445,6 +444,7 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
                   onFieldMutated();
                   onEnvVarChange(index, field, value);
                 }}
+                onReveal={(index) => onRevealEnvVar?.(index)}
                 onRemove={(index) => {
                   onFieldMutated();
                   onRemoveEnvVar(index);

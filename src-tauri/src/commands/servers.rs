@@ -1266,3 +1266,37 @@ mod tag_filter_tests {
         assert!(!server_matches_tag(&cfg_with_tags(None), "frontend"));
     }
 }
+
+/// 上游 #1646 桌面适配：按需揭示单个隐藏值（小眼睛）。仅 owner/admin 可调；
+/// 运行时配置不经过出口脱敏，这里直接从存量配置读取该键的明文。
+#[tauri::command]
+pub async fn reveal_server_value(
+    session: tauri::State<'_, SessionState>,
+    server_name: String,
+    field: String,
+    key: String,
+) -> Result<String, String> {
+    crate::commands::config::require_access(&session, "servers.view").await?;
+    let cfg = server_service::get_by_name(&server_name)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("server '{server_name}' not found"))?;
+    if let Some(p) = crate::services::data_scope::principal_from_session(&session)
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        if !crate::services::data_scope::can_edit_server(&p, &cfg) {
+            return Err("Permission denied: not the server owner".to_string());
+        }
+    } else {
+        return Err("Permission denied".to_string());
+    }
+    let values = match field.as_str() {
+        "env" => cfg.env.clone(),
+        "headers" => cfg.headers.clone(),
+        _ => return Err(format!("invalid field '{field}'")),
+    };
+    values
+        .and_then(|m| m.get(&key).cloned())
+        .ok_or_else(|| format!("key '{key}' not found"))
+}

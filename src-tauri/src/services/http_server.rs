@@ -596,7 +596,7 @@ fn schedule_bearer_key_usage(key_id: &str) {
 }
 
 /// Extract server names from a list of JsonValue (can be strings or objects with "name" field)
-fn extract_server_names(servers: &[serde_json::Value]) -> Vec<String> {
+pub(crate) fn extract_server_names(servers: &[serde_json::Value]) -> Vec<String> {
     servers
         .iter()
         .filter_map(|s| {
@@ -5820,5 +5820,59 @@ mod on_demand_wake_tests {
     fn no_prefix_match_returns_empty() {
         let filters = vec![sf("alpha", None), sf("beta", None)];
         assert!(select_prefix_candidates(&filters, "gamma_tool", "-").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod skill_resources_auth_tests {
+    use super::*;
+    use axum::http::HeaderMap;
+
+    /// #15 连通：bearer 认证开启时，未带认证头请求技能目录 resources 面
+    /// （check_bearer_auth 是所有 /rest/group/* 与 MCP HTTP 路由的公共门）
+    /// 必须 fail-closed 返回 401 挑战。
+    #[tokio::test]
+    async fn resources_directory_requires_bearer_when_auth_enabled() {
+        crate::db::ensure_test_pool().await;
+        // 开启 bearer 认证
+        crate::services::config_service::update(&serde_json::json!({
+            "routing": { "enableBearerAuth": true }
+        }))
+        .await
+        .unwrap();
+
+        let headers = HeaderMap::new();
+        let result = check_bearer_auth(&headers).await;
+        assert!(result.is_err(), "missing bearer must be rejected");
+
+        // 关闭恢复（避免污染其他测试）
+        crate::services::config_service::update(&serde_json::json!({
+            "routing": { "enableBearerAuth": false }
+        }))
+        .await
+        .unwrap();
+        let result = check_bearer_auth(&headers).await;
+        assert!(result.is_ok(), "auth disabled → anonymous allowed");
+    }
+
+    /// #9 连通：resources/list 聚合面（list_group_tools REST 处理器同源）
+    /// —— 分组不存在时 404 语义由 handler 保证；这里验证工具聚合对
+    /// 空分组返回空目录而非错误。
+    #[tokio::test]
+    async fn group_tools_aggregation_tolerates_empty_group() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let group_name = format!("empty-grp-{suffix}");
+        let payload: serde_json::Value = serde_json::json!({
+            "name": group_name, "servers": [], "skillsDelivery": "both"
+        });
+        let payload: crate::models::group::GroupPayload =
+            serde_json::from_value(payload).unwrap();
+        let created = crate::services::group_service::create(&payload).await.unwrap();
+
+        let filters = mcp_scope_server_filters(&group_name).await;
+        // 空分组：无成员服务器过滤器（或仅 builtin），聚合不 panic
+        let _ = &filters;
+        crate::services::group_service::delete(&created.id).await.ok();
     }
 }

@@ -517,6 +517,7 @@ pub fn run() {
             commands::servers::list_servers,
             commands::servers::search_servers,
             commands::servers::get_server,
+            commands::servers::reveal_server_value,
             commands::servers::add_server,
             commands::servers::update_server,
             commands::servers::delete_server,
@@ -547,6 +548,7 @@ pub fn run() {
             commands::mcpb::upload_mcpb,
             // Group commands
             commands::groups::list_groups,
+            commands::groups::group_tools,
             commands::groups::search_groups,
             commands::groups::add_group,
             commands::groups::update_group,

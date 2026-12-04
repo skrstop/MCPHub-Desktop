@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Edit3, Trash2, Copy, Check, Link as LinkIcon, FileCode, ChevronDown } from 'lucide-react';
+import { Edit3, Trash2, Copy, Check, Link as LinkIcon, FileCode, ChevronDown, Wrench, X, Sparkles, Loader2 } from 'lucide-react';
 import { Group, Server, IGroupServerConfig, GroupCost } from '@/types';
 import DeleteDialog from '@/components/ui/DeleteDialog';
 import CopyClientConfigDialog from '@/components/ui/CopyClientConfigDialog';
@@ -9,6 +9,7 @@ import {
   type ClientSnippetTarget,
 } from '@/utils/mcpClientSnippets';
 import { copyText } from '@/utils/clipboard';
+import { getGroupTools } from '@/services/groupService';
 import { useToast } from '@/contexts/ToastContext';
 import { useSettingsData } from '@/hooks/useSettingsData';
 import { formatTokens, percentSaved } from '@/utils/contextCost';
@@ -60,6 +61,7 @@ const GroupCard = ({ group, servers, onEdit, onDelete, cost }: GroupCardProps) =
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [showCopyDropdown, setShowCopyDropdown] = useState(false);
+  const [showTools, setShowTools] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -142,6 +144,8 @@ const GroupCard = ({ group, servers, onEdit, onDelete, cost }: GroupCardProps) =
   };
 
   const totalVisibleTools = groupServers.reduce((acc, s) => acc + tally(s).visibleTools, 0);
+  const totalVisibleResources = groupServers.reduce((acc, s) => acc + tally(s).visibleResources, 0);
+  const totalVisiblePrompts = groupServers.reduce((acc, s) => acc + tally(s).visiblePrompts, 0);
 
   return (
     <div className="hub-card flex h-full flex-col overflow-visible">
@@ -226,6 +230,13 @@ const GroupCard = ({ group, servers, onEdit, onDelete, cost }: GroupCardProps) =
               </div>
             )}
           </div>
+          <button
+            onClick={() => setShowTools(true)}
+            className="hub-icon-btn sm"
+            title={t('groups.viewTools')}
+          >
+            <Wrench size={13} />
+          </button>
           {onEdit && (
           <button
             onClick={() => onEdit(group)}
@@ -385,7 +396,28 @@ const GroupCard = ({ group, servers, onEdit, onDelete, cost }: GroupCardProps) =
             <span style={{ color: 'var(--hub-ink-2)' }}>{groupServers.length}</span>{' '}
             {t('nav.servers').toLowerCase()} ·{' '}
             <span style={{ color: 'var(--hub-ink-2)' }}>{totalVisibleTools}</span>{' '}
-            {t('server.tools').toLowerCase()}
+            {t('server.tools').toLowerCase()} ·{' '}
+            <span style={{ color: 'var(--hub-ink-2)' }}>{totalVisiblePrompts}</span>{' '}
+            {t('server.prompts').toLowerCase()} ·{' '}
+            <span style={{ color: 'var(--hub-ink-2)' }}>{totalVisibleResources}</span>{' '}
+            {t('server.resources').toLowerCase()}
+            {group.skillsDelivery && group.skillsDelivery !== 'native' && (
+              <> ·{' '}
+                <span
+                  className="hub-tag"
+                  title={t('groups.skillsDelivery')}
+                >
+                  {t('skills.title')}:{' '}
+                  {t(
+                    group.skillsDelivery === 'off'
+                      ? 'groups.skillsDeliveryOff'
+                      : group.skillsDelivery === 'tools'
+                        ? 'groups.skillsDeliveryTools'
+                        : 'groups.skillsDeliveryBoth',
+                  )}
+                </span>
+              </>
+            )}
           </div>
           {cost && (
             <div className="hub-mono mt-1" style={{ fontSize: 11.5, color: 'var(--hub-ink-3)' }}>
@@ -435,6 +467,9 @@ const GroupCard = ({ group, servers, onEdit, onDelete, cost }: GroupCardProps) =
         onClose={() => setClientConfigTarget(null)}
       />
 
+      {showTools && (
+        <GroupToolsDialog groupName={group.name} onClose={() => setShowTools(false)} />
+      )}
       <DeleteDialog
         isOpen={showDeleteDialog}
         onClose={() => setShowDeleteDialog(false)}
@@ -445,6 +480,89 @@ const GroupCard = ({ group, servers, onEdit, onDelete, cost }: GroupCardProps) =
         serverName={group.name}
         isGroup={true}
       />
+    </div>
+  );
+};
+
+/** 分组「查看工具」弹窗：与 /mcp/{group} tools/list 同语义的完整目录。 */
+export const GroupToolsDialog: React.FC<{ groupName: string; onClose: () => void }> = ({
+  groupName,
+  onClose,
+}) => {
+  const { t } = useTranslation();
+  const [tools, setTools] = useState<Record<string, unknown>[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    getGroupTools(groupName)
+      .then((ts) => {
+        if (alive) setTools(ts);
+      })
+      .catch((e) => {
+        if (alive) setError(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [groupName]);
+
+  return (
+    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={t('groups.viewTools')}>
+      <div className="bg-white dark:bg-gray-800 rounded-xl shadow-2xl max-w-2xl w-full mx-4 border border-gray-100 dark:border-gray-700 max-h-[90vh] flex flex-col">
+        <div className="flex items-center justify-between p-5 border-b border-[var(--hub-line-2)]">
+          <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100">
+            {t('groups.viewTools')} · {groupName}
+          </h2>
+          <button onClick={onClose} className="hub-icon-btn sm" aria-label={t('common.close')}>
+            <X size={16} />
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto p-5 space-y-3">
+          {loading ? (
+            <div className="flex items-center gap-2 text-[13px]" style={{ color: 'var(--hub-ink-3)' }}>
+              <Loader2 size={14} className="animate-spin" /> {t('common.loading')}
+            </div>
+          ) : error ? (
+            <div className="text-[13px]" style={{ color: 'var(--hub-err)' }}>{error}</div>
+          ) : tools.length === 0 ? (
+            <div className="text-[13px]" style={{ color: 'var(--hub-ink-3)' }}>{t('groups.toolsEmpty')}</div>
+          ) : (
+            tools.map((tool, idx) => {
+              const name = String(tool.name ?? '');
+              const desc = String(tool.description ?? '');
+              const schema = tool.inputSchema as Record<string, unknown> | undefined;
+              const props = (schema?.properties ?? {}) as Record<string, Record<string, unknown>>;
+              const required = (schema?.required ?? []) as string[];
+              return (
+                <div key={`${name}-${idx}`} className="hub-card" style={{ padding: '12px 14px', background: 'var(--hub-surface)' }}>
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <Sparkles size={14} style={{ color: 'var(--hub-accent)' }} />
+                    <span className="hub-mono text-[13px] font-medium" style={{ color: 'var(--hub-ink)' }}>{name}</span>
+                  </div>
+                  <p className="text-[12.5px] mb-2" style={{ color: 'var(--hub-ink-2)' }}>{desc}</p>
+                  {Object.keys(props).length > 0 && (
+                    <div className="text-[12px]" style={{ color: 'var(--hub-ink-3)' }}>
+                      {Object.entries(props).map(([key, prop]) => (
+                        <div key={key} className="hub-mono">
+                          {key}
+                          {required.includes(key) && <span style={{ color: 'var(--hub-err)' }}> *</span>}
+                          {prop?.type ? ` (${String(prop.type)})` : ''}
+                          {prop?.description ? ` — ${String(prop.description)}` : ''}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
     </div>
   );
 };

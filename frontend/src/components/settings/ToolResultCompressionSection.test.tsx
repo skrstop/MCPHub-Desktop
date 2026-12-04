@@ -31,10 +31,11 @@ const renderSection = (props: Partial<Parameters<typeof ToolResultCompressionSec
 afterEach(cleanup);
 
 describe('ToolResultCompressionSection', () => {
-  it('isTauri 时不渲染任何内容', () => {
+  it('isTauri 时同样渲染设置项（桌面端已启用该分区）', () => {
     setupTauriEnv();
     const { container } = renderSection();
-    expect(container.innerHTML).toBe('');
+    expect(container.innerHTML).not.toBe('');
+    expect(screen.getByText('settings.toolResultCompressionTitle')).toBeTruthy();
   });
 
   it('折叠时不渲染表单，点击头部触发 onToggle', () => {

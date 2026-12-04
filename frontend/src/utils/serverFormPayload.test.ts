@@ -420,3 +420,137 @@ describe('buildServerPayload: sparse field fallbacks', () => {
     expect(p.config.options).toEqual({});
   });
 });
+
+describe('buildServerPayload: #1547 rewrite regression (G1-G10)', () => {
+  const base = baseForm as ServerFormData;
+
+  it('G1: round-trips the stored proxychains config untouched', () => {
+    const proxy = { enabled: true, type: 'socks5' as const, host: '127.0.0.1', port: 1080 };
+    const form = { ...base, command: 'x', proxy } as ServerFormData;
+    const p = buildServerPayload({ formData: form, serverType: 'stdio', envVars: [], headerVars: [] });
+    expect(p.config.proxy).toEqual(proxy);
+  });
+
+  it('G2: keeps perSessionClient when set, drops it for openapi', () => {
+    const form = { ...base, url: 'https://x/mcp', perSessionClient: true } as ServerFormData;
+    const p = buildServerPayload({ formData: form, serverType: 'streamable-http', envVars: [], headerVars: [] });
+    expect(p.config.perSessionClient).toBe(true);
+    const oa = { ...base, openapi: { inputMode: 'url' as const, url: 'https://x/openapi.json', perSessionClient: true } } as unknown as ServerFormData;
+    const p2 = buildServerPayload({ formData: oa, serverType: 'openapi', envVars: [], headerVars: [] });
+    expect(p2.config.perSessionClient).toBeUndefined();
+  });
+
+  it('G3: keepAlive enabled carries interval; disabled clears it', () => {
+    const form = { ...base, url: 'https://x/mcp', keepAlive: { enabled: true, interval: 30000 } } as ServerFormData;
+    const p = buildServerPayload({ formData: form, serverType: 'sse', envVars: [], headerVars: [] });
+    expect(p.config.enableKeepAlive).toBe(true);
+    expect(p.config.keepAliveInterval).toBe(30000);
+    const off = { ...base, url: 'https://x/mcp', keepAlive: { enabled: false, interval: 30000 } } as ServerFormData;
+    const p2 = buildServerPayload({ formData: off, serverType: 'sse', envVars: [], headerVars: [] });
+    expect(p2.config.enableKeepAlive).toBe(false);
+    expect(p2.config.keepAliveInterval).toBeUndefined();
+  });
+
+  it('G4: protocolNegotiation only applies to streamable-http', () => {
+    const form = { ...base, url: 'https://x/mcp', protocolNegotiation: 'legacy' as const } as ServerFormData;
+    const p = buildServerPayload({ formData: form, serverType: 'streamable-http', envVars: [], headerVars: [] });
+    expect(p.config.protocolNegotiation).toBe('legacy');
+    const p2 = buildServerPayload({ formData: form, serverType: 'sse', envVars: [], headerVars: [] });
+    expect(p2.config.protocolNegotiation).toBeUndefined();
+  });
+
+  it('G5: openapi specSecurity is emitted from form fields', () => {
+    const form = {
+      ...base,
+      openapi: {
+        inputMode: 'url' as const,
+        url: 'https://x/openapi.json',
+        specSecurityType: 'http' as const,
+        specHttpScheme: 'bearer' as const,
+        specHttpCredentials: 'tok',
+      },
+    } as ServerFormData;
+    const p = buildServerPayload({ formData: form, serverType: 'openapi', envVars: [], headerVars: [] });
+    expect(p.config.openapi?.specSecurity).toEqual({
+      type: 'http',
+      http: { scheme: 'bearer', credentials: 'tok' },
+    });
+  });
+
+  it('G6: metadata links round-trip and clear on empty', () => {
+    const form = {
+      ...base,
+      command: 'x',
+      repositoryUrl: ' https://github.com/a/b ',
+      documentationUrl: 'https://docs.example.com',
+    } as ServerFormData;
+    const p = buildServerPayload({ formData: form, serverType: 'stdio', envVars: [], headerVars: [] });
+    expect(p.config.repositoryUrl).toBe('https://github.com/a/b');
+    expect(p.config.documentationUrl).toBe('https://docs.example.com');
+    const cleared = { ...base, command: 'x', repositoryUrl: '  ', documentationUrl: '' } as ServerFormData;
+    const p2 = buildServerPayload({ formData: cleared, serverType: 'stdio', envVars: [], headerVars: [] });
+    expect(p2.config.repositoryUrl).toBeUndefined();
+    expect(p2.config.documentationUrl).toBeUndefined();
+  });
+
+  it('G8: non-editable OAuth sub-fields round-trip (dynamicRegistration/redirectUri/revocationEndpoint/authorizationParams)', () => {
+    const dyn = { enabled: true, issuer: 'https://i' };
+    const form = {
+      ...base,
+      url: 'https://x/mcp',
+      oauth: {
+        clientId: 'c',
+        dynamicRegistration: dyn,
+        redirectUri: 'http://localhost:3000/cb',
+        revocationEndpoint: 'https://x/revoke',
+        authorizationParams: { access_type: 'offline' },
+      },
+    } as unknown as ServerFormData;
+    const p = buildServerPayload({ formData: form, serverType: 'streamable-http', envVars: [], headerVars: [] });
+    expect(p.config.oauth?.dynamicRegistration).toEqual(dyn);
+    expect(p.config.oauth?.redirectUri).toBe('http://localhost:3000/cb');
+    expect(p.config.oauth?.revocationEndpoint).toBe('https://x/revoke');
+    expect(p.config.oauth?.authorizationParams).toEqual({ access_type: 'offline' });
+  });
+
+  it('#1646: unre-filled hidden rows retain; deleted keys land in removeValues; revealed/edited values are sent', () => {
+    const form = { ...base, command: 'x' } as ServerFormData;
+    const envVars: EnvVar[] = [
+      { key: 'KEEP', value: '', retain: true, hidden: true },
+      { key: 'NEW', value: 'v' },
+    ];
+    const p = buildServerPayload({
+      formData: form,
+      serverType: 'stdio',
+      envVars,
+      headerVars: [],
+      originalKeys: { env: ['KEEP', 'GONE', 'OLD'] },
+    });
+    expect(p.config.env).toEqual({ NEW: 'v' });
+    expect(p.config.retainValues).toEqual({ env: ['KEEP'] });
+    expect(p.config.removeValues).toEqual({ env: ['GONE', 'OLD'] });
+  });
+
+  it('#1646: revealed (eye) value is sent as a replacement, not retained', () => {
+    const form = { ...base, command: 'x' } as ServerFormData;
+    const envVars: EnvVar[] = [{ key: 'SECRET', value: 'hush', retain: false, hidden: true }];
+    const p = buildServerPayload({
+      formData: form,
+      serverType: 'stdio',
+      envVars,
+      headerVars: [],
+      originalKeys: { env: ['SECRET'] },
+    });
+    expect(p.config.env).toEqual({ SECRET: 'hush' });
+    expect(p.config.retainValues).toBeUndefined();
+    expect(p.config.removeValues).toBeUndefined();
+  });
+
+  it('G10: duplicate/create prefill produces a full standalone payload (no edit-only fields)', () => {
+    const form = { ...base, command: 'x', env: [] } as ServerFormData;
+    const p = buildServerPayload({ formData: form, serverType: 'stdio', envVars: [], headerVars: [] });
+    expect(p.config.retainValues).toBeUndefined();
+    expect(p.config.removeValues).toBeUndefined();
+    expect(p.config.expectedVisibleValues).toBeUndefined();
+  });
+});

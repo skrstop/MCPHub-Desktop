@@ -321,7 +321,8 @@
       "personalDisconnect": "Desconectar",
       "personalError": "Error en la autorización personal",
       "personalSuccess": "Autorización personal guardada. Vuelve a Panel → Servidores.",
-      "allowInsecureTokenEndpointHelpDesktop": "Desactivado por defecto. Envía credenciales y tokens a este servidor upstream sin TLS. Actívelo solo en redes confiables; se recomienda HTTPS."
+      "allowInsecureTokenEndpointHelpDesktop": "Desactivado por defecto. Envía credenciales y tokens a este servidor upstream sin TLS. Actívelo solo en redes confiables; se recomienda HTTPS.",
+      "providerDefault": "Valor predeterminado del proveedor"
     },
     "builtinBadge": "Integrado",
     "builtinServer": "Servidor integrado (no editable/eliminable)",
@@ -433,7 +434,8 @@
       "connectFailed": "No se pudo iniciar la autorización personal",
       "disconnectSuccess": "Autorización personal desconectada",
       "disconnectFailed": "No se pudo desconectar la autorización personal"
-    }
+    },
+    "revealValue": "Mostrar valor guardado"
   },
   "status": {
     "sleeping": "En suspensión",
@@ -1309,7 +1311,11 @@
     "risk_create": "Creación",
     "risk_update": "Actualización",
     "risk_delete": "Eliminación",
-    "risk_other": "Otros / sin clasificar"
+    "risk_other": "Otros / sin clasificar",
+    "viewTools": "Ver herramientas",
+    "toolsEmpty": "Este grupo no expone herramientas",
+    "tabGeneral": "General",
+    "tabServers": "Servidores"
   },
   "market": {
     "title": "Instalación local",

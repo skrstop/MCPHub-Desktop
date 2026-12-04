@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next';
 import { FileText } from 'lucide-react';
 import { Switch } from '@/components/ui/ToggleGroup';
 import { useToast } from '@/contexts/ToastContext';
-import { isTauri } from '@/utils/tauriClient';
 import { PermissionChecker } from '@/components/PermissionChecker';
 import { PERMISSIONS } from '@/constants/permissions';
 import { SectionTitle } from '@/components/settings/SearchHighlight';
@@ -28,7 +27,7 @@ interface ToolResultCompressionSectionProps {
   updateConfigBatch: (updates: Record<string, unknown>) => Promise<unknown> | unknown;
 }
 
-/** 工具结果压缩分区（web 模式专属，桌面端隐藏）。 */
+/** 工具结果压缩分区（桌面/web 共用；配置经 /system-config 通用合并持久化）。 */
 const ToolResultCompressionSection: React.FC<ToolResultCompressionSectionProps> = ({
   expanded,
   onToggle,
@@ -106,8 +105,6 @@ const ToolResultCompressionSection: React.FC<ToolResultCompressionSectionProps> 
       showToast(t('settings.noChanges') || 'No changes to save', 'info');
     }
   };
-
-  if (isTauri()) return null;
 
   return (
     <PermissionChecker permissions={PERMISSIONS.SETTINGS_SMART_ROUTING}>

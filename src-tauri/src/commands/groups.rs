@@ -130,3 +130,65 @@ pub async fn search_groups(
     }
     Ok(result)
 }
+
+/// 分组「查看工具」：聚合该分组经 MCP 桥接面暴露的完整工具目录
+/// （成员服务器工具 + 分组 allow-list 过滤 + #1587 技能工具），与
+/// /mcp/{group} tools/list 同语义。供分组卡片的工具查看弹窗使用。
+#[tauri::command]
+pub async fn group_tools(
+    session: State<'_, SessionState>,
+    group_name: String,
+) -> Result<Vec<serde_json::Value>, String> {
+    let principal = crate::services::data_scope::principal_from_session(&session)
+        .await
+        .map_err(|e| e.to_string())?;
+    let groups = group_service::list_all().await.map_err(|e| e.to_string())?;
+    let group = groups
+        .into_iter()
+        .find(|g| g.name == group_name)
+        .ok_or_else(|| "Group not found".to_string())?;
+    if let Some(p) = &principal {
+        if !crate::services::data_scope::group_visible(p, &group) {
+            return Err("Group not found".to_string());
+        }
+    } else {
+        return Err("Group not found".to_string());
+    }
+
+    let group_filters = crate::services::http_server::mcp_scope_server_filters(&group_name).await;
+    let mut tools: Vec<serde_json::Value> = Vec::new();
+    for sf in &group_filters {
+        // 仅聚合该分组的成员服务器
+        let member_names = crate::services::http_server::extract_server_names(&group.servers);
+        if !member_names.contains(&sf.name) {
+            continue;
+        }
+        if let Ok(server_tools) = crate::mcp::pool::list_tools_for(&sf.name).await {
+            let mut filtered = crate::services::server_tool_config_service::apply_tool_filters(
+                &sf.name,
+                server_tools,
+            )
+            .await
+            .unwrap_or_else(|_| vec![]);
+            if sf.name == crate::rag::service::BUILTIN_SERVER_NAME {
+                filtered
+                    .retain(|t| !crate::smart_routing::meta::is_meta_tool(&t.name));
+            }
+            if let Some(allowed) = &sf.tools {
+                filtered.retain(|t| allowed.iter().any(|a| a == &t.name));
+            }
+            for t in filtered {
+                let _ = &t; // Tool 序列化
+                tools.push(serde_json::to_value(&t).unwrap_or(serde_json::Value::Null));
+            }
+        }
+    }
+
+    // #1587：分组技能投递（tools/both）——追加三个只读技能工具
+    if crate::services::skill_mcp_tools::should_expose_skill_tools(&group_name).await {
+        for def in crate::services::skill_mcp_tools::skill_tool_definitions() {
+            tools.push(def);
+        }
+    }
+    Ok(tools)
+}

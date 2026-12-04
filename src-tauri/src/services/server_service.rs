@@ -1127,3 +1127,57 @@ mod protocol_negotiation_tests {
         crate::services::bearer_key_service::delete(&key.id).await.unwrap();
     }
 }
+
+#[cfg(test)]
+mod stdio_gate_tests {
+    use super::*;
+
+    /// #17：非 admin 且未授权 allow_stdio_install 的 owner，其 stdio 服务器
+    /// 运行时不合格；admin owner 恒合格；非 stdio 配置不受影响。
+    #[tokio::test]
+    async fn stdio_runtime_gate_blocks_unauthorized_owner() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let owner = format!("stdio-owner-{suffix}");
+        // 建一个非 admin、未授权用户
+        sqlx::query(
+            "INSERT OR IGNORE INTO users (username, password_hash, role, allow_stdio_install) VALUES (?, 'x', 'user', 0)",
+        )
+        .bind(&owner)
+        .execute(db::pool())
+        .await
+        .unwrap();
+
+        let mut cfg = ServerConfig::default();
+        cfg.name = format!("stdio-srv-{suffix}");
+        cfg.server_type = ServerType::Stdio;
+        cfg.command = Some("echo".into());
+        cfg.owner = Some(owner.clone());
+        cfg.requires_stdio_owner_grant = Some(true);
+        assert!(stdio_runtime_eligible(&cfg).await.is_err(), "unauthorized owner must be blocked");
+
+        // 授权后合格
+        sqlx::query("UPDATE users SET allow_stdio_install = 1 WHERE username = ?")
+            .bind(&owner)
+            .execute(db::pool())
+            .await
+            .unwrap();
+        assert!(stdio_runtime_eligible(&cfg).await.is_ok(), "granted owner passes");
+
+        // 非 stdio 配置不受门控影响
+        let mut remote = ServerConfig::default();
+        remote.name = format!("remote-srv-{suffix}");
+        remote.server_type = ServerType::StreamableHttp;
+        remote.url = Some("https://example.com/mcp".into());
+        remote.owner = Some(owner.clone());
+        remote.requires_stdio_owner_grant = Some(true);
+        assert!(stdio_runtime_eligible(&remote).await.is_ok());
+
+        // 清理
+        sqlx::query("DELETE FROM users WHERE username = ?")
+            .bind(&owner)
+            .execute(db::pool())
+            .await
+            .unwrap();
+    }
+}

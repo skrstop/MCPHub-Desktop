@@ -417,3 +417,7 @@
 | 六语言 | valueVisible/valueSaved/valueVisibleAfterSave ×6 补齐；tabConnection 等已有 | ✅ |
 
 验证：tsc 0 错 + 前端 2228 全过（Rust 无改动）。
+
+### 2026-12-04 20 项验证问题处置 ✅
+
+用户逐项验证后提出 20 项问题。修复 5（providerDefault 六语言、压缩分区桌面早退、凭据卡折叠、discover 路由顺序、env 回显语义重做 + reveal_server_value 命令）；新增 3（group_tools 命令 + 分组查看工具弹窗、分组卡统计行、分组表单三页签）；测试补齐 7 组 21 例（技能工具连通/bearer 门控/stdio 资格门/G1-G10 回归/13 路由保留/ServerForm 行为）；入口澄清 3（stdio 开关在用户表单、折叠区在工具卡、投递模式在分组表单技能页签）。Rust 610 + tsc 0 + 前端 2244 全过。

@@ -351,7 +351,8 @@
       "personalDisconnect": "Déconnecter",
       "personalError": "Échec de l’autorisation personnelle",
       "personalSuccess": "Autorisation personnelle enregistrée. Retournez au tableau de bord → Serveurs.",
-      "allowInsecureTokenEndpointHelpDesktop": "Désactivé par défaut. Envoie les identifiants et jetons à ce serveur amont sans TLS. À activer uniquement sur un réseau de confiance ; HTTPS recommandé."
+      "allowInsecureTokenEndpointHelpDesktop": "Désactivé par défaut. Envoie les identifiants et jetons à ce serveur amont sans TLS. À activer uniquement sur un réseau de confiance ; HTTPS recommandé.",
+      "providerDefault": "Valeur par défaut du fournisseur"
     },
     "duplicate": "Dupliquer",
     "nameInvalid": "Le nom du serveur ne peut contenir que des lettres, chiffres, points, underscores et traits d'union (ni espaces ni caractères spéciaux)",
@@ -462,7 +463,8 @@
       "connectFailed": "Échec du démarrage de l'autorisation personnelle",
       "disconnectSuccess": "Autorisation personnelle déconnectée",
       "disconnectFailed": "Échec de la déconnexion de l'autorisation personnelle"
-    }
+    },
+    "revealValue": "Afficher la valeur enregistrée"
   },
   "status": {
     "sleeping": "En veille",
@@ -1270,7 +1272,11 @@
     "risk_create": "Création",
     "risk_update": "Mise à jour",
     "risk_delete": "Suppression",
-    "risk_other": "Autres / non classés"
+    "risk_other": "Autres / non classés",
+    "viewTools": "Voir les outils",
+    "toolsEmpty": "Aucun outil exposé par ce groupe",
+    "tabGeneral": "Général",
+    "tabServers": "Serveurs"
   },
   "market": {
     "title": "Installation locale",

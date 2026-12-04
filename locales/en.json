@@ -355,7 +355,8 @@
       "personalDisconnect": "Disconnect",
       "personalError": "Personal authorization failed",
       "personalSuccess": "Personal authorization saved. Return to Dashboard → Servers.",
-      "allowInsecureTokenEndpointHelpDesktop": "Off by default. Sends credentials and tokens to this upstream server over non-TLS. Only enable on trusted networks; HTTPS is recommended."
+      "allowInsecureTokenEndpointHelpDesktop": "Off by default. Sends credentials and tokens to this upstream server over non-TLS. Only enable on trusted networks; HTTPS is recommended.",
+      "providerDefault": "Provider default"
     },
     "duplicate": "Duplicate",
     "nameInvalid": "Server name can only contain letters, numbers, dots, underscores, and hyphens (no spaces or special characters)",
@@ -462,7 +463,8 @@
       "connectFailed": "Failed to start personal authorization",
       "disconnectSuccess": "Personal authorization disconnected",
       "disconnectFailed": "Failed to disconnect personal authorization"
-    }
+    },
+    "revealValue": "Reveal saved value"
   },
   "status": {
     "sleeping": "Sleeping",
@@ -1270,7 +1272,11 @@
     "risk_create": "Create",
     "risk_update": "Update",
     "risk_delete": "Delete",
-    "risk_other": "Other / unclassified"
+    "risk_other": "Other / unclassified",
+    "viewTools": "View tools",
+    "toolsEmpty": "No tools exposed by this group",
+    "tabGeneral": "General",
+    "tabServers": "Servers"
   },
   "market": {
     "title": "Local Installation",

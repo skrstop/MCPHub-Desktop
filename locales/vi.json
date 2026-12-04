@@ -355,7 +355,8 @@
       "personalDisconnect": "Ngắt kết nối",
       "personalError": "Ủy quyền cá nhân thất bại",
       "personalSuccess": "Đã lưu ủy quyền cá nhân. Quay lại Bảng điều khiển → Máy chủ.",
-      "allowInsecureTokenEndpointHelpDesktop": "Tắt theo mặc định. Gửi thông tin xác thực và token đến máy chủ nguồn này qua kết nối không TLS. Chỉ bật trên mạng đáng tin cậy; khuyến nghị dùng HTTPS."
+      "allowInsecureTokenEndpointHelpDesktop": "Tắt theo mặc định. Gửi thông tin xác thực và token đến máy chủ nguồn này qua kết nối không TLS. Chỉ bật trên mạng đáng tin cậy; khuyến nghị dùng HTTPS.",
+      "providerDefault": "Mặc định của nhà cung cấp"
     },
     "duplicate": "Nhân bản",
     "nameInvalid": "Tên máy chủ chỉ có thể chứa chữ cái, số, dấu chấm, dấu gạch dưới và dấu gạch ngang (không chứa khoảng trắng hoặc ký tự đặc biệt)",
@@ -462,7 +463,8 @@
       "connectFailed": "Không thể bắt đầu ủy quyền cá nhân",
       "disconnectSuccess": "Đã ngắt ủy quyền cá nhân",
       "disconnectFailed": "Không thể ngắt ủy quyền cá nhân"
-    }
+    },
+    "revealValue": "Hiện giá trị đã lưu"
   },
   "status": {
     "sleeping": "Đang ngủ",
@@ -1270,7 +1272,11 @@
     "risk_create": "Tạo",
     "risk_update": "Cập nhật",
     "risk_delete": "Xóa",
-    "risk_other": "Khác / chưa phân loại"
+    "risk_other": "Khác / chưa phân loại",
+    "viewTools": "Xem công cụ",
+    "toolsEmpty": "Nhóm này không công bố công cụ nào",
+    "tabGeneral": "Chung",
+    "tabServers": "Máy chủ"
   },
   "market": {
     "title": "Cài đặt Cục bộ",

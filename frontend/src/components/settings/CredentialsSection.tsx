@@ -25,6 +25,7 @@ const CredentialsSection: React.FC = () => {
   const [items, setItems] = useState<CredentialBinding[]>([]);
   const [loading, setLoading] = useState(true);
   const [adding, setAdding] = useState(false);
+  const [expanded, setExpanded] = useState(true);
   const [serverName, setServerName] = useState('');
   const [credName, setCredName] = useState('');
   const [credValue, setCredValue] = useState('');
@@ -101,18 +102,31 @@ const CredentialsSection: React.FC = () => {
 
   return (
     <div className="hub-card mb-6 overflow-hidden">
-      <div className="flex justify-between items-center py-3 px-5">
+      <div
+        className="flex justify-between items-center py-3 px-5 cursor-pointer transition-colors hover:bg-[var(--hub-surface-hover)]"
+        onClick={() => setExpanded((v) => !v)}
+      >
         <div className="flex items-center gap-2.5">
           <KeyRound size={15} className="text-[var(--hub-ink-2)]" />
           <h2 className="font-medium text-[var(--hub-ink)]">{t('credentials.title')}</h2>
         </div>
-        <button className="hub-btn sm" onClick={() => setAdding((v) => !v)}>
-          <Plus size={13} className="inline mr-1" />
-          {t('credentials.add')}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            className="hub-btn sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              setAdding((v) => !v);
+              setExpanded(true);
+            }}
+          >
+            <Plus size={13} className="inline mr-1" />
+            {t('credentials.add')}
+          </button>
+          <span className="text-[var(--hub-ink-3)]">{expanded ? '−' : '+'}</span>
+        </div>
       </div>
 
-      {adding && (
+      {expanded && adding && (
         <div className="px-5 pb-4 grid grid-cols-1 md:grid-cols-3 gap-3">
           <input
             className="w-full py-2 px-3 form-input"
@@ -144,6 +158,7 @@ const CredentialsSection: React.FC = () => {
         </div>
       )}
 
+      {expanded && (
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead style={{ background: 'var(--hub-bg-2)' }}>
@@ -209,6 +224,7 @@ const CredentialsSection: React.FC = () => {
           </tbody>
         </table>
       </div>
+      )}
       <p className="px-5 pb-3 text-xs text-[var(--hub-ink-3)]">{t('credentials.hint')}</p>
     </div>
   );

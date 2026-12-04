@@ -14,6 +14,7 @@ import { getServerTagOptions, normalizeTags } from '../utils/serverTags';
 import { canInstallStdio, getServerConfigPermissionError } from '../utils/serverPermissions';
 import type { Server, EnvVar, ServerFormData, User } from '@/types';
 import { apiGet } from '../utils/fetchInterceptor';
+import { invokeMapped } from '../utils/tauriClient';
 import { buildServerPayload } from '../utils/serverFormPayload';
 import { getInitialMetadataLinks } from '../utils/serverMetadataLinks';
 import { isValidServerName } from '../utils/serverName';
@@ -60,10 +61,9 @@ interface ServerFormProps {
 
 const updateValueRow = (
   row: EnvVar,
-  field: 'key' | 'value' | 'visible',
-  value: string | boolean,
+  field: 'key' | 'value',
+  value: string,
 ): EnvVar => {
-  if (field === 'visible') return { ...row, visible: value === true };
   if (typeof value !== 'string' || row[field] === value) return row;
   if (field === 'key') return { ...row, key: value, retain: false };
   return { ...row, value, retain: false, missing: false };
@@ -398,7 +398,7 @@ const ServerForm = ({
   };
 
   const handleEnvVarChange = (
-    index: number, field: 'key' | 'value' | 'visible', value: string | boolean,
+    index: number, field: 'key' | 'value', value: string,
   ) => {
     setEnvVars((prev) =>
       prev.map((item, i) => (i === index ? updateValueRow(item, field, value) : item)),
@@ -414,7 +414,7 @@ const ServerForm = ({
   };
 
   const handleHeaderVarChange = (
-    index: number, field: 'key' | 'value' | 'visible', value: string | boolean,
+    index: number, field: 'key' | 'value', value: string,
   ) => {
     setHeaderVars((prev) =>
       prev.map((item, i) => (i === index ? updateValueRow(item, field, value) : item)),
@@ -428,6 +428,33 @@ const ServerForm = ({
   const removeHeaderVar = (index: number) => {
     setHeaderVars((prev) => prev.filter((_, i) => i !== index));
   };
+
+  // 小眼睛：按需向後端揭示一个隐藏的存量值（owner/admin 门控在命令内）。
+  const revealValue = async (
+    setter: React.Dispatch<React.SetStateAction<EnvVar[]>>,
+    field: 'env' | 'headers',
+    index: number,
+  ) => {
+    const row = (field === 'env' ? envVars : headerVars)[index];
+    if (!row?.key.trim() || !initialData?.name) return;
+    try {
+      const value = await invokeMapped<string>('reveal_server_value', {
+        serverName: initialData.name,
+        field,
+        key: row.key,
+      });
+      setter((prev) =>
+        prev.map((item, i) =>
+          i === index ? { ...item, value, retain: false, missing: false } : item,
+        ),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleRevealEnvVar = (index: number) => void revealValue(setEnvVars, 'env', index);
+  const handleRevealHeaderVar = (index: number) => void revealValue(setHeaderVars, 'headers', index);
 
   const handleOAuthChange = <K extends keyof NonNullable<ServerFormData['oauth']>>(
     field: K,
@@ -519,7 +546,14 @@ const ServerForm = ({
           : undefined,
       });
 
-      if (isEdit) payload.config.expectedVisibleValues = initialData?.config?.visibleValues ?? {};
+      if (isEdit) {
+        payload.config.expectedVisibleValues = initialData?.config?.visibleValues ?? {};
+        // 值可见性开关已从表单移除（默认全隐藏 + 小眼睛按需揭示）：
+        // 原样往返存量 visibleValues，避免保存时被清空。
+        if (payload.config.visibleValues === undefined) {
+          payload.config.visibleValues = initialData?.config?.visibleValues;
+        }
+      }
       const permissionError = getServerConfigPermissionError(payload.config, isAdmin);
       if (permissionError) {
         setError(t(permissionError));
@@ -673,10 +707,12 @@ const ServerForm = ({
               envVars={envVars}
               onAddEnvVar={addEnvVar}
               onEnvVarChange={handleEnvVarChange}
+              onRevealEnvVar={handleRevealEnvVar}
               onRemoveEnvVar={removeEnvVar}
               headerVars={headerVars}
               onAddHeaderVar={addHeaderVar}
               onHeaderVarChange={handleHeaderVarChange}
+              onRevealHeaderVar={handleRevealHeaderVar}
               onRemoveHeaderVar={removeHeaderVar}
               onFieldMutated={handleFieldMutated}
             />

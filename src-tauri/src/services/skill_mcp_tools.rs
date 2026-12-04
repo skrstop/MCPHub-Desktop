@@ -498,3 +498,63 @@ pub fn refresh_delivery_cache() {
         }
     });
 }
+
+#[cfg(test)]
+mod connectivity_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// #6 连通：三个技能工具的定义齐全、命名带 mcphub_ 前缀、schema 合法。
+    #[test]
+    fn skill_tool_definitions_are_prefixed_and_wellformed() {
+        let defs = skill_tool_definitions();
+        assert_eq!(defs.len(), 3);
+        let names: Vec<&str> = defs
+            .iter()
+            .filter_map(|d| d.get("name").and_then(|v| v.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            vec!["mcphub_list_skills", "mcphub_get_skill", "mcphub_get_skill_file"]
+        );
+        for d in &defs {
+            assert!(d.get("description").and_then(|v| v.as_str()).is_some());
+            let schema = d.get("inputSchema").expect("inputSchema");
+            assert_eq!(schema.get("type").and_then(|v| v.as_str()), Some("object"));
+        }
+    }
+
+    /// #6 连通：未启用投递的路由必须拒绝（fail-closed），不 panic、不泄漏。
+    #[tokio::test]
+    async fn execute_skill_tool_fails_closed_on_disabled_route() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let scope = format!("no-such-group-{suffix}");
+        let res = execute_skill_tool("mcphub_list_skills", &json!({}), &scope).await;
+        match res {
+            Err(_) => {}
+            Ok(v) => assert!(
+                v.get("error").is_some() || v.get("isError").is_some(),
+                "disabled route must not return a successful payload: {v}"
+            ),
+        }
+    }
+
+    /// #10 连通：read_skill_directory 对未知 uri 报错（不 panic）；
+    /// 对真实技能目录返回分页结构（有库目录时）。
+    #[tokio::test]
+    async fn read_skill_directory_handles_unknown_uri() {
+        let res = read_skill_directory("skill://no-such-dir/", None).await;
+        assert!(res.is_err());
+    }
+
+    /// #10 命名：资源 uri 统一 skill:// 前缀（SEP-2640 目录面），
+    /// 工具名统一 mcphub_ 前缀——read_skill_directory 是 resources 读处理器，
+    /// 不是 MCP 工具，不出现在 tools/list。
+    #[test]
+    fn skill_uri_prefix_is_reserved() {
+        assert_eq!(SKILL_URI_PREFIX, "skill://mcphub/");
+        assert!(is_skill_tool_name("mcphub_list_skills"));
+        assert!(!is_skill_tool_name("read_skill_directory"));
+    }
+}

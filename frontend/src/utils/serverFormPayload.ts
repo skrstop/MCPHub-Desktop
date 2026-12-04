@@ -268,13 +268,13 @@ export const buildServerPayload = ({
   // 上游 #1646：值可见性字段（后端合并语义见 server_value_visibility.rs）。
   // visibleValues = 明文回显的键；retain = 本轮未重填的存量隐藏键（值由后端
   // 取回）；removeValues = originalKeys 中已被删除的键。
+  // 值可见性（#1646 桌面语义）：表单不再提供「可显示」开关——隐藏值默认
+  // 全隐藏，小眼睛仅按需揭示视图值。未重填的隐藏行走 retain（后端从存量
+  // 取回）；被删除的键经 originalKeys 推导 removeValues；visibleValues 由
+  // ServerForm 原样往返，不在此构造。
   for (const [field, rows] of [['env', envVars], ['headers', headerVars]] as const) {
     if (config[field] === undefined) continue;
-    const visible = rows
-      .filter((row) => row.visible && !row.missing && row.key.trim())
-      .map((row) => row.key.trim());
     const retained = rows.filter((row) => row.retain && row.key.trim()).map((row) => row.key);
-    if (visible.length) (config.visibleValues ??= {})[field] = visible;
     if (retained.length) (config.retainValues ??= {})[field] = retained;
     if (originalKeys) {
       const currentKeys = new Set(rows.map((row) => row.key.trim()));

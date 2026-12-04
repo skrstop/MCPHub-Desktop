@@ -1,4 +1,3 @@
-import { Switch } from '@/components/ui/ToggleGroup';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -121,13 +120,13 @@ interface KeyValueListEditorProps {
   addLabel: string;
   items: EnvVar[];
   onAdd: () => void;
-  onChange: (index: number, field: 'key' | 'value' | 'visible', value: string | boolean) => void;
+  onChange: (index: number, field: 'key' | 'value', value: string) => void;
   onRemove: (index: number) => void;
+  /** 小眼睛：揭示一个隐藏的存量值（owner/admin，后端按需返回明文）。 */
+  onReveal?: (index: number) => void;
   keyPlaceholder: string;
   valuePlaceholder: string;
-  visibilityLabel: string;
   savedValuePlaceholder: string;
-  visibleAfterSavePlaceholder: string;
   getRemoveAriaLabel: (index: number) => string;
   separator?: string;
 }
@@ -139,14 +138,16 @@ export const KeyValueListEditor: React.FC<KeyValueListEditorProps> = ({
   onAdd,
   onChange,
   onRemove,
+  onReveal,
   keyPlaceholder,
   valuePlaceholder,
-  visibilityLabel,
   savedValuePlaceholder,
-  visibleAfterSavePlaceholder,
   getRemoveAriaLabel,
   separator = ':',
-}) => (
+}) => {
+  const { t } = useTranslation();
+  const revealLabel = t('server.revealValue', 'Reveal saved value');
+  return (
   <div>
     <div className="flex items-center justify-between gap-2 mb-2">
       <span className="text-[12.5px] font-medium text-[var(--hub-ink-2)]">{label}</span>
@@ -157,60 +158,61 @@ export const KeyValueListEditor: React.FC<KeyValueListEditorProps> = ({
     </div>
     {items.length > 0 && (
       <div className="space-y-2">
-        {items.map((item, index) => (
-          <div
-            key={index}
-            className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_auto]"
-          >
-            <input
-              type="text"
-              value={item.key}
-              readOnly={item.retain && item.hidden}
-              onChange={(e) => onChange(index, 'key', e.target.value)}
-              className={`${FORM_CONTROL_CLASS} flex-1 min-w-0 hub-mono`}
-              placeholder={keyPlaceholder}
-            />
-            <span className="text-xs text-[var(--hub-ink-3)] select-none">{separator}</span>
-            <input
-              type={item.visible ? 'text' : 'password'}
-              autoComplete="new-password"
-              value={item.value}
-              onChange={(e) => onChange(index, 'value', e.target.value)}
-              className={`${FORM_CONTROL_CLASS} flex-1 min-w-0`}
-              placeholder={
-                item.retain && item.hidden
-                  ? item.visible
-                    ? visibleAfterSavePlaceholder
-                    : savedValuePlaceholder
-                  : valuePlaceholder
-              }
-            />
-            <label className="col-span-2 row-start-2 inline-flex items-center gap-1.5 text-xs sm:col-span-1 sm:col-start-4 sm:row-start-1">
-              <Switch
-                checked={item.visible === true}
-                onCheckedChange={(checked) => onChange(index, 'visible', checked)}
-                size="compact"
-                aria-label={`${visibilityLabel} ${item.key || index + 1}`}
-              />
-              {visibilityLabel}
-              <span aria-live="polite" className="sr-only">
-                {item.retain && item.hidden && item.visible ? visibleAfterSavePlaceholder : ''}
-              </span>
-            </label>
-            <button
-              type="button"
-              onClick={() => onRemove(index)}
-              aria-label={getRemoveAriaLabel(index + 1)}
-              className="hub-icon-btn sm col-start-3 row-start-2 justify-self-end hover:text-[var(--hub-err)] sm:col-start-5 sm:row-start-1"
+        {items.map((item, index) => {
+          const masked = item.hidden && !item.value;
+          return (
+            <div
+              key={index}
+              className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_auto] items-center gap-2"
             >
-              <Trash2 size={14} />
-            </button>
-          </div>
-        ))}
+              <input
+                type="text"
+                value={item.key}
+                readOnly={item.retain && item.hidden}
+                onChange={(e) => onChange(index, 'key', e.target.value)}
+                className={`${FORM_CONTROL_CLASS} flex-1 min-w-0 hub-mono`}
+                placeholder={keyPlaceholder}
+              />
+              <span className="text-xs text-[var(--hub-ink-3)] select-none">{separator}</span>
+              <input
+                type="text"
+                autoComplete="new-password"
+                value={item.value}
+                readOnly={masked}
+                onChange={(e) => onChange(index, 'value', e.target.value)}
+                className={`${FORM_CONTROL_CLASS} flex-1 min-w-0`}
+                placeholder={masked ? savedValuePlaceholder : valuePlaceholder}
+              />
+              {masked && onReveal && (
+                <button
+                  type="button"
+                  onClick={() => onReveal(index)}
+                  aria-label={revealLabel}
+                  title={revealLabel}
+                  className="hub-icon-btn sm flex-shrink-0"
+                >
+                  <Eye size={14} />
+                </button>
+              )}
+              {!masked && (
+                <span className="w-[30px] flex-shrink-0" aria-hidden="true" />
+              )}
+              <button
+                type="button"
+                onClick={() => onRemove(index)}
+                aria-label={getRemoveAriaLabel(index + 1)}
+                className="hub-icon-btn sm flex-shrink-0 hover:text-[var(--hub-err)]"
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
+          );
+        })}
       </div>
     )}
   </div>
-);
+  );
+};
 
 interface ArgumentListEditorProps {
   label: string;
