@@ -1141,22 +1141,35 @@ mod tests {
     #[test]
     fn active_run_gate_limits_and_releases() {
         // Parallel dispatch tests may transiently hold the process-wide
-        // gate — wait for a quiet moment, then retry the acquire.
-        let g1 = (0..400).find_map(|_| {
-            let g = ActiveRunGuard::try_acquire(1);
-            if g.is_some() && ACTIVE_RUNS.load(std::sync::atomic::Ordering::SeqCst) <= 1 {
-                Some(g.unwrap())
-            } else {
-                drop(g);
-                std::thread::sleep(std::time::Duration::from_millis(25));
-                None
-            }
-        });
-        let _g1 = g1.expect("gate never became quiet");
+        // gate — wait for a quiet moment with exponential backoff, then
+        // retry the acquire. The window must outlast a fully loaded test
+        // binary (10-round serial loops showed 400x25ms ≈ 10s can be
+        // exhausted while sandbox tests hold the gate); 2s ceiling per
+        // attempt, ~90s total, keeps this deterministic under load.
+        let mut delay_ms = 25u64;
+        let g1 = (0..200)
+            .find_map(|_| {
+                let g = ActiveRunGuard::try_acquire(1);
+                if g.is_some() && ACTIVE_RUNS.load(std::sync::atomic::Ordering::SeqCst) <= 1 {
+                    Some(g.unwrap())
+                } else {
+                    drop(g);
+                    std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                    delay_ms = (delay_ms * 2).min(2000);
+                    None
+                }
+            })
+            .expect("gate never became quiet");
+        let _g1 = g1;
         assert!(ActiveRunGuard::try_acquire(1).is_none());
         drop(_g1);
-        let g2 = (0..400)
-            .find_map(|_| ActiveRunGuard::try_acquire(1))
+        let g2 = (0..200)
+            .find_map(|_| {
+                ActiveRunGuard::try_acquire(1).or_else(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    None
+                })
+            })
             .expect("gate never released");
         drop(g2);
         assert_eq!(ACTIVE_RUNS.load(std::sync::atomic::Ordering::SeqCst), 0);
