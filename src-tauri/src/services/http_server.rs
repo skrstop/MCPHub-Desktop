@@ -5537,6 +5537,9 @@ mod protected_resource_metadata_tests {
 }
 
 #[cfg(test)]
+pub static CONFIG_TOGGLE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
 mod bearer_exclude_tests {
     use super::*;
     use crate::db;
@@ -5580,6 +5583,7 @@ mod bearer_exclude_tests {
     /// else (including the RAG builtin server) visible.
     #[tokio::test]
     async fn exclude_single_server_hides_only_that_server() {
+        let _config_guard = super::CONFIG_TOGGLE_LOCK.lock().unwrap();
         crate::db::ensure_test_pool().await;
         let suffix = uuid::Uuid::new_v4().simple().to_string();
         let srv_x = format!("ex-srv-x-{suffix}");
@@ -5608,6 +5612,7 @@ mod bearer_exclude_tests {
     /// name); stale references deny nothing extra.
     #[tokio::test]
     async fn exclude_group_expands_members_and_tolerates_stale_refs() {
+        let _config_guard = super::CONFIG_TOGGLE_LOCK.lock().unwrap();
         crate::db::ensure_test_pool().await;
         let suffix = uuid::Uuid::new_v4().simple().to_string();
         let srv_a = format!("ex-grp-a-{suffix}");
@@ -5652,6 +5657,7 @@ mod bearer_exclude_tests {
     /// #1413: excludedGroups entries may reference the group by id.
     #[tokio::test]
     async fn exclude_group_matched_by_id() {
+        let _config_guard = super::CONFIG_TOGGLE_LOCK.lock().unwrap();
         crate::db::ensure_test_pool().await;
         let suffix = uuid::Uuid::new_v4().simple().to_string();
         let srv_a = format!("ex-id-a-{suffix}");
@@ -5687,6 +5693,7 @@ mod bearer_exclude_tests {
     /// hides the builtin too (it rides the same member semantics).
     #[tokio::test]
     async fn exclude_group_with_builtin_member_hides_builtin() {
+        let _config_guard = super::CONFIG_TOGGLE_LOCK.lock().unwrap();
         crate::db::ensure_test_pool().await;
         let suffix = uuid::Uuid::new_v4().simple().to_string();
         let group_name = format!("ex-builtin-grp-{suffix}");
@@ -5721,6 +5728,7 @@ mod bearer_exclude_tests {
     /// non-exclude keys never exclude.
     #[tokio::test]
     async fn bearer_excludes_group_matches_name_or_id_only_for_exclude_keys() {
+        let _config_guard = super::CONFIG_TOGGLE_LOCK.lock().unwrap();
         crate::db::ensure_test_pool().await;
         let suffix = uuid::Uuid::new_v4().simple().to_string();
         let group_name = format!("ex-gate-grp-{suffix}");
@@ -5833,6 +5841,7 @@ mod skill_resources_auth_tests {
     /// 必须 fail-closed 返回 401 挑战。
     #[tokio::test]
     async fn resources_directory_requires_bearer_when_auth_enabled() {
+        let _config_guard = CONFIG_TOGGLE_LOCK.lock().unwrap();
         crate::db::ensure_test_pool().await;
         // 开启 bearer 认证
         crate::services::config_service::update(&serde_json::json!({
