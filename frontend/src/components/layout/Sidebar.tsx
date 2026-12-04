@@ -15,6 +15,7 @@ import {
   Wrench,
   Library,
   BrainCircuit,
+  Puzzle,
   X,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
@@ -31,6 +32,10 @@ import { usePermissionCheck } from '../PermissionChecker';
 import { PERMISSIONS } from '@/constants/permissions';
 import UserProfileMenu from '@/components/ui/UserProfileMenu';
 import { checkActivityAvailable } from '@/services/activityService';
+import {
+  getFrontendExtensionNavItems,
+  type FrontendExtensionIconProps,
+} from '@/extensions/registry';
 
 interface SidebarProps {
   collapsed: boolean;
@@ -46,6 +51,31 @@ interface MenuItem {
   beta?: boolean;
   end?: boolean;
 }
+
+/** 上游 #1658：扩展注册的侧栏项（labelKey 翻译 + 可选自定义图标/可见性检查）。 */
+const extensionMenuItems = (t: (key: string) => string): MenuItem[] =>
+  getFrontendExtensionNavItems()
+    .filter((item) => {
+      // Built-in collision guard: an extension can never shadow a core page.
+      const corePaths = new Set([
+        '/', '/servers', '/groups', '/prompts', '/resources', '/skills', '/rag',
+        '/decision', '/market', '/users', '/activity', '/logs', '/settings',
+      ]);
+      return !corePaths.has(item.path);
+    })
+    .map((item) => {
+      const IconComponent: React.ComponentType<FrontendExtensionIconProps> | undefined = item.icon;
+      return {
+        path: item.path,
+        label: t(item.labelKey),
+        icon: IconComponent ? (
+          <IconComponent className="h-4 w-4" aria-hidden="true" />
+        ) : (
+          <Puzzle className="h-4 w-4" />
+        ),
+        end: item.end,
+      };
+    });
 
 const Sidebar: React.FC<SidebarProps> = ({ collapsed, mobileOpen = false, onCloseMobile }) => {
   const { t } = useTranslation();
@@ -142,6 +172,9 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed, mobileOpen = false, onClos
     ...(marketAccess.canRead
       ? [{ path: '/market', label: t('nav.market'), icon: <Store className="h-4 w-4" /> }]
       : []),
+    // 上游 #1658：扩展注册的侧栏项（canAccess 在路由层由 ProtectedRoute 把关，
+    // 这里仅做内置路径冲突过滤）。
+    ...extensionMenuItems(t),
   ];
 
   const systemItems: MenuItem[] = [

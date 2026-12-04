@@ -392,4 +392,13 @@
 
 > **2026-12-04 用户裁定（四项全做）→ 全部实施完成**：**#1587**——桌面技能完全没有 MCP 暴露面（bridge 无 skills/list handler、无技能工具），需从零建技能 MCP 面（skills/list + 技能工具 + groups.skillsDelivery 开关 DB v55 + GroupForm/SkillPublicationForm UI），工作量大；**#1606**——SEP-2640 resources/directory/read + directoryRead capability 声明，依赖 #1587 建立的技能 MCP 面（skills/list 先行），工作量中；**#1646**——DB v55 + 值可见性字段 + ServerForm 值级开关 + 出口脱敏，工作量中；**#1652**——ToolCard `<details>` 折叠两块 + 六语言 key，工作量小。实施记录：**#1652** ToolCard 折叠（小）；**#1646** DB v55 + 值可见性全链（中）；**#1587** DB v56（groups.skills_delivery + skills.group_ids）+ `services/skill_mcp_tools.rs`（三只读工具 mcphub_list_skills/get_skill/get_skill_file，库目录遍历 + 分页 + 路径穿越守卫 + 代理对安全分页）+ bridge list_tools 追加 + call_tool 本地拦截 + 分组表单投递模式选择器（native/tools/both/off）+ SharingEditor 分组发布勾选 + 投递缓存（get_info 同步广告不 block_on）；**#1606** resources/directory/read（on_custom_request 路由 + bearer 门控 + 20/页游标分页）+ skills 扩展 directoryRead 声明。Rust 603 + tsc 0 错 + 前端 2198 全过。
 
+### 2026-12-04 origin 增量核查第六轮（9d990fc9 → origin/main，1 commit）✅
+
+| # | commit | 内容 | 桌面现状 | 裁定 |
+|---|--------|------|----------|------|
+| 1 | 63ee387e #1658 | feat(frontend)：可选仪表盘模块的前端扩展注册表（extensions/registry.ts 214 行：registerFrontendExtension + 路由/侧栏项/翻译注册 + 保留路径防劫持 + loadExtensions glob 构建期发现 + App 扩展路由 + Sidebar 扩展项 + navigationRegistry 合并 + 238 行测试） | 桌面侧栏为组件内联菜单（无中央 navigationRegistry），路由集中在 App.tsx——注册表模式可直接适配 | ✅ 已镜像（2026-12-04 实施）——`extensions/registry.ts` 完整移植（保留路径集按桌面路由定制：activity/cloud/decision/groups/login/logs/market/prompts/rag/resources/servers/settings/skills/users）+ `loadExtensions.ts` glob 发现 + main.tsx 渲染前注册 + App.tsx 扩展路由（ProtectedRoute canAccess）+ Sidebar 扩展项追加（内置路径冲突过滤 + Puzzle 默认图标 + 自定义图标组件）+ registry.test.ts 19 测试。前端 2217 全过 |
+
+> **第六轮小结**：1 commit（feat）已镜像。上游 a4c3574 → 63ee387e 共 44 commit 全部处置完毕。
+
+
 

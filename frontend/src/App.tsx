@@ -13,6 +13,7 @@ import { RagDataProvider } from './hooks/useRagData';
 import { SkillDataProvider } from './hooks/useSkillData';
 import MainLayout from './layouts/MainLayout';
 import ProtectedRoute from './components/ProtectedRoute';
+import { getFrontendExtensionRoutes } from './extensions/registry';
 import AppLoading from './components/ui/AppLoading';
 import { HttpServerStatusProvider } from './components/HttpServerStatusListener';
 import { UpdateCheckProvider } from './contexts/UpdateCheckContext';
@@ -80,6 +81,7 @@ const RouteFallback: React.FC = () => <AppLoading fullScreen />;
 
 function App() {
   const basename = getBasePath();
+  const extensionRoutes = getFrontendExtensionRoutes();
   return (
     <AppErrorBoundary>
     <ThemeProvider>
@@ -122,6 +124,16 @@ function App() {
                       <Route path="/cloud" element={<Navigate to="/market" replace />} />
                       <Route path="/cloud/:serverName" element={<CloudRedirect />} />
                       <Route path="/settings" element={<SettingsPage />} />
+
+                      {/* Routes registered by optional frontend extensions (origin #1658) */}
+                      {extensionRoutes.map((route) => (
+                        <Route
+                          key={`extension:${route.path}`}
+                          element={<ProtectedRoute canAccess={route.canAccess} />}
+                        >
+                          <Route path={route.path} element={<route.component />} />
+                        </Route>
+                      ))}
 
                       {/* Admin / permission-gated routes */}
                       <Route element={<ProtectedRoute canAccess={canManageSkills} />}>
