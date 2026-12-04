@@ -214,6 +214,7 @@
     "headers": "Tiêu đề HTTP (Headers)",
     "key": "khóa",
     "value": "giá trị",
+    "valueHidden": "Đã lưu — ẩn",
     "enabled": "Đã bật",
     "enable": "Bật",
     "disable": "Tắt",
@@ -589,6 +590,13 @@
     "breadcrumb": "Đường dẫn"
   },
   "pages": {
+    "skillsDelivery": "Cách cung cấp Skills",
+    "skillsDeliveryNative": "Gốc (tiện ích mở rộng skills)",
+    "skillsDeliveryTools": "Hiển thị như công cụ MCP",
+    "skillsDeliveryBoth": "Gốc + công cụ",
+    "skillsDeliveryOff": "Tắt",
+    "skillsDeliveryHint": "Cách Skills được hiển thị trên tuyến nhóm này: tiện ích mở rộng skills gốc, ba công cụ MCP chỉ đọc, cả hai hoặc tắt",
+    "publishToGroups": "Xuất bản tới nhóm",
     "dashboard": {
       "title": "Bảng điều khiển",
       "totalServers": "Tổng số",
@@ -1443,6 +1451,7 @@
     "descriptionUpdateFailed": "Cập nhật mô tả công cụ thất bại",
     "descriptionModifiedBadge": "Đã chỉnh sửa",
     "defaultDescriptionLabel": "Mô tả mặc định",
+    "advancedSettings": "Cài đặt nâng cao",
     "visibleParams": "Các tham số hiển thị cho mô hình",
     "visibleParamsHelp": "Các tham số không được chọn sẽ bị loại bỏ khỏi lược đồ mà các mô hình nhận được, đồng thời cũng bị lược bỏ khỏi các lệnh gọi của chúng. Các tham số bắt buộc (*) không thể ẩn đi.",
     "requiredParam": "Các tham số bắt buộc không thể bị ẩn đi",

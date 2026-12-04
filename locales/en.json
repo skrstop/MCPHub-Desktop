@@ -214,6 +214,8 @@
     "headers": "HTTP Headers",
     "key": "key",
     "value": "value",
+    "valueHidden": "Saved — hidden",
+    "valueHidden": "Saved — hidden",
     "enabled": "Enabled",
     "enable": "Enable",
     "disable": "Disable",
@@ -589,6 +591,13 @@
     "breadcrumb": "Breadcrumb"
   },
   "pages": {
+    "skillsDelivery": "Skills delivery",
+    "skillsDeliveryNative": "Native (skills extension)",
+    "skillsDeliveryTools": "Expose as MCP tools",
+    "skillsDeliveryBoth": "Native + tools",
+    "skillsDeliveryOff": "Off",
+    "skillsDeliveryHint": "How skills are exposed on this group route: native skills extension, three read-only MCP tools, both, or off",
+    "publishToGroups": "Publish to groups",
     "dashboard": {
       "title": "Dashboard",
       "totalServers": "Total",
@@ -1443,6 +1452,7 @@
     "descriptionUpdateFailed": "Failed to update tool description",
     "descriptionModifiedBadge": "Modified",
     "defaultDescriptionLabel": "Default description",
+    "advancedSettings": "Advanced settings",
     "visibleParams": "Parameters shown to models",
     "visibleParamsHelp": "Unchecked parameters are removed from the schema models receive and dropped from their calls. Required parameters (*) cannot be hidden.",
     "requiredParam": "Required parameters cannot be hidden",

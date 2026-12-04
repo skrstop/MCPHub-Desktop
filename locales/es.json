@@ -189,6 +189,8 @@
     "headers": "Cabeceras HTTP",
     "key": "clave",
     "value": "valor",
+    "valueHidden": "Guardado — oculto",
+    "valueHidden": "Guardado — oculto",
     "enabled": "Habilitado",
     "enable": "Habilitar",
     "disable": "Deshabilitar",
@@ -628,6 +630,13 @@
     "breadcrumb": "Ruta de navegación"
   },
   "pages": {
+    "skillsDelivery": "Entrega de Skills",
+    "skillsDeliveryNative": "Nativo (extensión skills)",
+    "skillsDeliveryTools": "Exponer como herramientas MCP",
+    "skillsDeliveryBoth": "Nativo + herramientas",
+    "skillsDeliveryOff": "Desactivado",
+    "skillsDeliveryHint": "Cómo se exponen las Skills en esta ruta de grupo: extensión nativa de skills, tres herramientas MCP de solo lectura, ambas o desactivado",
+    "publishToGroups": "Publicar a grupos",
     "dashboard": {
       "title": "Panel",
       "totalServers": "Total",
@@ -1482,6 +1491,7 @@
     "descriptionUpdateFailed": "Error al actualizar la descripción de la herramienta",
     "descriptionModifiedBadge": "Modificada",
     "defaultDescriptionLabel": "Descripción predeterminada",
+    "advancedSettings": "Ajustes avanzados",
     "visibleParams": "Parámetros visibles para los modelos",
     "visibleParamsHelp": "Los parámetros desmarcados se eliminan del esquema que reciben los modelos y se descartan de sus llamadas. Los parámetros obligatorios (*) no se pueden ocultar.",
     "requiredParam": "Los parámetros obligatorios no se pueden ocultar",

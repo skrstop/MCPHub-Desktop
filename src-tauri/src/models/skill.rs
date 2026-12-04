@@ -66,6 +66,9 @@ pub struct Skill {
     pub shared_with_users: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_with_user_groups: Option<Vec<String>>,
+    /// 上游 #1587：技能发布到的分组 id 列表（NULL/空 = 未发布到任何分组）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_ids: Option<Vec<String>>,
 }
 
 /// Per (skill, agent) result of an export/install operation.

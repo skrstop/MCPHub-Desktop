@@ -839,6 +839,13 @@ impl HubBridge {
                 tools.push(entry);
             }
         }
+        // 上游 #1587：分组技能投递（tools/both）——组路由追加三个只读技能
+        // 工具（mcphub_list_skills / mcphub_get_skill / mcphub_get_skill_file）。
+        if crate::services::skill_mcp_tools::should_expose_skill_tools(scope).await {
+            for def in crate::services::skill_mcp_tools::skill_tool_definitions() {
+                tools.push(def);
+            }
+        }
         // Origin #1391: validate the full catalog before answering tools/list
         // (uniqueness + no meta-tool collision) whenever any member preserves
         // original names. Failure surfaces as a -32603 protocol error.
@@ -1560,6 +1567,33 @@ impl HubBridge {
             return Ok(to_call_response(tcr, strip_2024, sep_2322));
         }
 
+        // 上游 #1587：技能工具本地执行（不路由到任何上游服务器）。
+        if crate::services::skill_mcp_tools::is_skill_tool_name(&tool_name) {
+            let scope_for_skill = scope.trim_start_matches('/').trim().to_string();
+            return match crate::services::skill_mcp_tools::execute_skill_tool(
+                &tool_name,
+                &args,
+                &scope_for_skill,
+            )
+            .await
+            {
+                Ok(value) => {
+                    let tcr = crate::models::server::ToolCallResult {
+                        content: value
+                            .get("content")
+                            .and_then(|v| v.as_array())
+                            .cloned()
+                            .unwrap_or_default(),
+                        is_error: value.get("isError").and_then(|v| v.as_bool()).unwrap_or(false),
+                        structured_content: value.get("structuredContent").cloned(),
+                        raw_meta: None,
+                    };
+                    Ok(to_call_response(tcr, strip_2024, sep_2322))
+                }
+                Err(e) => Err(Self::err(e)),
+            };
+        }
+
         let resolved = match self.resolve_target(&scope, bearer, &tool_name).await {
             Some(hit) => Some(hit),
             None => {
@@ -1988,6 +2022,18 @@ impl ServerHandler for HubBridge {
         // keeps app-only tools visible to every client. Detection
         // (mcp_apps::has_mcp_apps_capability) reads both keys too.
         crate::mcp::mcp_apps::insert_ui_extension(&mut extensions);
+        // 上游 #1587/#1606：技能扩展——任一分组启用 tools/both 投递时广告
+        // skills 扩展并声明 directoryRead（SEP-2640）。get_info 是同步 fn，
+        // 用 try_read 快照：未就绪时不广告（下次 initialize 重查）。
+        if let Some(delivery) = crate::services::skill_mcp_tools::try_any_group_delivery() {
+            if matches!(delivery.as_str(), "tools" | "both") {
+                extensions.insert(
+                    "skills".to_string(),
+                    serde_json::from_value(json!({ "directoryRead": true }))
+                        .expect("static object is a valid JsonObject"),
+                );
+            }
+        }
         caps.extensions = Some(extensions);
         let mut experimental = rmcp::model::ExperimentalCapabilities::new();
         crate::mcp::mcp_apps::insert_ui_experimental(&mut experimental);
@@ -2923,6 +2969,24 @@ impl ServerHandler for HubBridge {
             .await
         {
             return r;
+        }
+        // 上游 #1606（SEP-2640）：resources/directory/read —— 技能目录分页读取。
+        if request.method == "resources/directory/read" {
+            let params = request.params.clone().unwrap_or(Value::Null);
+            let uri = params.get("uri").and_then(|v| v.as_str()).unwrap_or("");
+            let cursor = params.get("cursor").and_then(|v| v.as_str());
+            // Bearer 门控与 read_resource 同口径：鉴权失败直接拒绝。
+            if let Err(e) = Self::bearer_from_ctx(&_context).await {
+                return Err(e);
+            }
+            return match crate::services::skill_mcp_tools::read_skill_directory(uri, cursor).await {
+                Ok(payload) => Ok(CustomResult::new(payload)),
+                Err(e) => Err(rmcp::ErrorData::new(
+                    if e == "Invalid cursor" { ErrorCode::INVALID_PARAMS } else { ErrorCode::INTERNAL_ERROR },
+                    e,
+                    None,
+                )),
+            };
         }
         Err(rmcp::ErrorData::new(ErrorCode::METHOD_NOT_FOUND, request.method.clone(), None))
     }

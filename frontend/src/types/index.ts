@@ -256,6 +256,8 @@ export interface Skill {
   visibility?: 'private' | 'public';
   sharedWithUsers?: string[];
   sharedWithUserGroups?: string[];
+  /** 上游 #1587：发布到的分组 id 列表（MCP 工具投递面）。 */
+  groupIds?: string[];
 }
 
 // Per (skill, agent) result of an export operation.
@@ -707,6 +709,14 @@ export interface ServerConfig {
   visibility?: 'private' | 'group' | 'public';
   sharedWithUsers?: string[];
   sharedWithUserGroups?: string[];
+  /** 上游 #1646：值可见性——允许明文回显的 env/headers 键列表（缺省=全部隐藏）。 */
+  visibleValues?: ServerValueKeys;
+  /** 出口脱敏后被剥离值的键名列表（后端计算，只读）。 */
+  hiddenValues?: ServerValueKeys;
+  // ── 保存请求专用（后端合并用，不回传）：
+  retainValues?: ServerValueKeys;
+  removeValues?: ServerValueKeys;
+  expectedVisibleValues?: ServerValueKeys;
   protocolNegotiation?: 'auto' | 'legacy'; // Streamable HTTP defaults to auto; other transports remain legacy.
   enableKeepAlive?: boolean; // Enable remote health checks; disconnected remote servers always retry
   keepAliveInterval?: number; // Health check interval in milliseconds (default: 60000ms)
@@ -869,12 +879,24 @@ export interface Group {
   visibility?: 'private' | 'group' | 'public';
   sharedWithUsers?: string[];
   sharedWithUserGroups?: string[];
+  /** 上游 #1587：分组技能投递模式（native/tools/both/off）。 */
+  skillsDelivery?: string;
 }
 
 // Environment variable types
 export interface EnvVar {
   key: string;
   value: string;
+  /** 上游 #1646：该值是否明文回显（默认隐藏）。 */
+  visible?: boolean;
+  /** 该键的值已保存且当前不可见（出口脱敏，值不可读）。 */
+  savedHidden?: boolean;
+}
+
+/** 上游 #1646：env/headers 的键列表（值可见性控制域）。 */
+export interface ServerValueKeys {
+  env?: string[];
+  headers?: string[];
 }
 
 // Form data types
@@ -905,6 +927,8 @@ export interface ServerFormData {
   // Proxychains4 proxy configuration for STDIO servers (Linux/macOS only).
   // Round-tripped from the stored config so an edit does not drop it.
   proxy?: ProxychainsConfig;
+  /** 上游 #1646：编辑开始时的可见键快照（乐观并发校验）。 */
+  visibleValuesSnapshot?: ServerValueKeys;
   keepAlive?: {
     enabled?: boolean;
     interval?: number;
@@ -984,6 +1008,8 @@ export interface GroupFormData {
   visibility?: 'private' | 'group' | 'public';
   sharedWithUsers?: string[];
   sharedWithUserGroups?: string[];
+  /** 上游 #1587：分组技能投递模式（native/tools/both/off）。 */
+  skillsDelivery?: string;
 }
 
 // API response types

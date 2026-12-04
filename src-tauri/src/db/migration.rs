@@ -9,7 +9,7 @@ use anyhow::{anyhow, Result};
 use sqlx::{Row, SqlitePool};
 
 /// Current target schema version — bump this when adding new migrations.
-pub const TARGET_VERSION: i64 = 54;
+pub const TARGET_VERSION: i64 = 56;
 
 /// Check whether any migration is pending (schema version below target).
 /// Used by the pre-migration backup step in `db::initialize`.
@@ -297,6 +297,8 @@ async fn apply_migration(pool: &SqlitePool, version: i64) -> Result<()> {
         52 => migrate_v52(pool).await,
         53 => migrate_v53(pool).await,
         54 => migrate_v54(pool).await,
+        55 => migrate_v55(pool).await,
+        56 => migrate_v56(pool).await,
         _ => Err(anyhow!("Unknown migration version: {}", version)),
     }
 }
@@ -940,6 +942,58 @@ async fn migrate_v54(pool: &SqlitePool) -> Result<()> {
         .await?;
     }
     log::info!("[db] migration v54: users.allow_stdio_install + servers.requires_stdio_owner_grant");
+    Ok(())
+}
+
+/// v54 → v55 (origin #1646): per-server env/header value visibility —
+/// JSON-encoded `ServerValueKeys` (env/headers key lists allowed to be
+/// echoed verbatim on command egress). NULL = legacy all-visible.
+async fn migrate_v55(pool: &SqlitePool) -> Result<()> {
+    let server_cols: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM pragma_table_info('servers')")
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .map(|v: String| v)
+            .collect();
+    if !server_cols.iter().any(|x| x == "visible_values") {
+        sqlx::query("ALTER TABLE servers ADD COLUMN visible_values TEXT")
+            .execute(pool)
+            .await?;
+    }
+    log::info!("[db] migration v55: servers.visible_values");
+    Ok(())
+}
+
+/// v55 → v56 (origin #1587): group skills delivery — `groups.skills_delivery`
+/// (NULL/'native' | 'tools' | 'both' | 'off') and `skills.group_ids`
+/// (JSON array of group ids the skill is published to; NULL = none).
+async fn migrate_v56(pool: &SqlitePool) -> Result<()> {
+    let group_cols: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM pragma_table_info('groups')")
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .map(|v: String| v)
+            .collect();
+    if !group_cols.iter().any(|x| x == "skills_delivery") {
+        sqlx::query("ALTER TABLE groups ADD COLUMN skills_delivery TEXT")
+            .execute(pool)
+            .await?;
+    }
+    let skill_cols: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM pragma_table_info('skills')")
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .map(|v: String| v)
+            .collect();
+    if !skill_cols.iter().any(|x| x == "group_ids") {
+        sqlx::query("ALTER TABLE skills ADD COLUMN group_ids TEXT")
+            .execute(pool)
+            .await?;
+    }
+    log::info!("[db] migration v56: groups.skills_delivery + skills.group_ids");
     Ok(())
 }
 

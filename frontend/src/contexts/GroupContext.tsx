@@ -32,6 +32,7 @@ export interface GroupContextType {
       visibility?: 'private' | 'group' | 'public';
       sharedWithUsers?: string[];
       sharedWithUserGroups?: string[];
+      skillsDelivery?: string;
     },
   ) => Promise<ApiResponse<Group> | null>;
   updateGroup: (
@@ -44,6 +45,7 @@ export interface GroupContextType {
       visibility?: 'private' | 'group' | 'public';
       sharedWithUsers?: string[];
       sharedWithUserGroups?: string[];
+      skillsDelivery?: string;
     },
   ) => Promise<ApiResponse<Group> | null>;
   updateGroupServers: (

@@ -236,6 +236,7 @@ pub async fn update_skill_sharing(
     visibility: String,
     shared_with_users: Option<Vec<String>>,
     shared_with_user_groups: Option<Vec<String>>,
+    group_ids: Option<Vec<String>>,
 ) -> Result<(), String> {
     crate::commands::config::require_access(&session, "skills.manage").await?;
     let principal = skill_principal(&session).await?.ok_or("Not authenticated")?;
@@ -246,6 +247,7 @@ pub async fn update_skill_sharing(
         &visibility,
         shared_with_users,
         shared_with_user_groups,
+        group_ids,
     )
     .await
     .map_err(|e| e.to_string())

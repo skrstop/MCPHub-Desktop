@@ -513,55 +513,63 @@ const ToolCard = ({ tool, server, isNew = false, readOnly = false, onToggle, onD
             </div>
           )}
 
-          {/* Parameters a model sees; required ones cannot be hidden */}
-          {!showRunForm && schemaProperties.length > 0 && (
-            <div style={{ background: 'var(--hub-bg-2)', borderRadius: 7, padding: '8px 12px', border: '1px solid var(--hub-line)' }}>
-              <div className="hub-sect" style={{ marginBottom: 4 }}>{t('tool.visibleParams')}</div>
-              <div style={{ fontSize: 11.5, color: 'var(--hub-ink-3)', marginBottom: 6 }}>
-                {t('tool.visibleParamsHelp')}
-              </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px' }}>
-                {schemaProperties.map((param) => {
-                  const required = requiredParams.includes(param);
-                  return (
-                    <label
-                      key={param}
-                      className="hub-mono"
-                      style={{ fontSize: 11.5, display: 'flex', alignItems: 'center', gap: 5 }}
-                      title={required ? t('tool.requiredParam') : undefined}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={required || !hiddenParams.includes(param)}
-                        disabled={readOnly || required || isSavingHiddenParams}
-                        onChange={(e) => handleParamVisibilityChange(param, e.target.checked)}
-                      />
-                      {param}
-                      {required && ' *'}
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Result Compression Opt-out (origin #1627) */}
+          {/* Advanced settings (origin #1652): collapsed by default */}
           {!showRunForm && (
-            <label
-              style={{
-                display: 'flex', alignItems: 'center', gap: 8, cursor: readOnly ? 'default' : 'pointer',
-                fontSize: 12.5, color: 'var(--hub-ink-2)',
-              }}
-              title={t('tool.skipResultCompressionHelp')}
-            >
-              <input
-                type="checkbox"
-                checked={skipCompression}
-                disabled={readOnly || isSavingCompression}
-                onChange={(e) => handleCompressionChange(e.target.checked)}
-              />
-              {t('tool.skipResultCompression')}
-            </label>
+            <details>
+              <summary className="cursor-pointer rounded-md px-2.5 py-1 text-xs text-[var(--hub-ink-2)] hover:bg-[var(--hub-surface-hover)]">
+                {t('tool.advancedSettings')}
+              </summary>
+              <div className="mt-2 flex flex-col gap-2.5">
+                {/* Parameters a model sees; required ones cannot be hidden */}
+                {schemaProperties.length > 0 && (
+                  <div style={{ background: 'var(--hub-bg-2)', borderRadius: 7, padding: '8px 12px', border: '1px solid var(--hub-line)' }}>
+                    <div className="hub-sect" style={{ marginBottom: 4 }}>{t('tool.visibleParams')}</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--hub-ink-3)', marginBottom: 6 }}>
+                      {t('tool.visibleParamsHelp')}
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px' }}>
+                      {schemaProperties.map((param) => {
+                        const required = requiredParams.includes(param);
+                        return (
+                          <label
+                            key={param}
+                            className="hub-mono"
+                            style={{ fontSize: 11.5, display: 'flex', alignItems: 'center', gap: 5 }}
+                            title={required ? t('tool.requiredParam') : undefined}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={required || !hiddenParams.includes(param)}
+                              disabled={readOnly || required || isSavingHiddenParams}
+                              onChange={(e) => handleParamVisibilityChange(param, e.target.checked)}
+                            />
+                            {param}
+                            {required && ' *'}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Result Compression Opt-out (origin #1627) */}
+                <label
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 8, cursor: readOnly ? 'default' : 'pointer',
+                    fontSize: 12.5, color: 'var(--hub-ink-2)',
+                  }}
+                  title={t('tool.skipResultCompressionHelp')}
+                >
+                  <input
+                    type="checkbox"
+                    checked={skipCompression}
+                    disabled={readOnly || isSavingCompression}
+                    onChange={(e) => handleCompressionChange(e.target.checked)}
+                  />
+                  {t('tool.skipResultCompression')}
+                </label>
+              </div>
+            </details>
           )}
 
           {/* Schema Display */}

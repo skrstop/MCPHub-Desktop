@@ -295,6 +295,7 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
       visibility?: 'private' | 'group' | 'public';
       sharedWithUsers?: string[];
       sharedWithUserGroups?: string[];
+      skillsDelivery?: string;
     } | null;
     return {
       command: 'add_group',
@@ -310,6 +311,7 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
           visibility: b?.visibility,
           sharedWithUsers: b?.sharedWithUsers,
           sharedWithUserGroups: b?.sharedWithUserGroups,
+          skillsDelivery: b?.skillsDelivery,
         },
       },
     };
@@ -329,6 +331,7 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
       visibility?: 'private' | 'group' | 'public';
       sharedWithUsers?: string[];
       sharedWithUserGroups?: string[];
+      skillsDelivery?: string;
     } | null;
     return {
       command: 'update_group',
@@ -870,6 +873,7 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
         visibility?: string;
         sharedWithUsers?: string[];
         sharedWithUserGroups?: string[];
+        groupIds?: string[];
       } | null;
       return {
         command: 'update_skill_sharing',
@@ -878,6 +882,7 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
           visibility: b?.visibility ?? 'private',
           sharedWithUsers: b?.sharedWithUsers ?? [],
           sharedWithUserGroups: b?.sharedWithUserGroups ?? [],
+          groupIds: b?.groupIds ?? [],
         },
       };
     }

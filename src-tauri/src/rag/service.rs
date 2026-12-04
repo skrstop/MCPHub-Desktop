@@ -2512,6 +2512,11 @@ pub async fn builtin_server_info() -> Option<crate::models::server::ServerInfo> 
         shared_with_users: None,
         shared_with_user_groups: None,
             requires_stdio_owner_grant: None,
+            visible_values: None,
+            retain_values: None,
+            remove_values: None,
+            expected_visible_values: None,
+            hidden_values: None,
         },
         status: ServerStatus {
             name: BUILTIN_SERVER_NAME.to_string(),
@@ -2528,6 +2533,7 @@ pub async fn builtin_server_info() -> Option<crate::models::server::ServerInfo> 
         prompts,
         resources,
         recovery: None,
+        hidden_values: None,
     })
 }
 

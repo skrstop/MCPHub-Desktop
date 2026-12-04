@@ -258,6 +258,11 @@ pub async fn import_from_json(json: &str) -> Result<ImportSummary> {
         shared_with_users: None,
         shared_with_user_groups: None,
             requires_stdio_owner_grant: None,
+                visible_values: None,
+                retain_values: None,
+                remove_values: None,
+                expected_visible_values: None,
+                hidden_values: None,
             };
 
             match server_service::create(&cfg).await {

@@ -26,6 +26,7 @@ import {
   Globe,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
+import { apiGet } from '@/utils/fetchInterceptor';
 import Pagination from '@/components/ui/Pagination';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import DiscoverDialog from '@/components/skills/DiscoverDialog';
@@ -608,7 +609,22 @@ const SharingEditor: React.FC<{ skill: Skill; onSaved: (s: Skill) => void }> = (
   const [visibility, setVisibility] = useState<'private' | 'public'>(skill.visibility === 'public' ? 'public' : 'private');
   const [usersText, setUsersText] = useState((skill.sharedWithUsers ?? []).join(', '));
   const [groupsText, setGroupsText] = useState((skill.sharedWithUserGroups ?? []).join(', '));
+  // 上游 #1587：技能发布到的分组（MCP 工具投递面）。
+  const [groupIds, setGroupIds] = useState<string[]>(skill.groupIds ?? []);
+  const [allGroups, setAllGroups] = useState<Array<{ id: string; name: string }>>([]);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    apiGet<Array<{ id: string; name: string }>>('/groups')
+      .then((gs) => {
+        if (alive) setAllGroups((gs ?? []).map((g) => ({ id: g.id, name: g.name })));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   if (!isAdmin && !isOwner) return null;
 
@@ -619,6 +635,7 @@ const SharingEditor: React.FC<{ skill: Skill; onSaved: (s: Skill) => void }> = (
         visibility,
         sharedWithUsers: usersText.split(',').map((u) => u.trim()).filter(Boolean),
         sharedWithUserGroups: groupsText.split(',').map((g) => g.trim()).filter(Boolean),
+        groupIds,
       });
       onSaved(updated);
       showToast(t('skills.shareSaved'), 'success');
@@ -672,6 +689,29 @@ const SharingEditor: React.FC<{ skill: Skill; onSaved: (s: Skill) => void }> = (
             placeholder={t('skills.shareGroupsPlaceholder')}
             className="w-full px-3 py-1.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 form-input text-[13px]"
           />
+        </div>
+      )}
+      {/* 上游 #1587：发布到分组（分组路由 skillsDelivery=tools/both 时经 MCP 工具暴露）。 */}
+      {allGroups.length > 0 && (
+        <div style={{ marginTop: 8 }}>
+          <div className="hub-sect" style={{ marginBottom: 4 }}>
+            {t('skills.publishToGroups')}
+          </div>
+          <div className="flex flex-wrap gap-3">
+            {allGroups.map((g) => (
+              <label key={g.id} className="flex items-center gap-1.5 text-[13px]" style={{ color: 'var(--hub-ink-2)' }}>
+                <input
+                  type="checkbox"
+                  className="hub-checkbox"
+                  checked={groupIds.includes(g.id)}
+                  onChange={(e) =>
+                    setGroupIds((prev) => (e.target.checked ? [...prev, g.id] : prev.filter((x) => x !== g.id)))
+                  }
+                />
+                {g.name}
+              </label>
+            ))}
+          </div>
         </div>
       )}
       <div className="flex justify-end" style={{ marginTop: 8 }}>

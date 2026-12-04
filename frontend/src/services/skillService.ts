@@ -93,7 +93,7 @@ export const getSkill = async (id: string): Promise<Skill> => {
  */
 export const updateSkillSharing = async (
   id: string,
-  payload: { visibility: 'private' | 'public'; sharedWithUsers: string[]; sharedWithUserGroups: string[] },
+  payload: { visibility: 'private' | 'public'; sharedWithUsers: string[]; sharedWithUserGroups: string[]; groupIds?: string[] },
 ): Promise<Skill> => {
   const response: ApiResponse<Skill> = await apiPut(
     `/skills/${encodeURIComponent(id)}/sharing`,

@@ -46,6 +46,10 @@ pub struct Group {
     pub shared_with_users: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_with_user_groups: Option<Vec<String>>,
+    /// 上游 #1587：分组技能投递模式——native（默认，skills/ 扩展面）|
+    /// tools（技能暴露为 MCP 工具）| both | off。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skills_delivery: Option<String>,
 }
 
 fn default_group_visibility() -> String { "private".to_string() }
@@ -67,6 +71,9 @@ pub struct GroupPayload {
     pub shared_with_users: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_with_user_groups: Option<Vec<String>>,
+    /// 上游 #1587：分组技能投递模式（native/tools/both/off）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skills_delivery: Option<String>,
 }
 
 /// A page of group-search results (searchable group dropdown / list search).

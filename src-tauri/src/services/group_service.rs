@@ -29,10 +29,14 @@ fn row_to_group(r: &sqlx::sqlite::SqliteRow) -> Result<Group> {
             .ok()
             .flatten()
             .and_then(|v| serde_json::from_str(&v).ok()),
+        skills_delivery: r
+            .try_get::<Option<String>, _>("skills_delivery")
+            .ok()
+            .flatten(),
     })
 }
 
-const SELECT_COLS: &str = "id, name, description, instructions, servers, created_at, owner, visibility, shared_with_users, shared_with_user_groups";
+const SELECT_COLS: &str = "id, name, description, instructions, servers, created_at, owner, visibility, shared_with_users, shared_with_user_groups, skills_delivery";
 
 pub async fn list_all() -> Result<Vec<Group>> {
     let rows = sqlx::query(sqlx::AssertSqlSafe(&*format!(
@@ -178,8 +182,8 @@ pub async fn create(payload: &GroupPayload) -> Result<Group> {
 
     let mut tx = db::pool().begin().await?;
     sqlx::query(
-        "INSERT INTO groups (id, name, description, instructions, servers, owner, visibility, shared_with_users, shared_with_user_groups) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO groups (id, name, description, instructions, servers, owner, visibility, shared_with_users, shared_with_user_groups, skills_delivery) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&payload.name)
@@ -190,6 +194,7 @@ pub async fn create(payload: &GroupPayload) -> Result<Group> {
     .bind(payload.visibility.clone().unwrap_or_else(|| "private".to_string()))
     .bind(payload.shared_with_users.as_ref().map(serde_json::to_string).transpose()?.as_deref().unwrap_or("[]"))
     .bind(payload.shared_with_user_groups.as_ref().map(serde_json::to_string).transpose()?.as_deref().unwrap_or("[]"))
+    .bind(payload.skills_delivery.as_deref())
     .execute(&mut *tx)
     .await
     .map_err(|e| {
@@ -209,6 +214,7 @@ pub async fn create(payload: &GroupPayload) -> Result<Group> {
     tx.commit().await?;
     // New group scope exists — notify tools-list subscribers (R119 parity).
     crate::services::subscription_hub::notify_tools_list_changed().await;
+    crate::services::skill_mcp_tools::refresh_delivery_cache();
 
     // Re-read from DB instead of fabricating created_at: the column is
     // populated by a DB default whose format/value differs from
@@ -239,7 +245,7 @@ pub async fn update(id: &str, payload: &GroupPayload) -> Result<Group> {
         .await?
         .and_then(|r| r.try_get("name").ok());
     let result = sqlx::query(
-        "UPDATE groups SET name=?, description=?, instructions=?, servers=?, owner=?, visibility=?, shared_with_users=?, shared_with_user_groups=? WHERE id=?",
+        "UPDATE groups SET name=?, description=?, instructions=?, servers=?, owner=?, visibility=?, shared_with_users=?, shared_with_user_groups=?, skills_delivery=? WHERE id=?",
     )
     .bind(&payload.name)
     .bind(&payload.description)
@@ -249,6 +255,7 @@ pub async fn update(id: &str, payload: &GroupPayload) -> Result<Group> {
     .bind(payload.visibility.clone().unwrap_or_else(|| "private".to_string()))
     .bind(payload.shared_with_users.as_ref().map(serde_json::to_string).transpose()?.as_deref().unwrap_or("[]"))
     .bind(payload.shared_with_user_groups.as_ref().map(serde_json::to_string).transpose()?.as_deref().unwrap_or("[]"))
+    .bind(payload.skills_delivery.as_deref())
     .bind(id)
     .execute(&mut *tx)
     .await
@@ -278,6 +285,7 @@ pub async fn update(id: &str, payload: &GroupPayload) -> Result<Group> {
     // $smart/{group} exposed tool set — tell subscribers the list changed
     // (R119: same parity as server rename/delete notification).
     crate::services::subscription_hub::notify_tools_list_changed().await;
+    crate::services::skill_mcp_tools::refresh_delivery_cache();
 
     let row = sqlx::query(sqlx::AssertSqlSafe(&*format!(
         "SELECT {SELECT_COLS} FROM groups WHERE id=?"
@@ -423,6 +431,7 @@ mod tests {
             visibility: None,
             shared_with_users: None,
             shared_with_user_groups: None,
+            skills_delivery: None,
         }
     }
 

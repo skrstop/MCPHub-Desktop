@@ -167,6 +167,8 @@ const ServerForm = ({
     // Proxychains proxy config: round-trip the stored value so editing the
     // server does not silently drop it (there is no in-form editor for it).
     proxy: initialData?.config?.proxy,
+    // 上游 #1646：编辑开始时的可见键快照（乐观并发校验）。
+    visibleValuesSnapshot: initialData?.config?.visibleValues,
     // On-demand spawning initialization
     startOnDemand: initialData?.config?.startOnDemand === true,
     idleTimeoutMs: initialData?.config?.idleTimeoutMs ?? 300000,
@@ -228,15 +230,29 @@ const ServerForm = ({
           },
   });
 
+  // 上游 #1646：值可见性——已保存的键默认隐藏（opt-in 回显）；出口脱敏的键
+  // （值缺失、键名在 hiddenValues 中）标记 savedHidden，值不可读只能重填。
+  const initialEnvHidden = new Set(initialData?.config?.hiddenValues?.env ?? []);
+  const initialHeaderHidden = new Set(initialData?.config?.hiddenValues?.headers ?? []);
   const [envVars, setEnvVars] = useState<EnvVar[]>(
     initialData && initialData.config && initialData.config.env
-      ? Object.entries(initialData.config.env).map(([key, value]) => ({ key, value }))
+      ? Object.entries(initialData.config.env).map(([key, value]) => ({
+          key,
+          value,
+          visible: false,
+          savedHidden: initialEnvHidden.has(key) || undefined,
+        }))
       : [],
   );
 
   const [headerVars, setHeaderVars] = useState<EnvVar[]>(
     initialData && initialData.config && initialData.config.headers
-      ? Object.entries(initialData.config.headers).map(([key, value]) => ({ key, value }))
+      ? Object.entries(initialData.config.headers).map(([key, value]) => ({
+          key,
+          value,
+          visible: false,
+          savedHidden: initialHeaderHidden.has(key) || undefined,
+        }))
       : [],
   );
 
@@ -271,7 +287,12 @@ const ServerForm = ({
   };
 
   const addEnvVar = () => {
-    setEnvVars([...envVars, { key: '', value: '' }]);
+    setEnvVars([...envVars, { key: '', value: '', visible: true }]);
+  };
+
+  // 上游 #1646：切换回显。已保存且隐藏的值明文不可读——开启回显即要求重填。
+  const handleEnvVisibilityChange = (index: number, visible: boolean) => {
+    setEnvVars(envVars.map((v, i) => (i === index ? { ...v, visible, value: visible ? '' : v.value } : v)));
   };
 
   const removeEnvVar = (index: number) => {
@@ -286,7 +307,11 @@ const ServerForm = ({
   };
 
   const addHeaderVar = () => {
-    setHeaderVars([...headerVars, { key: '', value: '' }]);
+    setHeaderVars([...headerVars, { key: '', value: '', visible: true }]);
+  };
+
+  const handleHeaderVisibilityChange = (index: number, visible: boolean) => {
+    setHeaderVars(headerVars.map((v, i) => (i === index ? { ...v, visible, value: visible ? '' : v.value } : v)));
   };
 
   const removeHeaderVar = (index: number) => {
@@ -1111,6 +1136,8 @@ const ServerForm = ({
                   keyPlaceholder="Authorization"
                   valuePlaceholder="******"
                   getRemoveAriaLabel={(i) => t('server.removeHeaderVar', 'Remove header {{index}}', { index: i })}
+                  onVisibilityChange={handleHeaderVisibilityChange}
+                  hiddenValuePlaceholder={t('server.valueHidden', 'Saved — hidden')}
                 />
               </>
             ) : serverType === 'sse' || serverType === 'streamable-http' ? (
@@ -1157,6 +1184,8 @@ const ServerForm = ({
                   keyPlaceholder={t('server.key')}
                   valuePlaceholder={t('server.value')}
                   getRemoveAriaLabel={(i) => t('server.removeEnvVar', 'Remove environment variable {{index}}', { index: i })}
+                  onVisibilityChange={handleEnvVisibilityChange}
+                  hiddenValuePlaceholder={t('server.valueHidden', 'Saved — hidden')}
                 />
 
                 {/* Passthrough headers + OAuth (non-OpenAPI types) live in the
@@ -1205,6 +1234,8 @@ const ServerForm = ({
                   keyPlaceholder={t('server.key')}
                   valuePlaceholder={t('server.value')}
                   getRemoveAriaLabel={(i) => t('server.removeEnvVar', 'Remove environment variable {{index}}', { index: i })}
+                  onVisibilityChange={handleEnvVisibilityChange}
+                  hiddenValuePlaceholder={t('server.valueHidden', 'Saved — hidden')}
                 />
               </>
             )}

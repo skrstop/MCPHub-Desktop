@@ -214,6 +214,8 @@
     "headers": "En-têtes HTTP",
     "key": "clé",
     "value": "valeur",
+    "valueHidden": "Enregistré — masqué",
+    "valueHidden": "Enregistré — masqué",
     "enabled": "Activé",
     "enable": "Activer",
     "disable": "Désactiver",
@@ -589,6 +591,13 @@
     "breadcrumb": "Fil d'Ariane"
   },
   "pages": {
+    "skillsDelivery": "Diffusion des Skills",
+    "skillsDeliveryNative": "Natif (extension skills)",
+    "skillsDeliveryTools": "Exposer en outils MCP",
+    "skillsDeliveryBoth": "Natif + outils",
+    "skillsDeliveryOff": "Désactivé",
+    "skillsDeliveryHint": "Comment les Skills sont exposées sur cette route de groupe : extension native skills, trois outils MCP en lecture seule, les deux, ou désactivé",
+    "publishToGroups": "Publier dans les groupes",
     "dashboard": {
       "title": "Tableau de bord",
       "totalServers": "Total",
@@ -1443,6 +1452,7 @@
     "descriptionUpdateFailed": "Échec de la mise à jour de la description de l'outil",
     "descriptionModifiedBadge": "Modifiée",
     "defaultDescriptionLabel": "Description par défaut",
+    "advancedSettings": "Paramètres avancés",
     "visibleParams": "Paramètres visibles par les modèles",
     "visibleParamsHelp": "Les paramètres décochés sont retirés du schéma reçu par les modèles et supprimés de leurs appels. Les paramètres obligatoires (*) ne peuvent pas être masqués.",
     "requiredParam": "Les paramètres obligatoires ne peuvent pas être masqués",

@@ -1,6 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { FileCode2, Globe, Plus, Radio, Terminal, Trash2 } from 'lucide-react';
+import { Eye, EyeOff, FileCode2, Globe, Plus, Radio, Terminal, Trash2 } from 'lucide-react';
 
 /**
  * P4-2/P4-3: shared form primitives for the server form, mirroring upstream
@@ -81,7 +81,7 @@ export const FieldLabel: React.FC<FieldLabelProps> = ({
 interface KeyValueListEditorProps {
   label: string;
   addLabel: string;
-  items: Array<{ key: string; value: string }>;
+  items: Array<{ key: string; value: string; visible?: boolean; savedHidden?: boolean }>;
   onAdd: () => void;
   onChange: (index: number, field: 'key' | 'value', value: string) => void;
   onRemove: (index: number) => void;
@@ -89,6 +89,10 @@ interface KeyValueListEditorProps {
   valuePlaceholder: string;
   getRemoveAriaLabel: (index: number) => string;
   separator?: string;
+  /** 上游 #1646：值可见性开关（提供时渲染眼睛按钮；缺省行不回显明文）。 */
+  onVisibilityChange?: (index: number, visible: boolean) => void;
+  /** 已保存且隐藏的值占位文案。 */
+  hiddenValuePlaceholder?: string;
 }
 
 export const KeyValueListEditor: React.FC<KeyValueListEditorProps> = ({
@@ -102,6 +106,8 @@ export const KeyValueListEditor: React.FC<KeyValueListEditorProps> = ({
   valuePlaceholder,
   getRemoveAriaLabel,
   separator = ':',
+  onVisibilityChange,
+  hiddenValuePlaceholder,
 }) => (
   <div>
     <div className="flex items-center justify-between gap-2 mb-2">
@@ -125,11 +131,23 @@ export const KeyValueListEditor: React.FC<KeyValueListEditorProps> = ({
             <span className="text-xs text-[var(--hub-ink-3)] select-none">{separator}</span>
             <input
               type="text"
-              value={item.value}
+              value={item.visible ? item.value : ''}
               onChange={(e) => onChange(index, 'value', e.target.value)}
+              disabled={onVisibilityChange ? !item.visible : false}
               className={`${FORM_CONTROL_CLASS} flex-1 min-w-0`}
-              placeholder={valuePlaceholder}
+              placeholder={item.visible ? valuePlaceholder : (hiddenValuePlaceholder ?? '••••••••')}
             />
+            {onVisibilityChange && (
+              <button
+                type="button"
+                onClick={() => onVisibilityChange(index, !item.visible)}
+                aria-label={item.visible ? 'Hide value' : 'Show value'}
+                title={item.visible ? 'Hide value' : 'Show value'}
+                className="hub-icon-btn sm flex-shrink-0"
+              >
+                {item.visible ? <Eye size={14} /> : <EyeOff size={14} />}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onRemove(index)}

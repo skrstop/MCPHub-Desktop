@@ -214,6 +214,8 @@
     "headers": "HTTP 请求头",
     "key": "键",
     "value": "值",
+    "valueHidden": "已保存·隐藏",
+    "valueHidden": "已保存·隐藏",
     "enabled": "已启用",
     "enable": "启用",
     "disable": "禁用",
@@ -589,6 +591,13 @@
     "breadcrumb": "面包屑导航"
   },
   "pages": {
+    "skillsDelivery": "技能投递",
+    "skillsDeliveryNative": "原生（skills 扩展）",
+    "skillsDeliveryTools": "暴露为 MCP 工具",
+    "skillsDeliveryBoth": "原生 + 工具",
+    "skillsDeliveryOff": "关闭",
+    "skillsDeliveryHint": "决定分组路由上技能的暴露方式：原生 skills 扩展面、三个只读 MCP 工具、两者兼有或关闭",
+    "publishToGroups": "发布到分组",
     "dashboard": {
       "title": "仪表盘",
       "totalServers": "总数",
@@ -1443,6 +1452,7 @@
     "descriptionUpdateFailed": "更新工具描述失败",
     "descriptionModifiedBadge": "已修改",
     "defaultDescriptionLabel": "默认描述",
+    "advancedSettings": "高级设置",
     "visibleParams": "模型可见参数",
     "visibleParamsHelp": "未勾选的参数会从模型收到的 schema 中移除，并从其调用参数中丢弃。必填参数（*）无法隐藏。",
     "requiredParam": "必填参数无法隐藏",

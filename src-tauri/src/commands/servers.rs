@@ -8,6 +8,18 @@ use crate::{
     services::{mcp_manager, server_service, server_tool_config_service, runtime_env},
 };
 
+
+/// 上游 #1646：命令出口值脱敏——仅 visibleValues 列出的键回传明文，其余键
+/// 剥离值并把键名列表写入 hidden_values。运行时（pool/bridge）始终使用
+/// 未脱敏配置，脱敏只发生在 tauri 命令出口。
+fn mask_egress(mut info: ServerInfo) -> ServerInfo {
+    let (cfg, hidden) =
+        crate::services::server_value_visibility::present_server_values(&info.config);
+    info.config = cfg;
+    info.hidden_values = hidden;
+    info
+}
+
 #[tauri::command]
 pub async fn list_servers(session: tauri::State<'_, SessionState>) -> Result<Vec<ServerInfo>, String> {
     // Admin-gated: ServerInfo carries the full ServerConfig (env/headers/
@@ -51,7 +63,7 @@ pub async fn list_servers(session: tauri::State<'_, SessionState>) -> Result<Vec
             }
         };
         let recovery_info = crate::mcp::recovery::get(&status.name).await;
-        result.push(ServerInfo { config: cfg, status, tools, prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info });
+        result.push(mask_egress(ServerInfo { config: cfg, status, tools, prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None }));
     }
     // Append the "mcphub-desktop" builtin server (virtual, no DB row), which
     // bundles the RAG tools + builtin prompts + builtin resources as one
@@ -211,7 +223,7 @@ pub async fn search_servers(
             }
         };
         let recovery_info = crate::mcp::recovery::get(&status.name).await;
-        infos.push(ServerInfo { config: cfg, status, tools, prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info });
+        infos.push(mask_egress(ServerInfo { config: cfg, status, tools, prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None }));
     }
 
     // Builtin virtual server (RAG): include when the tab asks for it and the
@@ -317,7 +329,7 @@ pub async fn get_server(session: tauri::State<'_, SessionState>, name: String) -
             }
         };
         let recovery_info = crate::mcp::recovery::get(&status.name).await;
-        Ok(Some(ServerInfo { config: cfg, status, tools, prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info }))
+        Ok(Some(mask_egress(ServerInfo { config: cfg, status, tools, prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None })))
     } else {
         Ok(None)
     }
@@ -393,7 +405,7 @@ pub async fn add_server(
         protocol_version: None,
     };
     let recovery_info = crate::mcp::recovery::get(&status.name).await;
-    Ok(ServerInfo { config: saved, status, tools: vec![], prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info })
+    Ok(mask_egress(ServerInfo { config: saved, status, tools: vec![], prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None }))
 }
 
 #[tauri::command]
@@ -429,6 +441,12 @@ pub async fn update_server(
                 config.owner = prev.owner.clone();
             }
         }
+    }
+
+    // 上游 #1646：值可见性合并——前端对已保存且不可见的值不回传明文，改传
+    // retain/remove/expected/echoed 键列表；这里与存量配置合并出完整明文。
+    if let Some(prev) = &existing {
+        crate::services::server_value_visibility::apply_server_value_updates(&mut config, prev)?;
     }
 
     // 上游 #1628：特权配置门控（权限点之外的第三道门）。非 admin（持有
@@ -547,7 +565,7 @@ pub async fn update_server(
             protocol_version: None,
         };
         let recovery_info = crate::mcp::recovery::get(&status.name).await;
-        return Ok(ServerInfo { config: saved, status, tools: vec![], prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info });
+        return Ok(mask_egress(ServerInfo { config: saved, status, tools: vec![], prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None }));
     }
 
     if needs_reconnect {
@@ -590,7 +608,7 @@ pub async fn update_server(
         .await
         .unwrap_or_default();
     let recovery_info = crate::mcp::recovery::get(&saved.name).await;
-    Ok(ServerInfo { config: saved, status: live_status, tools, prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info })
+    Ok(mask_egress(ServerInfo { config: saved, status: live_status, tools, prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None }))
 }
 
 /// Fields baked into the live MCP client/transport at connect time. Editing any

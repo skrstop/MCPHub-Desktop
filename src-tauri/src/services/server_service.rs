@@ -336,8 +336,8 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {    // The name
 
     let mut tx = db::pool().begin().await?;
     sqlx::query(
-        "INSERT INTO servers (id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO servers (id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&cfg.name)
@@ -368,6 +368,7 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {    // The name
     .bind(shared_users_json.as_deref().unwrap_or("[]"))
     .bind(shared_groups_json.as_deref().unwrap_or("[]"))
     .bind(cfg.requires_stdio_owner_grant.unwrap_or(false) as i64)
+    .bind(cfg.visible_values.as_ref().map(serde_json::to_string).transpose()?)
     .execute(&mut *tx)
     .await
     .map_err(|e| {
@@ -442,7 +443,7 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
     let mut tx = db::pool().begin().await?;
     let result = sqlx::query(
         "UPDATE servers SET name=?, server_type=?, description=?, command=?, args=?, env=?, url=?,
-         headers=?, options=?, openapi=?, per_session_client=?, start_on_demand=?, idle_timeout_ms=?, proxy=?, enable_keep_alive=?, keep_alive_interval=?, protocol_negotiation=?, passthrough_headers=?, oauth=?, tags=?, repositoryUrl=?, documentationUrl=?, enabled=?, owner=?, visibility=?, shared_with_users=?, shared_with_user_groups=?, requires_stdio_owner_grant=?, updated_at=datetime('now') WHERE name=?",
+         headers=?, options=?, openapi=?, per_session_client=?, start_on_demand=?, idle_timeout_ms=?, proxy=?, enable_keep_alive=?, keep_alive_interval=?, protocol_negotiation=?, passthrough_headers=?, oauth=?, tags=?, repositoryUrl=?, documentationUrl=?, enabled=?, owner=?, visibility=?, shared_with_users=?, shared_with_user_groups=?, requires_stdio_owner_grant=?, visible_values=?, updated_at=datetime('now') WHERE name=?",
     )
     .bind(&cfg.name)
     .bind(server_type)
@@ -472,6 +473,7 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
     .bind(cfg.shared_with_users.as_ref().map(serde_json::to_string).transpose()?.as_deref().unwrap_or("[]"))
     .bind(cfg.shared_with_user_groups.as_ref().map(serde_json::to_string).transpose()?.as_deref().unwrap_or("[]"))
     .bind(cfg.requires_stdio_owner_grant.unwrap_or(false) as i64)
+    .bind(cfg.visible_values.as_ref().map(serde_json::to_string).transpose()?)
     .bind(name)
     .execute(&mut *tx)
     .await
@@ -956,6 +958,15 @@ fn map_row(r: sqlx::sqlite::SqliteRow) -> Result<ServerConfig> {
             .ok()
             .flatten()
             .map(|v| v != 0),
+        visible_values: r
+            .try_get::<Option<String>, _>("visible_values")
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::from_str(&v).ok()),
+        retain_values: None,
+        remove_values: None,
+        expected_visible_values: None,
+        hidden_values: None,
     })
 }
 
@@ -994,6 +1005,11 @@ mod protocol_negotiation_tests {
         shared_with_users: None,
         shared_with_user_groups: None,
         requires_stdio_owner_grant: None,
+        visible_values: None,
+        retain_values: None,
+        remove_values: None,
+        expected_visible_values: None,
+        hidden_values: None,
         }
     }
 

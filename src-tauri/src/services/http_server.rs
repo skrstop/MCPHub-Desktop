@@ -5627,7 +5627,7 @@ mod bearer_exclude_tests {
         visibility: None,
         shared_with_users: None,
         shared_with_user_groups: None,
-})
+ skills_delivery: None,})
         .await
         .unwrap();
 
@@ -5667,7 +5667,7 @@ mod bearer_exclude_tests {
         visibility: None,
         shared_with_users: None,
         shared_with_user_groups: None,
-})
+ skills_delivery: None,})
         .await
         .unwrap();
 
@@ -5699,7 +5699,7 @@ mod bearer_exclude_tests {
         visibility: None,
         shared_with_users: None,
         shared_with_user_groups: None,
-})
+ skills_delivery: None,})
         .await
         .unwrap();
 
@@ -5733,7 +5733,7 @@ mod bearer_exclude_tests {
         visibility: None,
         shared_with_users: None,
         shared_with_user_groups: None,
-})
+ skills_delivery: None,})
         .await
         .unwrap();
 

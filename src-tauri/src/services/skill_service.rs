@@ -673,7 +673,7 @@ pub async fn search_library_paged(
                 // 全量读（原生 dir_name 序），Rust 侧 FS 过滤 + 命中数稳定排序
                 let counts: HashMap<String, i64> = weighted.into_iter().collect();
                 let rows = sqlx::query(
-                    "SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups \
+                    "SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups, group_ids \
                      FROM skills WHERE status='ok' ORDER BY dir_name",
                 )
                 .fetch_all(db::pool())
@@ -703,6 +703,9 @@ pub async fn search_library_paged(
                         visibility,
                         shared_with_users: swu,
                         shared_with_user_groups: swg,
+                        group_ids: row.try_get::<Option<String>, _>("group_ids").ok().flatten()
+                            .and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok())
+                            .filter(|l: &Vec<String>| !l.is_empty()),
                     });
                 }
                 all.sort_by_key(|sk| {
@@ -737,7 +740,7 @@ pub async fn search_library_paged(
 
     let rows = if key.is_empty() {
         sqlx::query(
-            "SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups \
+            "SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups, group_ids \
              FROM skills WHERE status='ok' ORDER BY dir_name",
         )
         .fetch_all(db::pool())
@@ -748,7 +751,7 @@ pub async fn search_library_paged(
         // the % wildcard entirely. Same chain as prompt/resource services.
         let pattern = format!("%{}%", key.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
         sqlx::query(
-            "SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups \
+            "SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups, group_ids \
              FROM skills WHERE status='ok' AND \
              (LOWER(dir_name) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(name, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(description, '')) LIKE ? ESCAPE '\\') \
              ORDER BY dir_name",
@@ -785,6 +788,7 @@ pub async fn search_library_paged(
                 visibility,
                 shared_with_users: swu,
                 shared_with_user_groups: swg,
+                group_ids: skill_group_ids(r),
             }))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -819,11 +823,17 @@ fn skill_ownership(
     (owner, visibility, parse(swu), parse(swg))
 }
 
+/// 上游 #1587：读取技能的 group_ids 发布列表（JSON 列，NULL/空 = 未发布）。
+pub fn skill_group_ids(r: &sqlx::sqlite::SqliteRow) -> Option<Vec<String>> {
+    let v: Option<String> = r.try_get("group_ids").ok();
+    v.and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok()).filter(|l| !l.is_empty())
+}
+
 pub async fn list_library(app: &AppHandle) -> Result<Vec<Skill>> {
     let lib = library_dir(app)?;
     let exports_by_skill = verified_exports_by_skill().await?;
     let rows = sqlx::query(
-        "SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups \
+        "SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups, group_ids \
          FROM skills WHERE status='ok' ORDER BY dir_name",
     )
     .fetch_all(db::pool())
@@ -843,6 +853,7 @@ pub async fn list_library(app: &AppHandle) -> Result<Vec<Skill>> {
                 exports,
                 id,
                 dir_name,
+                group_ids: skill_group_ids(r),
                 name: r.try_get("name").ok().flatten(),
                 description: r.try_get("description").ok().flatten(),
                 source_agent: r.try_get("source_agent").ok().flatten(),
@@ -891,6 +902,7 @@ pub async fn get_skill(app: &AppHandle, id: &str) -> Result<Option<Skill>> {
         visibility,
         shared_with_users: swu,
         shared_with_user_groups: swg,
+        group_ids: skill_group_ids(&r),
         exports,
     }))
 }
@@ -908,6 +920,7 @@ pub async fn update_skill_sharing(
     visibility: &str,
     shared_with_users: Option<Vec<String>>,
     shared_with_user_groups: Option<Vec<String>>,
+    group_ids: Option<Vec<String>>,
 ) -> Result<()> {
     if visibility != "private" && visibility != "group" && visibility != "public" {
         return Err(anyhow!("invalid visibility '{visibility}'"));
@@ -929,12 +942,17 @@ pub async fn update_skill_sharing(
         .as_ref()
         .map(|l| serde_json::to_string(l).unwrap_or_else(|_| "[]".to_string()))
         .unwrap_or_else(|| "[]".to_string());
+    let gids = group_ids
+        .as_ref()
+        .map(|l| serde_json::to_string(l).unwrap_or_else(|_| "[]".to_string()))
+        .unwrap_or_else(|| "[]".to_string());
     sqlx::query(
-        "UPDATE skills SET visibility=?, shared_with_users=?, shared_with_user_groups=? WHERE id=?",
+        "UPDATE skills SET visibility=?, shared_with_users=?, shared_with_user_groups=?, group_ids=? WHERE id=?",
     )
     .bind(visibility)
     .bind(&swu)
     .bind(&swg)
+    .bind(&gids)
     .bind(id)
     .execute(db::pool())
     .await?;

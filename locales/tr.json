@@ -214,6 +214,8 @@
     "headers": "HTTP Başlıkları",
     "key": "anahtar",
     "value": "değer",
+    "valueHidden": "Kaydedildi — gizli",
+    "valueHidden": "Kaydedildi — gizli",
     "enabled": "Etkin",
     "enable": "Etkinleştir",
     "disable": "Devre Dışı Bırak",
@@ -589,6 +591,13 @@
     "breadcrumb": "İçerik haritası"
   },
   "pages": {
+    "skillsDelivery": "Skills teslimi",
+    "skillsDeliveryNative": "Yerel (skills uzantısı)",
+    "skillsDeliveryTools": "MCP araçları olarak göster",
+    "skillsDeliveryBoth": "Yerel + araçlar",
+    "skillsDeliveryOff": "Kapalı",
+    "skillsDeliveryHint": "Bu grup rotasında Skills nasıl gösterilir: yerel skills uzantısı, üç salt okunur MCP aracı, ikisi birden veya kapalı",
+    "publishToGroups": "Gruplara yayınla",
     "dashboard": {
       "title": "Kontrol Paneli",
       "totalServers": "Toplam",
@@ -1443,6 +1452,7 @@
     "descriptionUpdateFailed": "Araç açıklaması güncellenemedi",
     "descriptionModifiedBadge": "Değiştirildi",
     "defaultDescriptionLabel": "Varsayılan açıklama",
+    "advancedSettings": "Gelişmiş ayarlar",
     "visibleParams": "Modellere gösterilen parametreler",
     "visibleParamsHelp": "İşaretlenmemiş parametreler modellerin aldığı şemadan kaldırılır ve çağrılarından atılır. Zorunlu parametreler (*) gizlenemez.",
     "requiredParam": "Zorunlu parametreler gizlenemez",

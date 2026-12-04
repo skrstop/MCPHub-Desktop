@@ -246,6 +246,7 @@ mod smart_search_tests {
             visibility: "private".to_string(),
             shared_with_users: None,
             shared_with_user_groups: None,
+            skills_delivery: None,
         }
     }
 

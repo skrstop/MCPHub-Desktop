@@ -1,4 +1,4 @@
-import type { EnvVar, ServerConfig, ServerFormData } from '../types';
+import type { EnvVar, ServerConfig, ServerFormData, ServerValueKeys } from '../types';
 import { normalizeTags } from './serverTags';
 
 type ServerType = NonNullable<ServerConfig['type']>;
@@ -213,6 +213,37 @@ export const buildServerPayload = ({
   const options = buildOptions(formData.options);
   const description = formData.description?.trim() || '';
 
+  // 上游 #1646：值可见性。visibleValues = 明文回显的键；已保存且隐藏、本轮
+  // 未重填的键走 retainValues（值由后端从存量取回）；被删除的隐藏键走
+  // removeValues；expectedVisibleValues 为编辑开始时的可见键快照（乐观并发）。
+  const visibleKeys = (vars: EnvVar[]): string[] =>
+    vars.filter((v) => v.visible && v.key.trim()).map((v) => v.key.trim());
+  const retainedKeys = (vars: EnvVar[]): string[] =>
+    vars.filter((v) => v.savedHidden && !v.visible && v.key.trim()).map((v) => v.key.trim());
+  const removedKeys = (vars: EnvVar[]): string[] =>
+    vars.filter((v) => v.savedHidden && !v.key.trim()).map((v) => v.key.trim());
+
+  const envVisible = visibleKeys(envVars);
+  const headerVisible = visibleKeys(headerVars);
+  const envRetained = retainedKeys(envVars);
+  const headerRetained = retainedKeys(headerVars);
+  const envRemoved = removedKeys(envVars);
+  const headerRemoved = removedKeys(headerVars);
+  const visibleValues: ServerValueKeys | undefined =
+    envVisible.length || headerVisible.length
+      ? { ...(envVisible.length && { env: envVisible }), ...(headerVisible.length && { headers: headerVisible }) }
+      : undefined;
+  const retainValues: ServerValueKeys | undefined =
+    envRetained.length || headerRetained.length
+      ? { ...(envRetained.length && { env: envRetained }), ...(headerRetained.length && { headers: headerRetained }) }
+      : undefined;
+  const removeValues: ServerValueKeys | undefined =
+    envRemoved.length || headerRemoved.length
+      ? { ...(envRemoved.length && { env: envRemoved }), ...(headerRemoved.length && { headers: headerRemoved }) }
+      : undefined;
+  const initialVisible = formData.visibleValuesSnapshot;
+  const expectedVisibleValues: ServerValueKeys | undefined = initialVisible;
+
   const config: Partial<ServerConfig> = {
     type: serverType,
     description,
@@ -267,6 +298,12 @@ export const buildServerPayload = ({
   // Round-trip the stored proxychains config (no in-form editor) so an edit
   // of any other field does not drop it and force an avoidable reload.
   config.proxy = formData.proxy;
+
+  // 上游 #1646：值可见性字段（后端合并语义见 server_value_visibility.rs）。
+  config.visibleValues = visibleValues;
+  config.retainValues = retainValues;
+  config.removeValues = removeValues;
+  config.expectedVisibleValues = expectedVisibleValues;
 
   return {
     name: formData.name.trim(),
