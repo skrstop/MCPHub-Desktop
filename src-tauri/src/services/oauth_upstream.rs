@@ -1085,8 +1085,17 @@ mod flow_e2e {
     use crate::models::server::ServerConfig;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    const AS_PORT: u16 = 18777;
-    const UPSTREAM_PORT: u16 = 18778;
+    // 临时端口（绑定 :0 后回填）：固定端口在并行测试/本机服务占用时
+    // AddrInUse（50 轮验证偶发），系统分配彻底消除。
+    static AS_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+    static UPSTREAM_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
+    fn as_port() -> u16 {
+        AS_PORT.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn upstream_port() -> u16 {
+        UPSTREAM_PORT.load(std::sync::atomic::Ordering::SeqCst)
+    }
     static AUTHORIZE_HITS: AtomicUsize = AtomicUsize::new(0);
     static REGISTRATIONS: AtomicUsize = AtomicUsize::new(0);
     static TOKEN_EXCHANGES: AtomicUsize = AtomicUsize::new(0);
@@ -1096,12 +1105,12 @@ mod flow_e2e {
     /// head (and body for POST), hands (method, path, query, body) to `f`,
     /// writes back the bytes `f` returns.
     async fn serve(
-        port: u16,
         f: impl Fn(String, String, String, String) -> Vec<u8> + Send + Sync + 'static,
-    ) -> tokio::task::JoinHandle<()> {
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+    ) -> (u16, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
         let f = std::sync::Arc::new(f);
-        tokio::spawn(async move {
+        let handle = tokio::spawn(async move {
             loop {
                 let Ok((mut stream, _)) = listener.accept().await else { continue };
                 let f = f.clone();
@@ -1147,7 +1156,8 @@ mod flow_e2e {
                     let _ = tokio::io::AsyncWriteExt::write_all(&mut stream, &resp).await;
                 });
             }
-        })
+        });
+        (port, handle)
     }
 
     fn http_json(status: &str, obj: serde_json::Value) -> Vec<u8> {
@@ -1191,14 +1201,14 @@ mod flow_e2e {
     /// probes the base URL's well-known when the challenge route is unusable)
     /// and a token-gated tools/list.
     async fn start_mock_upstream() {
-        serve(UPSTREAM_PORT, move |method, path, _query, _body| {
+        let (port, _h) = serve(move |method, path, _query, _body| {
             let authorized = true; // flow E2E only checks the discovery/OAuth path
             match (method.as_str(), path.as_str()) {
                 ("GET", "/.well-known/oauth-protected-resource")
                 | ("GET", "/.well-known/oauth-protected-resource/mcp")
                 | ("GET", "/mcp/.well-known/oauth-protected-resource") => http_json("200 OK", serde_json::json!({
-                    "resource": format!("http://127.0.0.1:{UPSTREAM_PORT}/mcp"),
-                    "authorization_servers": [format!("http://127.0.0.1:{AS_PORT}")],
+                    "resource": format!("http://127.0.0.1:{}/mcp", upstream_port()),
+                    "authorization_servers": [format!("http://127.0.0.1:{}", as_port())],
                     "scopes_supported": ["read"],
                 })),
                 ("POST", "/mcp") if authorized => http_json("200 OK", serde_json::json!({
@@ -1211,6 +1221,7 @@ mod flow_e2e {
                 })),
             }
         }).await;
+        UPSTREAM_PORT.store(port, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Mock AS: discovery, RFC7591 register, auto-approve authorize (302 to
@@ -1219,18 +1230,18 @@ mod flow_e2e {
         let challenge_of: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, String>>> =
             Default::default();
         let challenge_of2 = challenge_of.clone();
-        serve(AS_PORT, move |method, path, query, body| {
+        let (port, _h) = serve(move |method, path, query, body| {
             match (method.as_str(), path.as_str()) {
                 ("GET", "/.well-known/oauth-protected-resource") => http_json("200 OK", serde_json::json!({
-                    "resource": format!("http://127.0.0.1:{UPSTREAM_PORT}/mcp"),
-                    "authorization_servers": [format!("http://127.0.0.1:{AS_PORT}")],
+                    "resource": format!("http://127.0.0.1:{}/mcp", upstream_port()),
+                    "authorization_servers": [format!("http://127.0.0.1:{}", as_port())],
                     "scopes_supported": ["read"],
                 })),
                 ("GET", "/.well-known/oauth-authorization-server") => http_json("200 OK", serde_json::json!({
-                    "issuer": format!("http://127.0.0.1:{AS_PORT}"),
-                    "authorization_endpoint": format!("http://127.0.0.1:{AS_PORT}/authorize"),
-                    "token_endpoint": format!("http://127.0.0.1:{AS_PORT}/token"),
-                    "registration_endpoint": format!("http://127.0.0.1:{AS_PORT}/register"),
+                    "issuer": format!("http://127.0.0.1:{}", as_port()),
+                    "authorization_endpoint": format!("http://127.0.0.1:{}/authorize", as_port()),
+                    "token_endpoint": format!("http://127.0.0.1:{}/token", as_port()),
+                    "registration_endpoint": format!("http://127.0.0.1:{}/register", as_port()),
                     "code_challenge_methods_supported": ["S256"],
                     "token_endpoint_auth_methods_supported": ["none"],
                 })),
@@ -1280,6 +1291,7 @@ mod flow_e2e {
                 _ => http_json("404 Not Found", serde_json::json!({"error": "not_found"})),
             }
         }).await;
+        AS_PORT.store(port, std::sync::atomic::Ordering::SeqCst);
         let _ = challenge_of2; // keep the clone alive conceptually
     }
 
@@ -1331,9 +1343,10 @@ mod flow_e2e {
             revocation_endpoint: None,
             dynamic_registration: None,
         };
-        let upstream = format!("http://127.0.0.1:{UPSTREAM_PORT}/mcp");
+        let upstream = format!("http://127.0.0.1:{}/mcp", upstream_port());
         let challenge = format!(
-            "Bearer resource_metadata=\"http://127.0.0.1:{AS_PORT}/.well-known/oauth-protected-resource\""
+            "Bearer resource_metadata=\"http://127.0.0.1:{}/.well-known/oauth-protected-resource\"",
+            as_port()
         );
 
         let auth_url = start_authorization("oauth-e2e", &upstream, &cfg, Some(&challenge))
