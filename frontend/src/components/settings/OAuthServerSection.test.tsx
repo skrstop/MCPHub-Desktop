@@ -171,7 +171,9 @@ describe('OAuthServerSection', () => {
     fetchMocks.apiGet.mockResolvedValue({ success: true, data: [clientRow('c1')] });
     renderSection();
     await waitFor(() => expect(fetchMocks.apiGet).toHaveBeenCalled());
-    fireEvent.click(screen.getByText(/settings.oauthClientsViewList/));
+    fireEvent.click(
+      await screen.findByText(/settings.oauthClientsViewList \(\d+\)/, {}, { timeout: 3000 }),
+    );
     expect(screen.getByRole('dialog', { name: 'settings.oauthClients' })).toBeTruthy();
     act(() => fireEscape());
     expect(screen.queryByRole('dialog', { name: 'settings.oauthClients' })).toBeNull();
@@ -182,7 +184,9 @@ describe('OAuthServerSection', () => {
     fetchMocks.apiGet.mockResolvedValue({ success: true, data: [clientRow('c1')] });
     renderSection();
     await waitFor(() => expect(fetchMocks.apiGet).toHaveBeenCalled());
-    fireEvent.click(screen.getByText(/settings.oauthClientsViewList/));
+    fireEvent.click(
+      await screen.findByText(/settings.oauthClientsViewList \(\d+\)/, {}, { timeout: 3000 }),
+    );
     fireEvent.click(screen.getByText('settings.oauthClientRevoke'));
     expect(screen.getByText('settings.oauthClientRevokeConfirm')).toBeTruthy();
     act(() => fireEscape());
@@ -194,7 +198,9 @@ describe('OAuthServerSection', () => {
     fetchMocks.apiGet.mockResolvedValue({ success: true, data: [clientRow('c1')] });
     renderSection();
     await waitFor(() => expect(fetchMocks.apiGet).toHaveBeenCalled());
-    fireEvent.click(screen.getByText(/settings.oauthClientsViewList/));
+    fireEvent.click(
+      await screen.findByText(/settings.oauthClientsViewList \(\d+\)/, {}, { timeout: 3000 }),
+    );
     const dialog = screen.getByRole('dialog', { name: 'settings.oauthClients' });
     fireEvent.click(dialog.parentElement!); // overlay
     expect(screen.queryByRole('dialog', { name: 'settings.oauthClients' })).toBeNull();
@@ -404,7 +410,9 @@ describe('OAuthServerSection', () => {
       fetchMocks.apiGet.mockResolvedValue({ success: true, data });
       const utils = renderSection();
       await waitFor(() => expect(fetchMocks.apiGet).toHaveBeenCalled());
-      fireEvent.click(screen.getByText(/settings.oauthClientsViewList/));
+      fireEvent.click(
+        await screen.findByText(/settings.oauthClientsViewList \(\d+\)/, {}, { timeout: 3000 }),
+      );
       return utils;
     };
 
@@ -490,7 +498,9 @@ describe('OAuthServerSection', () => {
       });
       renderSection();
       await waitFor(() => expect(fetchMocks.apiGet).toHaveBeenCalled());
-      fireEvent.click(screen.getByText(/settings.oauthClientsViewList/));
+      fireEvent.click(
+        await screen.findByText(/settings.oauthClientsViewList \(\d+\)/, {}, { timeout: 3000 }),
+      );
       expect(screen.getAllByText('settings.oauthClientRevoked').length).toBeGreaterThan(0);
       expect(screen.queryByText('settings.oauthClientRevoke')).toBeNull();
     });
@@ -503,7 +513,9 @@ describe('OAuthServerSection', () => {
       });
       renderSection();
       await waitFor(() => expect(fetchMocks.apiGet).toHaveBeenCalled());
-      fireEvent.click(screen.getByText(/settings.oauthClientsViewList/));
+      fireEvent.click(
+        await screen.findByText(/settings.oauthClientsViewList \(\d+\)/, {}, { timeout: 3000 }),
+      );
       expect(screen.getByText('c1')).toBeTruthy();
     });
   });
@@ -534,10 +546,15 @@ describe('OAuthServerSection 补充分支', () => {
     });
     renderSection();
     await waitFor(() => expect(fetchMocks.apiGet).toHaveBeenCalled());
-    fireEvent.click(screen.getByText(/settings.oauthClientsViewList/));
-    await waitFor(() => {
-      expect(screen.getByText('client-c1')).toBeTruthy();
-    });
+    fireEvent.click(
+      await screen.findByText(/settings.oauthClientsViewList \(\d+\)/, {}, { timeout: 3000 }),
+    );
+    await waitFor(
+      () => {
+        expect(screen.getByText('client-c1')).toBeTruthy();
+      },
+      { timeout: 3000 },
+    );
   });
 
   it('翻译缺失时非法数字提示使用回退文案', async () => {
