@@ -421,3 +421,15 @@
 ### 2026-12-04 20 项验证问题处置 ✅
 
 用户逐项验证后提出 20 项问题。修复 5（providerDefault 六语言、压缩分区桌面早退、凭据卡折叠、discover 路由顺序、env 回显语义重做 + reveal_server_value 命令）；新增 3（group_tools 命令 + 分组查看工具弹窗、分组卡统计行、分组表单三页签）；测试补齐 7 组 21 例（技能工具连通/bearer 门控/stdio 资格门/G1-G10 回归/13 路由保留/ServerForm 行为）；入口澄清 3（stdio 开关在用户表单、折叠区在工具卡、投递模式在分组表单技能页签）。Rust 610 + tsc 0 + 前端 2244 全过。
+
+### 2026-12-05 第六轮扫描（63ee387e → ad661d34，5 commit）✅
+
+| # | Commit | 内容 | 桌面核查 | 裁定 |
+|---|--------|------|---------|------|
+| 1 | 612bc9be #1661 | fix(authz)：prompt/resource 操作权限——mcpContentPolicy（discover/get/read 逐项 authorize/filter）+ builtin 控制器接入 + legacyEvaluator 扩展 | 完全构建在 #1655 授权引擎之上（hasRegisteredAuthorizationEvaluators 门控）；桌面无引擎域、无 per-user 内容授权点；桌面写操作已有 require_access(prompts.manage/resources.manage) 门控，读/调用在桌面权限模型中无对应权限点 | 🚫 不镜像（#1655 引擎域延伸，前提不存在） |
+| 2 | bcc256b7 #1654 | feat：Google Cloud Gemini embeddings（ADC）+ provider 枚举 + SmartRoutingSection UI | 用户裁定：桌面用本地模型（mv/gguf_gemma 本地 GGUF 嵌入），无云端 provider 需求 | 🚫 不镜像（用户裁定） |
+| 3 | 25616847 #1665 | fix(authz)：legacy 内容缓存不比权限活得久（mcpService 缓存失效） | 依赖 #1661 的引擎缓存结构 | 🚫 不镜像（随 #1661） |
+| 4 | 68b75ca5 #1666 | fix(routes)：dashboard tools/call 路由移到 OpenAPI 通配前 | 桌面 HTTP 面无 /api/tools/call/:server REST 路由（仪表盘调用走 Tauri call_tool 命令）；tauriClient.ts 中 /tools/call/:server 先于通配匹配且通配显式排除 call；Rust axum 静态段优先 + router_builds_with_openapi_routes 测试守护 | ✅ 已等价（前提不存在） |
+| 5 | ad661d34 #1662 | feat(auth)：个人 bearer key 限定选定服务器（personalKeyServerScope + 可见服务器过滤 + legacy ID pin + UI） | 桌面无 personal key 域（kind 恒 system，无用户自建 key 流程）；admin key 的 allowed_servers 限定已完整：DB 列 + bearer_key_service 读写 + http_server.rs get_allowed_servers 调用时过滤 + BearerKeysSection 服务器多选 UI | ✅ 已等价（机制已有，personal 域不存在） |
+
+> **第六轮小结**：5 commit 全部处置——已等价 2（#1666/#1662）、不镜像 3（#1661/#1665 引擎域、#1654 用户裁定）。无阻塞项。至此上游同步点推进至 ad661d34。
