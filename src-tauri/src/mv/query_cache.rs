@@ -155,6 +155,7 @@ mod tests {
 
     #[tokio::test]
     async fn disabled_config_bypasses_cache() {
+        crate::db::ensure_test_pool().await;
         // Default test config has no queryEmbeddingCache → disabled → the
         // closure runs every time.
         let mut calls = 0;
@@ -173,6 +174,7 @@ mod tests {
 
     #[tokio::test]
     async fn clear_drops_entries() {
+        crate::db::ensure_test_pool().await;
         {
             let mut g = inner().lock().unwrap_or_else(|p| p.into_inner());
             store(&mut g, "k".into(), vec![2.0], Duration::from_secs(60));

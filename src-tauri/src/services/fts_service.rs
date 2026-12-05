@@ -982,6 +982,7 @@ mod tests {
     /// 建库 → 插 → 查 → 删 round-trip（内存 SQLite，验证 MATCH 前缀与 rowid 删除）
     #[tokio::test]
     async fn roundtrip_insert_search_delete() {
+        crate::db::ensure_test_pool().await;
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .connect("sqlite::memory:")
             .await
@@ -1063,6 +1064,7 @@ mod tests {
     /// 再 rebuild 归零。servers 的可搜索文本 = name + description（P3）。
     #[tokio::test]
     async fn rebuild_one_reconciles_servers() {
+        crate::db::ensure_test_pool().await;
         use crate::db::migration::run_pending;
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .connect("sqlite::memory:")
@@ -1137,6 +1139,7 @@ mod tests {
     /// 命中 2 词的行排在只命中 1 词的行之前；count 相同保持首次出现序。
     #[tokio::test]
     async fn weighted_orders_by_token_hits() {
+        crate::db::ensure_test_pool().await;
         use crate::db::migration::run_pending;
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .connect("sqlite::memory:")

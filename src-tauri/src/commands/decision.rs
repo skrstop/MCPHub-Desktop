@@ -269,6 +269,7 @@ mod tests {
 
     #[tokio::test]
     async fn decision_tools_command_returns_catalog_regardless_of_flag() {
+        crate::db::ensure_test_pool().await;
         // Holding the service TEST_LOCK pins DECISION_ACTIVE at its resting
         // false (every lock-holder restores false), so a command-level
         // re-gate regression deterministically returns [] and fails here —

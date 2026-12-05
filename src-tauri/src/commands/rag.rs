@@ -872,6 +872,7 @@ mod tests {
     /// `builtin_tools()` (MCP surface), not in this documentation command.
     #[tokio::test]
     async fn rag_tools_command_returns_catalog_regardless_of_flag() {
+        crate::db::ensure_test_pool().await;
         let defs = super::rag_tools().await.unwrap();
         assert!(!defs.is_empty());
         assert_eq!(defs[0]["name"], "rag_search");
