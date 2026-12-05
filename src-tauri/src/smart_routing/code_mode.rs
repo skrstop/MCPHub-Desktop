@@ -1024,6 +1024,12 @@ mod tests {
             enabled: true,
             // Process-wide gate: parallel tests must not starve each other.
             // The dedicated concurrency test below serializes itself.
+            // 32 slots: the concurrency-limit test holds the gate directly
+            // (try_acquire(1)) while other tests' real runs may transiently
+            // occupy slots — a single slot made the holder's wait window
+            // (2000 × backoff ≈ 15 min) exhaustable under full parallel
+            // load (100-round loop round 41 flake). 32 = normalized() max,
+            // so every other test's run_code still acquires a slot.
             max_concurrent_runs: 32,
             ..Default::default()
         }
@@ -1376,6 +1382,10 @@ mod tests {
         let _serial = LOCK.lock().unwrap_or_else(|p| p.into_inner());
         // 指数退避（25ms 起、单次上限 2s）：满载下固定 25ms×200 的窗口会被
         // 耗尽（50 轮验证第 25 轮偶发），与 active_run_gate 测试同模式。
+        // 注意：等待条件是 ACTIVE_RUNS==0（gate 完全安静），而非仅 <limit——
+        // 其他测试的真实 run_code 可能瞬时占用槽位，必须等它们全部退出，
+        // 否则 try_acquire(1) 拿到的守卫与并发 run 共存，run_code 反而被拒
+        // （100 轮第 41 轮根因：等待窗口内另一测试的 run 持有唯一槽位）。
         let mut wait = std::time::Duration::from_millis(25);
         for _ in 0..200 {
             if ACTIVE_RUNS.load(std::sync::atomic::Ordering::SeqCst) == 0 {
@@ -1391,10 +1401,12 @@ mod tests {
         let mut backoff = std::time::Duration::from_millis(25);
         // 有界重试（2000 次 × 指数退避 ≈ 15 分钟上限）：无界 repeat 在
         // 极端负载下会永久自旋挂起整轮测试。
+        // 双重条件：拿到守卫且 ACTIVE_RUNS==1（仅自己持有）——防止其他
+        // 测试的 run 在守卫获取后仍占用槽位导致 run_code 被拒。
         let holder = (0..2000)
             .find_map(|_| {
                 let g = ActiveRunGuard::try_acquire(1);
-                if g.is_some() && ACTIVE_RUNS.load(std::sync::atomic::Ordering::SeqCst) <= 1 {
+                if g.is_some() && ACTIVE_RUNS.load(std::sync::atomic::Ordering::SeqCst) == 1 {
                     Some(g.unwrap())
                 } else {
                     drop(g);
