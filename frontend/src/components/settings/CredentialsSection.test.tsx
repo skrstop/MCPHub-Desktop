@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import React from 'react';
 
 import CredentialsSection from './CredentialsSection';
@@ -21,6 +21,7 @@ describe('CredentialsSection', () => {
   beforeEach(() => {
     h.invokeMock.mockReset();
   });
+  afterEach(() => cleanup());
 
   it('空状态渲染 + 新建表单提交调用 set_user_credential', async () => {
     h.invokeMock.mockImplementation((cmd: string) => {
@@ -64,5 +65,37 @@ describe('CredentialsSection', () => {
     render(<CredentialsSection />);
     await waitFor(() => expect(screen.getByText('****abcd')).toBeTruthy());
     expect(screen.queryByText(/secret-123/)).toBeNull();
+  });
+});
+
+describe('CredentialsSection 折叠（#2 伸缩）', () => {
+  beforeEach(() => {
+    h.invokeMock.mockReset();
+    h.invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'list_user_credentials') return Promise.resolve([]);
+      return Promise.resolve(null);
+    });
+  });
+
+  it('默认展开，点击头部收起后表格隐藏，再点恢复', async () => {
+    render(<CredentialsSection />);
+    await waitFor(() => expect(screen.getByText('credentials.title')).toBeTruthy());
+    const table = document.querySelector('table');
+    expect(table).toBeTruthy();
+    // 点击头部（标题所在行）收起
+    fireEvent.click(screen.getAllByText('credentials.title')[0]);
+    expect(document.querySelector('table')).toBeNull();
+    // 再点展开
+    fireEvent.click(screen.getAllByText('credentials.title')[0]);
+    expect(document.querySelector('table')).toBeTruthy();
+  });
+
+  it('点击「添加」不触发折叠（stopPropagation）', async () => {
+    render(<CredentialsSection />);
+    await waitFor(() => expect(screen.getAllByText('credentials.title')[0]).toBeTruthy());
+    fireEvent.click(screen.getAllByText('credentials.add')[0]);
+    // 添加表单出现且卡片未折叠
+    expect(screen.getByPlaceholderText('credentials.serverPlaceholder')).toBeTruthy();
+    expect(document.querySelector('table')).toBeTruthy();
   });
 });
