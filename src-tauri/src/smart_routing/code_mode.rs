@@ -1389,7 +1389,9 @@ mod tests {
             ..test_settings()
         };
         let mut backoff = std::time::Duration::from_millis(25);
-        let holder = std::iter::repeat(())
+        // 有界重试（2000 次 × 指数退避 ≈ 15 分钟上限）：无界 repeat 在
+        // 极端负载下会永久自旋挂起整轮测试。
+        let holder = (0..2000)
             .find_map(|_| {
                 let g = ActiveRunGuard::try_acquire(1);
                 if g.is_some() && ACTIVE_RUNS.load(std::sync::atomic::Ordering::SeqCst) <= 1 {
