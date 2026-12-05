@@ -1374,24 +1374,30 @@ mod tests {
         // test's run could steal the slot in the wait window.)
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _serial = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        // 指数退避（25ms 起、单次上限 2s）：满载下固定 25ms×200 的窗口会被
+        // 耗尽（50 轮验证第 25 轮偶发），与 active_run_gate 测试同模式。
+        let mut wait = std::time::Duration::from_millis(25);
         for _ in 0..200 {
             if ACTIVE_RUNS.load(std::sync::atomic::Ordering::SeqCst) == 0 {
                 break;
             }
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            tokio::time::sleep(wait).await;
+            wait = (wait * 2).min(std::time::Duration::from_secs(2));
         }
         let s = CodeModeSettings {
             max_concurrent_runs: 1,
             ..test_settings()
         };
-        let holder = (0..400)
+        let mut backoff = std::time::Duration::from_millis(25);
+        let holder = std::iter::repeat(())
             .find_map(|_| {
                 let g = ActiveRunGuard::try_acquire(1);
                 if g.is_some() && ACTIVE_RUNS.load(std::sync::atomic::Ordering::SeqCst) <= 1 {
                     Some(g.unwrap())
                 } else {
                     drop(g);
-                    std::thread::sleep(std::time::Duration::from_millis(25));
+                    std::thread::sleep(backoff);
+                    backoff = (backoff * 2).min(std::time::Duration::from_secs(2));
                     None
                 }
             })
