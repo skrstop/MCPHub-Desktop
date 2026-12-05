@@ -103,7 +103,6 @@ pub async fn search_builtin_prompts(
 
 #[cfg(test)]
 mod read_gate_tests {
-    use super::*;
     use crate::commands::auth::SessionState;
     use crate::models::auth::AuthToken;
     use crate::models::user::{UserPayload, UserRole};
