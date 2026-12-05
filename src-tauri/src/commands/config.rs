@@ -112,7 +112,19 @@ pub(crate) async fn require_admin(session: &SessionState) -> Result<(), String> 
 ///   and require_access("servers") (parent read commands).
 /// User/bearer-key/OAuth/runtime management stay admin-only (require_admin).
 pub(crate) async fn require_access(session: &SessionState, point: &str) -> Result<(), String> {
-    if crate::commands::auth::is_skip_auth_enabled().await {
+    let skip = crate::commands::auth::is_skip_auth_enabled().await;
+    require_access_with_skip(skip, session, point).await
+}
+
+/// Gate body with the skipAuth flag injected — lets tests exercise the
+/// permission logic without mutating the shared config row (which races with
+/// concurrent config-reading tests).
+pub(crate) async fn require_access_with_skip(
+    skip: bool,
+    session: &SessionState,
+    point: &str,
+) -> Result<(), String> {
+    if skip {
         return Ok(());
     }
     let token_str = {
