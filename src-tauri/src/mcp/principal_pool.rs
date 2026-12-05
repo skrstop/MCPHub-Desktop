@@ -291,7 +291,13 @@ mod tests {
 
     #[tokio::test]
     async fn user_without_grant_uses_shared_pool() {
-        // No personal grant rows exist in the test DB for this pair.
-        assert!(!needs_principal_client("someone", "no-such-server").await);
+        // 唯一随机对：共享测试 DB 下并行测试可能写入同名行（50 轮验证
+        // 偶发），固定 fixture 名不可靠；uuid 后缀保证该对绝无存量凭据。
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        assert!(
+            !needs_principal_client(&format!("someone-{suffix}"), &format!("no-such-server-{suffix}"))
+                .await
+        );
     }
 }
