@@ -1,7 +1,12 @@
 // @vitest-environment jsdom
 import { vi, beforeEach } from 'vitest';
+import { configure } from '@testing-library/react';
 import React from 'react';
 import '@/test/expectMatchers';
+
+// waitFor 默认 1000ms 超时：RagPage 列表链含 250ms 防抖 + 异步取数，
+// 满载下整链可超 1s（100 轮第 16 轮根因）。统一放宽到 5s。
+configure({ asyncUtilTimeout: 5000 });
 
 /**
  * 共享测试基建：RagPage 系列测试的统一 mock 装配。
