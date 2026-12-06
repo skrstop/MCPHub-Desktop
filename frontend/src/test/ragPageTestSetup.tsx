@@ -324,7 +324,12 @@ export const makeVersion = (over: Partial<RagDocHistoryVersion> = {}): RagDocHis
   ...over,
 });
 
-/** 受控 promise：手动 resolve/reject，用于竞态/卸载分支。 */
+/** 受控 promise：手动 resolve/reject，用于竞态/卸载分支。
+ * promise 预挂 no-op catch：reject 后若消费方已卸载（alive=false 分支不
+ * setState），rejection 仍会被链上的 .catch 捕获——但 vitest 会把「在
+ * await 窗口外 reject 且无同步消费者」的 promise 记为 Unhandled Rejection
+ * （100 轮第 27 轮 'late boom' 根因）。预挂空 catch 消除该噪音，
+ * 不影响真实消费方的 .then/.catch 语义。 */
 export const deferred = <T,>() => {
   let resolve!: (v: T) => void;
   let reject!: (e: unknown) => void;
@@ -332,6 +337,7 @@ export const deferred = <T,>() => {
     resolve = res;
     reject = rej;
   });
+  promise.catch(() => {});
   return { promise, resolve, reject };
 };
 
