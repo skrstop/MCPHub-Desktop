@@ -349,7 +349,7 @@ describe('useRagData', () => {
     expect(captured!.modelDownload).toMatchObject({ size: 'x', percent: 50 });
     fire('rag://model-download', { size: 'x', phase: 'done', downloaded: 2, total: 2, percent: 100, speed: 0, eta: 0, fileCurrent: 1, fileTotal: 1 });
     await waitFor(() => expect(captured!.currentModel).toBe('x'));
-    await new Promise((r) => setTimeout(r, 1600));
+    await new Promise((r) => setTimeout(r, 3000)); // 1600→3000：满载下 100ms 余量不够（100 轮第 21 轮根因）
     expect(captured!.modelDownload).toBeNull();
   });
 
@@ -357,7 +357,7 @@ describe('useRagData', () => {
     renderRag();
     await waitLoaded();
     fire('rag://model-download', { size: 'x', phase: 'error', downloaded: 0, total: 0, percent: 0, speed: 0, eta: 0, fileCurrent: 0, fileTotal: 0 });
-    await new Promise((r) => setTimeout(r, 1600));
+    await new Promise((r) => setTimeout(r, 3000)); // 1600→3000：满载下 100ms 余量不够（100 轮第 21 轮根因）
     expect(captured!.modelDownload).toBeNull();
   });
 
@@ -1178,7 +1178,7 @@ describe('useRagData', () => {
     await waitLoaded();
     fire('rag://model-download', { size: 'x', phase: 'done', downloaded: 1, total: 1, percent: 100, speed: 0, eta: 0, fileCurrent: 1, fileTotal: 1 });
     cleanup();
-    await new Promise((r) => setTimeout(r, 1600));
+    await new Promise((r) => setTimeout(r, 3000)); // 1600→3000：满载下 100ms 余量不够（100 轮第 21 轮根因）
     expect(captured!.modelDownload).toBeTruthy(); // 保持最后快照
   });
 
@@ -1462,7 +1462,7 @@ describe('useRagData', () => {
     fire('rag://model-download', { size: 'a', phase: 'downloading', downloaded: 1, total: 2, percent: 50, speed: 0, eta: 0, fileCurrent: 1, fileTotal: 1 });
     fire('rag://model-download', { size: 'a', phase: 'done', downloaded: 2, total: 2, percent: 100, speed: 0, eta: 0, fileCurrent: 1, fileTotal: 1 });
     fire('rag://model-download', { size: 'b', phase: 'downloading', downloaded: 0, total: 2, percent: 0, speed: 0, eta: 0, fileCurrent: 0, fileTotal: 1 });
-    await new Promise((r) => setTimeout(r, 1600));
+    await new Promise((r) => setTimeout(r, 3000)); // 1600→3000：满载下 100ms 余量不够（100 轮第 21 轮根因）
     expect(captured!.modelDownload).toMatchObject({ size: 'b' });
   });
 
