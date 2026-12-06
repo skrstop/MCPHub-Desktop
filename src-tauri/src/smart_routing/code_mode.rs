@@ -1403,7 +1403,7 @@ mod tests {
         // 极端负载下会永久自旋挂起整轮测试。
         // 双重条件：拿到守卫且 ACTIVE_RUNS==1（仅自己持有）——防止其他
         // 测试的 run 在守卫获取后仍占用槽位导致 run_code 被拒。
-        let holder = (0..2000)
+        let mut holder = (0..2000)
             .find_map(|_| {
                 let g = ActiveRunGuard::try_acquire(1);
                 if g.is_some() && ACTIVE_RUNS.load(std::sync::atomic::Ordering::SeqCst) == 1 {
@@ -1416,7 +1416,45 @@ mod tests {
                 }
             })
             .expect("gate never became quiet");
-        let err = run_code("return 1;", false, s, test_ctx()).await.unwrap_err();
+        // 断言容忍并行干扰并重试：拿到守卫后（ACTIVE_RUNS=1），另一测试的
+        // 真实 run_code（32 槽位）仍可在断言前再占一槽（=2），使本测试的
+        // run_code(limit=1) 看到 2>=1 被拒——全局原子计数与并行测试存在
+        // 不可消除的 TOCTOU 窗口（100 轮第 51 轮根因）。仅当 ACTIVE_RUNS==1
+        // （仅自己持有）时出现的 ConcurrencyLimit 才是有效断言；否则短暂
+        // 释放重试（有界 500 次 × 10ms ≈ 5s 上限）。
+        let mut attempts = 0;
+        let err = loop {
+            attempts += 1;
+            let e = run_code("return 1;", false, s.clone(), test_ctx())
+                .await
+                .unwrap_err();
+            if e.kind == CodeModeErrorKind::ConcurrencyLimit
+                && ACTIVE_RUNS.load(std::sync::atomic::Ordering::SeqCst) == 1
+            {
+                break e;
+            }
+            assert!(
+                attempts < 500,
+                "concurrency refusal never observed in a quiet window"
+            );
+            drop(holder);
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            // 重新获取守卫（等待窗口同上，有界）
+            let mut backoff = std::time::Duration::from_millis(25);
+            holder = (0..2000)
+                .find_map(|_| {
+                    let g = ActiveRunGuard::try_acquire(1);
+                    if g.is_some() && ACTIVE_RUNS.load(std::sync::atomic::Ordering::SeqCst) == 1 {
+                        Some(g.unwrap())
+                    } else {
+                        drop(g);
+                        std::thread::sleep(backoff);
+                        backoff = (backoff * 2).min(std::time::Duration::from_secs(2));
+                        None
+                    }
+                })
+                .expect("gate never became quiet (retry)");
+        };
         assert_eq!(err.kind, CodeModeErrorKind::ConcurrencyLimit);
         drop(holder);
         // Slot released: the same run now succeeds.
