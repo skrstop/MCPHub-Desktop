@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 // 重型页面测试（34/71 例，单文件 47s+）：满载下个别用例会超出默认 5s 超时，
 // 提高到 20s 消除环境型偶发（非功能缺陷）。
 import { vi as _vi } from 'vitest';
-_vi.setConfig({ testTimeout: 60000, hookTimeout: 60000 });
+_vi.setConfig({ testTimeout: 120000, hookTimeout: 120000 });
 import { render, screen, waitFor, fireEvent, cleanup, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';

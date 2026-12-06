@@ -3,4 +3,4 @@
 // 50 轮第 29 轮：负载尖峰（减速 17x）下 5s 也撞穿——放宽到 15s。
 import { configure } from '@testing-library/react';
 
-configure({ asyncUtilTimeout: 15000 });
+configure({ asyncUtilTimeout: 30000 });
