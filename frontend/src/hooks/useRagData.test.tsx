@@ -981,8 +981,10 @@ describe('useRagData', () => {
       promise = captured!.upload([{ path: '/1', name: 'f1', size: 5 }] as never);
     });
     const tick0 = captured!.uploadTiming!.tick;
-    await new Promise((r) => setTimeout(r, 1100));
-    expect(captured!.uploadTiming!.tick).toBeGreaterThan(tick0);
+    // 等 interval 真正 tick 而非固定 sleep：act 后 effect 挂载时刻晚于
+    // sleep 起点，负载尖峰下 1100ms 可能在首次 tick 前耗尽（50 轮第 20 轮
+    // 根因，与 100 轮第 27 轮同族）。
+    await waitFor(() => expect(captured!.uploadTiming!.tick).toBeGreaterThan(tick0));
     await act(async () => {
       release();
       await promise;
@@ -1164,8 +1166,8 @@ describe('useRagData', () => {
     await waitLoaded();
     fire('rag://batch-update-progress', { current: 1, total: 2, name: 'a', phase: 'checking' });
     const tick0 = captured!.batchTiming!.tick;
-    await new Promise((r) => setTimeout(r, 1100));
-    expect(captured!.batchTiming!.tick).toBeGreaterThan(tick0);
+    // 同族修复：等 interval 真正 tick 而非固定 sleep（50 轮第 20 轮根因）。
+    await waitFor(() => expect(captured!.batchTiming!.tick).toBeGreaterThan(tick0));
   });
 
   it('batch done 的延迟刷新在卸载后不执行', async () => {
