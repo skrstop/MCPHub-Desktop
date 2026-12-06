@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, act, waitFor, cleanup, renderHook } from '@testing-library/react';
+import { render, act, waitFor, cleanup, renderHook, configure } from '@testing-library/react';
 import React from 'react';
+
+// waitFor 默认 1000ms 超时：本文件含 1000ms 轮询 interval 的等待链，
+// 满载下 1s 不够（100 轮第 27 轮根因）。与 ragPageTestSetup 同步放宽。
+configure({ asyncUtilTimeout: 5000 });
 
 // ---------------- mocks ----------------
 const tMock = vi.hoisted(() => (k: string, o?: Record<string, unknown>) => k);
@@ -1195,7 +1199,10 @@ describe('useRagData', () => {
     svc.ragStatus.mockImplementation(() => new Promise((r) => (release = () => r({ enabled: true, initializing: false }))));
     renderRag();
     await waitFor(() => expect(captured!.initializing).toBe(true));
-    await new Promise((r) => setTimeout(r, 1100)); // 等轮询触发并挂起
+    // 等轮询真正触发（release 被赋值）而非固定 sleep：满载下 waitFor 消耗
+    // 的时间不计入 1000ms interval，固定 1100ms 可能在轮询触发前耗尽
+    // （100 轮第 27 轮根因）。
+    await waitFor(() => { if (release === undefined) throw new Error("release not yet assigned (poll not fired)"); });
     cleanup();
     await act(async () => {
       release();

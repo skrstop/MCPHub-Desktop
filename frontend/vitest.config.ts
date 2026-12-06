@@ -17,5 +17,8 @@ export default defineConfig({
     hookTimeout: 60000,
     maxWorkers: 8,
     minWorkers: 2,
+    // waitFor 默认 1000ms 超时对含 250ms 防抖/1000ms 轮询的组件链太紧
+    // （100 轮第 16/27 轮根因）。全局放宽到 5s，个别文件无需各自 configure。
+    setupFiles: ['./src/test/waitForTimeout.ts'],
   },
 });
