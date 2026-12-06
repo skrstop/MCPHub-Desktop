@@ -17,7 +17,7 @@ export default defineConfig({
     environment: 'node',
     testTimeout: 120000,
     hookTimeout: 120000,
-    maxWorkers: 4,
+    maxWorkers: 2,
     minWorkers: 2,
     // 池选择记录：50 轮第 22 轮 forks worker 在深夜负载尖峰下 fork 超
     // 60s 硬编码 START_TIMEOUT → 改 threads 池；但 threads 池在第 3 次
