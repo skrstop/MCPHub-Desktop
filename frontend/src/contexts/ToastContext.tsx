@@ -30,6 +30,7 @@ const MAX_TOASTS = 6;
 export const ToastProvider: React.FC<ToastProviderProps> = ({ children }) => {
   const [toasts, setToasts] = useState<ToastData[]>([]);
   const timers = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
+  const nextToastId = useRef(1);
 
   const removeToast = useCallback((id: number) => {
     const timer = timers.current.get(id);
@@ -43,7 +44,10 @@ export const ToastProvider: React.FC<ToastProviderProps> = ({ children }) => {
   const showToast = useCallback(
     (message: string, type: ToastType = 'info', duration?: number) => {
       const ttl = duration ?? (type === 'error' || type === 'warning' ? 8000 : 4000);
-      const id = Date.now() + Math.random();
+      // id 必须严格互异：Date.now() + Math.random() 在 13 位时间戳量级下
+      // 受 double 精度限制（~0.0005），两个 random 值足够接近时会舍入到
+      // 同一 id（100 轮验证第 20 轮命中，~0.1%/轮）。计数器保证唯一。
+      const id = nextToastId.current++;
       setToasts((prev) => {
         const next = [...prev, { id, message, type }];
         // Hard cap so a big batch can't flood the screen: drop oldest first.
