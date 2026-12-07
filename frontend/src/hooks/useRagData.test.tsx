@@ -289,7 +289,7 @@ describe('useRagData', () => {
     svc.ragStatus.mockResolvedValue({ enabled: true, initializing: false, needsReindex: true });
     renderRag();
     await waitFor(() => expect(captured!.initializing).toBe(true));
-    await waitFor(() => expect(captured!.initializing).toBe(false), { timeout: 3000 });
+    await waitFor(() => expect(captured!.initializing).toBe(false));
     expect(captured!.reindexConfirm).toBe(true);
     expect(captured!.reindexMode).toBe('reload');
   });

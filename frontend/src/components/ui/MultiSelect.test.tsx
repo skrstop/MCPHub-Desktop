@@ -151,7 +151,7 @@ describe('MultiSelect (backend paginated search)', () => {
     );
     render(<MultiSelect options={[]} selected={[]} onChange={() => {}} searchFn={searchFn} />);
     openDropdown();
-    await waitFor(() => expect(searchFn).toHaveBeenCalledWith('', 0, 50), { timeout: 2000 });
+    await waitFor(() => expect(searchFn).toHaveBeenCalledWith('', 0, 50));
     await waitFor(() => expect(screen.getByText('Remote 1')).toBeTruthy());
     // total > items -> Load more row
     expect(screen.getByText('Load more (1/2)')).toBeTruthy();
@@ -163,9 +163,9 @@ describe('MultiSelect (backend paginated search)', () => {
     );
     render(<MultiSelect options={[]} selected={[]} onChange={() => {}} searchFn={searchFn} />);
     openDropdown();
-    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(1), { timeout: 2000 });
+    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(1));
     fireEvent.change(screen.getByPlaceholderText('Search...'), { target: { value: 'abc' } });
-    await waitFor(() => expect(searchFn).toHaveBeenLastCalledWith('abc', 0, 50), { timeout: 2000 });
+    await waitFor(() => expect(searchFn).toHaveBeenLastCalledWith('abc', 0, 50));
     await waitFor(() => expect(screen.getByText('R:abc')).toBeTruthy());
   });
 
@@ -173,7 +173,7 @@ describe('MultiSelect (backend paginated search)', () => {
     const searchFn = makeSearchFn(() => Promise.reject(new Error('boom')));
     render(<MultiSelect options={[]} selected={[]} onChange={() => {}} searchFn={searchFn} />);
     openDropdown();
-    await waitFor(() => expect(searchFn).toHaveBeenCalled(), { timeout: 2000 });
+    await waitFor(() => expect(searchFn).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByText('No options available')).toBeTruthy());
   });
 
@@ -186,7 +186,7 @@ describe('MultiSelect (backend paginated search)', () => {
     );
     render(<MultiSelect options={[]} selected={[]} onChange={() => {}} searchFn={searchFn} />);
     openDropdown();
-    await waitFor(() => expect(screen.getByText('Remote 0')).toBeTruthy(), { timeout: 2000 });
+    await waitFor(() => expect(screen.getByText('Remote 0')).toBeTruthy());
     fireEvent.click(screen.getByText('Load more (1/2)'));
     await waitFor(() => expect(screen.getByText('Remote 1')).toBeTruthy());
     expect(screen.getByText('Remote 0')).toBeTruthy();
@@ -200,7 +200,7 @@ describe('MultiSelect (backend paginated search)', () => {
     );
     render(<MultiSelect options={[]} selected={[]} onChange={() => {}} searchFn={searchFn} />);
     openDropdown();
-    await waitFor(() => expect(screen.getByText('Remote 0')).toBeTruthy(), { timeout: 2000 });
+    await waitFor(() => expect(screen.getByText('Remote 0')).toBeTruthy());
     const list = document.querySelector('.max-h-48')!;
     Object.defineProperty(list, 'scrollHeight', { value: 200, configurable: true });
     Object.defineProperty(list, 'scrollTop', { value: 190, configurable: true });
@@ -217,7 +217,7 @@ describe('MultiSelect (backend paginated search)', () => {
     });
     render(<MultiSelect options={[]} selected={[]} onChange={() => {}} searchFn={searchFn} />);
     openDropdown();
-    await waitFor(() => expect(screen.getByText('Remote 0')).toBeTruthy(), { timeout: 2000 });
+    await waitFor(() => expect(screen.getByText('Remote 0')).toBeTruthy());
     const list = document.querySelector('.max-h-48')!;
     Object.defineProperty(list, 'scrollHeight', { value: 200, configurable: true });
     Object.defineProperty(list, 'scrollTop', { value: 190, configurable: true });
@@ -235,10 +235,10 @@ describe('MultiSelect (backend paginated search)', () => {
     const searchFn = makeSearchFn(() => new Promise(() => {}));
     render(<MultiSelect options={[]} selected={[]} onChange={() => {}} searchFn={searchFn} />);
     openDropdown();
-    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(1), { timeout: 2000 });
+    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(1));
     // change the search term -> new request id; the stale promise never resolves
     fireEvent.change(screen.getByPlaceholderText('Search...'), { target: { value: 'x' } });
-    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(2), { timeout: 2000 });
+    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(2));
     expect(screen.getByPlaceholderText('Search...')).toBeTruthy();
   });
 
@@ -252,14 +252,14 @@ describe('MultiSelect (backend paginated search)', () => {
     });
     render(<MultiSelect options={[]} selected={[]} onChange={() => {}} searchFn={searchFn} />);
     openDropdown();
-    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(1), { timeout: 2000 });
+    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(1));
     fireEvent.change(screen.getByPlaceholderText('Search...'), { target: { value: 'q' } });
-    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(2), { timeout: 2000 });
+    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(2));
     await act(async () => {
       rejectFirst(new Error('stale boom'));
     });
     // the stale rejection must not clear the fresh results
-    await waitFor(() => expect(screen.getByText('Remote 0')).toBeTruthy(), { timeout: 2000 });
+    await waitFor(() => expect(screen.getByText('Remote 0')).toBeTruthy());
   });
 
   it('discards stale responses for both search and load-more requests', async () => {
@@ -272,15 +272,15 @@ describe('MultiSelect (backend paginated search)', () => {
     });
     render(<MultiSelect options={[]} selected={[]} onChange={() => {}} searchFn={searchFn} />);
     openDropdown();
-    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(1), { timeout: 2000 });
+    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(1));
     // new search term -> new request id; the first (stale) response must be dropped
     fireEvent.change(screen.getByPlaceholderText('Search...'), { target: { value: 'q' } });
-    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(2), { timeout: 2000 });
+    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(2));
     await act(async () => {
       deferred[0]({ items: [{ value: 'stale', label: 'Stale' }], total: 5 });
     });
     expect(screen.queryByText('Stale')).toBeNull();
-    await waitFor(() => expect(screen.getByText('Remote 0')).toBeTruthy(), { timeout: 2000 });
+    await waitFor(() => expect(screen.getByText('Remote 0')).toBeTruthy());
   });
 
   it('drops a stale load-more response', async () => {
@@ -295,13 +295,13 @@ describe('MultiSelect (backend paginated search)', () => {
     });
     render(<MultiSelect options={[]} selected={[]} onChange={() => {}} searchFn={searchFn} />);
     openDropdown();
-    await waitFor(() => expect(screen.getByText('Remote 0')).toBeTruthy(), { timeout: 2000 });
+    await waitFor(() => expect(screen.getByText('Remote 0')).toBeTruthy());
     // kick off a load-more that hangs...
     fireEvent.click(screen.getByText('Load more (1/3)'));
     await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(2));
     // ...then invalidate it with a new search request
     fireEvent.change(screen.getByPlaceholderText('Search...'), { target: { value: 'q' } });
-    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(3), { timeout: 2000 });
+    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(3));
     await act(async () => {
       resolveHang({ items: [{ value: 'stale', label: 'Stale' }], total: 3 });
     });
@@ -319,9 +319,9 @@ describe('MultiSelect (backend paginated search)', () => {
     );
     render(<MultiSelect options={[]} selected={[]} onChange={() => {}} searchFn={searchFn} />);
     openDropdown();
-    await waitFor(() => expect(screen.getByText('Remote 0')).toBeTruthy(), { timeout: 2000 });
+    await waitFor(() => expect(screen.getByText('Remote 0')).toBeTruthy());
     fireEvent.click(screen.getByText('Load more (1/2)'));
-    await waitFor(() => expect(screen.getByText('Remote 1')).toBeTruthy(), { timeout: 2000 });
+    await waitFor(() => expect(screen.getByText('Remote 1')).toBeTruthy());
     // the duplicate was skipped; the original label is untouched
     expect(screen.getAllByText('Remote 0').length).toBe(1);
     expect(screen.queryByText('Remote 0 dup')).toBeNull();
@@ -334,7 +334,7 @@ describe('MultiSelect (backend paginated search)', () => {
     );
     render(<MultiSelect options={[]} selected={[]} onChange={() => {}} searchFn={searchFn} />);
     openDropdown();
-    await waitFor(() => expect(screen.getByText('Remote 0')).toBeTruthy(), { timeout: 2000 });
+    await waitFor(() => expect(screen.getByText('Remote 0')).toBeTruthy());
     const list = document.querySelector('.max-h-48')!;
     Object.defineProperty(list, 'scrollHeight', { value: 200, configurable: true });
     Object.defineProperty(list, 'scrollTop', { value: 0, configurable: true });
@@ -348,7 +348,7 @@ describe('MultiSelect (backend paginated search)', () => {
     const searchFn = makeSearchFn(() => new Promise(() => {}));
     render(<MultiSelect options={[]} selected={[]} onChange={() => {}} searchFn={searchFn} />);
     openDropdown();
-    await waitFor(() => expect(searchFn).toHaveBeenCalled(), { timeout: 2000 });
+    await waitFor(() => expect(searchFn).toHaveBeenCalled());
     expect(screen.queryByText(/Load more/)).toBeNull();
   });
 

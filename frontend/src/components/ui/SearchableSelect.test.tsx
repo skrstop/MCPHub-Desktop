@@ -290,7 +290,7 @@ describe('SearchableSelect', () => {
     await waitFor(() => expect(loadOptions).toHaveBeenCalledTimes(1));
     // invalidate the first request with a new search
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'q' } });
-    await waitFor(() => expect(loadOptions).toHaveBeenCalledTimes(2), { timeout: 2000 });
+    await waitFor(() => expect(loadOptions).toHaveBeenCalledTimes(2));
     await act(async () => {
       rejectFirst(new Error('stale boom'));
     });
