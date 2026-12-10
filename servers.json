@@ -93752,5 +93752,62 @@
     ],
     "is_official": true,
     "docker_url": "https://hub.docker.com/r/mcp/stripe"
+  },
+  "floo": {
+    "name": "floo",
+    "display_name": "Floo MCP Server",
+    "description": "Floo - build and run production web apps with your agent: hosting, Postgres, auth, scheduled jobs and storage, managed through MCP. Remote MCP server with 40 tools for creating, deploying, and running apps on Floo.",
+    "homepage": "https://getfloo.com/docs/guides/mcp",
+    "author": {
+      "name": "getfloo"
+    },
+    "categories": [
+      "Dev Tools"
+    ],
+    "tags": [
+      "mcp",
+      "model-context-protocol",
+      "deployment",
+      "hosting",
+      "postgres",
+      "sandboxes",
+      "remote"
+    ],
+    "arguments": {
+      "FLOO_KEY": {
+        "description": "Your Floo API key for authentication, sent as a Bearer token to the remote Floo MCP server. Never commit your key.",
+        "required": true,
+        "example": "your-floo-api-key"
+      }
+    },
+    "installations": {
+      "http": {
+        "type": "http",
+        "url": "https://api.getfloo.com/mcp",
+        "headers": {
+          "Authorization": "Bearer ${FLOO_KEY}"
+        },
+        "description": "Hosted Streamable HTTP endpoint (no install). Connect with OAuth or with a caller-owned Floo API key (FLOO_KEY) in the Authorization header.",
+        "recommended": true
+      }
+    },
+    "examples": [
+      {
+        "title": "Deploy an app",
+        "description": "Build and deploy a web app to production on Floo",
+        "prompt": "Deploy this web app to Floo and give me its production URL."
+      },
+      {
+        "title": "Add a database",
+        "description": "Provision managed Postgres for an app on Floo",
+        "prompt": "Add a Postgres database to my Floo app and set its connection string as an environment variable."
+      },
+      {
+        "title": "Check a deployment",
+        "description": "Inspect deployment status and logs on Floo",
+        "prompt": "Show me the latest deployment status and recent logs for my Floo app."
+      }
+    ],
+    "is_official": true
   }
 }
