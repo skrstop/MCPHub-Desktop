@@ -7,7 +7,9 @@
   <title>MCPHub Dashboard</title>
   <link rel="icon" type="image/x-icon" href="/favicon.ico">
   <style>
-    /* Splash loading screen — shown until React mounts and replaces #root contents */
+    /* Splash loading screen — shown until React mounts and replaces #root contents.
+       Colors mirror the theme tokens (--hub-bg in src/index.css: oklch light/dark)
+       so the pre-load screen matches the app background exactly. */
     #splash-loader {
       position: fixed;
       inset: 0;
@@ -15,7 +17,8 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      background: #f3f4f6;
+      background: #f7f8fa; /* fallback for oklch-less engines */
+      background: oklch(0.985 0.002 250);
       z-index: 9999;
       font-family: system-ui, -apple-system, sans-serif;
       transition: opacity 0.3s ease-out;
@@ -24,7 +27,8 @@
        window (ThemeContext only adds `.dark` after React mounts). The inline
        script below flips the background synchronously before first paint. */
     #splash-loader.dark {
-      background: #111827;
+      background: #23262c; /* fallback for oklch-less engines */
+      background: oklch(0.18 0.005 250);
     }
     #splash-loader.dark .spinner {
       border-color: #374151;
@@ -51,6 +55,16 @@
       color: #6b7280;
       letter-spacing: 0.02em;
     }
+    /* Page background before Tailwind/index.css load: same theme tokens as
+       the splash so there is no color jump at any point of startup. */
+    html, body {
+      background: #f7f8fa;
+      background: oklch(0.985 0.002 250);
+    }
+    html.dark, html.dark body {
+      background: #23262c;
+      background: oklch(0.18 0.005 250);
+    }
     @keyframes spin {
       to { transform: rotate(360deg); }
     }
@@ -72,7 +86,12 @@
         var t = localStorage.getItem('theme');
         var dark = t === 'dark' || ((t === null || t === 'system') &&
           window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        if (dark) document.getElementById('splash-loader').classList.add('dark');
+        if (dark) {
+          document.getElementById('splash-loader').classList.add('dark');
+          // Same class ThemeContext applies to <html> later — keeps the page
+          // background coherent before React mounts (idempotent add/remove).
+          document.documentElement.classList.add('dark');
+        }
       } catch (e) { /* storage unavailable — keep light splash */ }
     })();
   </script>

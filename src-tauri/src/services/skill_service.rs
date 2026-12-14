@@ -295,13 +295,53 @@ pub fn library_dir(app: &AppHandle) -> Result<PathBuf> {
 /// `visited` carries canonicalized directories already copied on the current
 /// path: a symlinked directory loop (a→b, b→a or `loop→.`) would otherwise
 /// recurse infinitely and overflow the stack (whole-process abort).
-pub fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
-    copy_dir_inner(src, dst, &mut std::collections::HashSet::new())
+/// 上游 parity（MAX_SKILL_FILES=512 / MAX_SKILL_BYTES=16MiB）：导入前预扫
+/// 源目录体积。copy_dir_recursive 无界复制，含大文件的目录会 OOM
+/// （release panic=abort 直接崩进程）。
+pub(crate) fn check_import_size(src: &Path) -> std::io::Result<()> {
+    const MAX_FILES: usize = 512;
+    const MAX_BYTES: u64 = 16 * 1024 * 1024;
+    let mut files = 0usize;
+    let mut total: u64 = 0;
+    let mut stack = vec![src.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir)? {
+            let entry = entry?;
+            // symlink_metadata：不跟随链接——目录链接会逃出导入根统计外部
+            // 树，环形链接（a→b→a）无 visited 集合会无限循环挂死导入。
+            let meta = std::fs::symlink_metadata(entry.path())?;
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else {
+                files += 1;
+                total += meta.len();
+                if files > MAX_FILES {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "skill exceeds 512 file limit",
+                    ));
+                }
+                if total > MAX_BYTES {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "skill exceeds 16MiB size limit",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn copy_dir_recursive(src: &Path, dst: PathBuf) -> std::io::Result<()> {
+    let root = src.canonicalize().unwrap_or_else(|_| src.to_path_buf());
+    copy_dir_inner(src, dst, &root, &mut std::collections::HashSet::new())
 }
 
 fn copy_dir_inner(
     src: &Path,
-    dst: &Path,
+    dst: PathBuf,
+    root: &Path,
     visited: &mut std::collections::HashSet<std::path::PathBuf>,
 ) -> std::io::Result<()> {
     // Cycle guard: if this source dir was already copied on the current path,
@@ -311,33 +351,44 @@ fn copy_dir_inner(
         return Ok(());
     }
     let result = (|| -> std::io::Result<()> {
-    match fs::symlink_metadata(dst) {
+    match fs::symlink_metadata(&dst) {
         Ok(m) => {
             if m.file_type().is_symlink() {
-                remove_link(dst)?;
+                remove_link(&dst)?;
             } else if m.is_dir() {
-                fs::remove_dir_all(dst)?;
+                fs::remove_dir_all(&dst)?;
             } else {
-                fs::remove_file(dst)?;
+                fs::remove_file(&dst)?;
             }
         }
         Err(_) => {}
     }
-    fs::create_dir_all(dst)?;
+    fs::create_dir_all(&dst)?;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
         let from = entry.path();
         let to = dst.join(entry.file_name());
         let meta = fs::symlink_metadata(&from)?;
         if meta.file_type().is_symlink() {
-            // Follow the link: copy target contents (keep library real).
+            // Follow in-root links (keep library real), but reject links whose
+            // resolved target escapes the import root: importing an untrusted
+            // checkout must not vacuum `notes -> ~/.ssh` into the library,
+            // where skill_read exposes it to authorized MCP clients.
+            let resolved = from.canonicalize().map_err(|e| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, format!(
+                    "broken symlink in import source: {}: {e}", from.display()))
+            })?;
+            if !resolved.starts_with(root) {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!(
+                    "symlink escapes import root: {} -> {}", from.display(), resolved.display())));
+            }
             if fs::metadata(&from).map(|m| m.is_dir()).unwrap_or(false) {
-                copy_dir_inner(&from, &to, visited)?;
+                copy_dir_inner(&from, to, root, visited)?;
             } else {
                 fs::copy(&from, &to)?;
             }
         } else if meta.is_dir() {
-            copy_dir_inner(&from, &to, visited)?;
+            copy_dir_inner(&from, to, root, visited)?;
         } else {
             fs::copy(&from, &to)?;
         }
@@ -359,14 +410,28 @@ fn copy_dir_inner(
 /// before the guard existed (or an externally modified DB) could escape the
 /// library dir via `../` and delete arbitrary directories.
 pub(crate) fn valid_dir_name(name: &str) -> bool {
-    !name.is_empty()
-        && !name.contains('/')
-        && !name.contains('\\')
+    if name.is_empty()
+        || name.contains('/')
+        || name.contains('\\')
         // Windows drive-relative form ("C:foo"): Path::join with a drive
         // prefix replaces the base entirely, escaping the library dir.
-        && !name.contains(':')
-        && name != "."
-        && name != ".."
+        || name.contains(':')
+        || name == "."
+        || name == ".."
+        // Windows 设备保留名（不分大小写）与尾随 `.`/空格（Win32 剥离后
+        // 语义漂移：`nul` 写入设备、`foo.` 落盘为 `foo`，备份名拼接错位）。
+        || matches!(
+            name.split('.').next().unwrap_or("").to_ascii_lowercase().as_str(),
+            "con" | "prn" | "aux" | "nul"
+                | "com1" | "com2" | "com3" | "com4" | "com5" | "com6" | "com7" | "com8" | "com9"
+                | "lpt1" | "lpt2" | "lpt3" | "lpt4" | "lpt5" | "lpt6" | "lpt7" | "lpt8" | "lpt9"
+        )
+        || name.ends_with('.')
+        || name.ends_with(' ')
+    {
+        return false;
+    }
+    true
 }
 
 /// Remove a path that may be a symlink (to dir or file) or a real dir/file.
@@ -673,7 +738,7 @@ pub async fn search_library_paged(
                 // 全量读（原生 dir_name 序），Rust 侧 FS 过滤 + 命中数稳定排序
                 let counts: HashMap<String, i64> = weighted.into_iter().collect();
                 let rows = sqlx::query(
-                    "SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups, group_ids \
+                    "SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups, group_ids, publication_enabled, global_publish \
                      FROM skills WHERE status='ok' ORDER BY dir_name",
                 )
                 .fetch_all(db::pool())
@@ -689,6 +754,7 @@ pub async fn search_library_paged(
                     }
                     let id: String = row.try_get("id").unwrap_or_default();
                     let (owner, visibility, swu, swg) = skill_ownership(row);
+                    let (enabled, global_publish) = skill_publication(row);
                     let exports = exports_by_skill.get(&id).cloned().unwrap_or_default();
                     all.push(Skill {
                         exports,
@@ -703,6 +769,8 @@ pub async fn search_library_paged(
                         visibility,
                         shared_with_users: swu,
                         shared_with_user_groups: swg,
+                        enabled,
+                        global_publish,
                         group_ids: row.try_get::<Option<String>, _>("group_ids").ok().flatten()
                             .and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok())
                             .filter(|l: &Vec<String>| !l.is_empty()),
@@ -740,7 +808,7 @@ pub async fn search_library_paged(
 
     let rows = if key.is_empty() {
         sqlx::query(
-            "SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups, group_ids \
+            "SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups, group_ids, publication_enabled, global_publish \
              FROM skills WHERE status='ok' ORDER BY dir_name",
         )
         .fetch_all(db::pool())
@@ -751,7 +819,7 @@ pub async fn search_library_paged(
         // the % wildcard entirely. Same chain as prompt/resource services.
         let pattern = format!("%{}%", key.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
         sqlx::query(
-            "SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups, group_ids \
+            "SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups, group_ids, publication_enabled, global_publish \
              FROM skills WHERE status='ok' AND \
              (LOWER(dir_name) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(name, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(description, '')) LIKE ? ESCAPE '\\') \
              ORDER BY dir_name",
@@ -774,6 +842,7 @@ pub async fn search_library_paged(
             }
             let id: String = r.try_get("id").ok()?;
             let (owner, visibility, swu, swg) = skill_ownership(r);
+            let (enabled, global_publish) = skill_publication(r);
             let exports = exports_by_skill.get(&id).cloned().unwrap_or_default();
             Some(Ok(Skill {
                 exports,
@@ -788,6 +857,8 @@ pub async fn search_library_paged(
                 visibility,
                 shared_with_users: swu,
                 shared_with_user_groups: swg,
+                enabled,
+                global_publish,
                 group_ids: skill_group_ids(r),
             }))
         })
@@ -814,13 +885,20 @@ fn skill_ownership(
     r: &sqlx::sqlite::SqliteRow,
 ) -> (String, String, Option<Vec<String>>, Option<Vec<String>>) {
     let owner: String = r.try_get("owner").unwrap_or_else(|_| "admin".to_string());
-    let visibility: String = r.try_get("visibility").unwrap_or_else(|_| "public".to_string());
+    let visibility: String = r.try_get("visibility").unwrap_or_else(|_| "private".to_string());
     let swu: Option<String> = r.try_get("shared_with_users").ok();
     let swg: Option<String> = r.try_get("shared_with_user_groups").ok();
     let parse = |v: Option<String>| -> Option<Vec<String>> {
         v.and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok()).filter(|l| !l.is_empty())
     };
     (owner, visibility, parse(swu), parse(swg))
+}
+
+/// 上游 SkillPublication：读取发布开关（enabled）与全局端点（global）。
+fn skill_publication(r: &sqlx::sqlite::SqliteRow) -> (bool, bool) {
+    let enabled: i64 = r.try_get("publication_enabled").unwrap_or(1);
+    let global: i64 = r.try_get("global_publish").unwrap_or(0);
+    (enabled != 0, global != 0)
 }
 
 /// 上游 #1587：读取技能的 group_ids 发布列表（JSON 列，NULL/空 = 未发布）。
@@ -833,7 +911,7 @@ pub async fn list_library(app: &AppHandle) -> Result<Vec<Skill>> {
     let lib = library_dir(app)?;
     let exports_by_skill = verified_exports_by_skill().await?;
     let rows = sqlx::query(
-        "SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups, group_ids \
+        "SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups, group_ids, publication_enabled, global_publish \
          FROM skills WHERE status='ok' ORDER BY dir_name",
     )
     .fetch_all(db::pool())
@@ -848,6 +926,7 @@ pub async fn list_library(app: &AppHandle) -> Result<Vec<Skill>> {
             }
             let id: String = r.try_get("id").ok()?;
             let (owner, visibility, swu, swg) = skill_ownership(r);
+            let (enabled, global_publish) = skill_publication(r);
             let exports = exports_by_skill.get(&id).cloned().unwrap_or_default();
             Some(Ok(Skill {
                 exports,
@@ -863,6 +942,8 @@ pub async fn list_library(app: &AppHandle) -> Result<Vec<Skill>> {
                 visibility,
                 shared_with_users: swu,
                 shared_with_user_groups: swg,
+                enabled,
+                global_publish,
             }))
         })
         .collect()
@@ -873,7 +954,7 @@ pub async fn list_library(app: &AppHandle) -> Result<Vec<Skill>> {
 /// verified_exports_by_skill (DB-tracked installs, FS-verified).
 pub async fn get_skill(app: &AppHandle, id: &str) -> Result<Option<Skill>> {
     let row = sqlx::query(
-        "SELECT id, dir_name, name, description, source_agent, source_path, created_at \
+        "SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups, group_ids, publication_enabled, global_publish \
          FROM skills WHERE id=? AND status='ok'",
     )
     .bind(id)
@@ -889,6 +970,7 @@ pub async fn get_skill(app: &AppHandle, id: &str) -> Result<Option<Skill>> {
     let exports_by_skill = verified_exports_by_skill().await?;
     let skill_id: String = r.try_get("id")?;
     let (owner, visibility, swu, swg) = skill_ownership(&r);
+    let (enabled, global_publish) = skill_publication(&r);
     let exports = exports_by_skill.get(&skill_id).cloned().unwrap_or_default();
     Ok(Some(Skill {
         id: skill_id,
@@ -902,29 +984,314 @@ pub async fn get_skill(app: &AppHandle, id: &str) -> Result<Option<Skill>> {
         visibility,
         shared_with_users: swu,
         shared_with_user_groups: swg,
+        enabled,
+        global_publish,
         group_ids: skill_group_ids(&r),
         exports,
     }))
 }
 
 
+/// 技能库内文件清单（相对路径；只列名不读内容）。限深 6、上限 500 条。
+pub async fn list_skill_files(app: &AppHandle, id: &str) -> Result<Vec<String>> {
+    let row = sqlx::query("SELECT dir_name FROM skills WHERE id=? AND status='ok'")
+        .bind(id)
+        .fetch_optional(db::pool())
+        .await?
+        .ok_or_else(|| anyhow!("skill '{id}' not found"))?;
+    let dir_name: String = row.try_get("dir_name")?;
+    let root = library_dir(app)?.join(&dir_name);
+    if !root.is_dir() {
+        return Err(anyhow!("skill folder missing for '{id}'"));
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut stack = vec![(root.clone(), 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > 6 || out.len() >= 500 {
+            continue;
+        }
+        let Ok(read) = std::fs::read_dir(&dir) else { continue };
+        let mut entries: Vec<std::fs::DirEntry> = read.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries.into_iter().rev() {
+            if out.len() >= 500 {
+                break;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name == ".git" || name == ".DS_Store" || name == "node_modules" {
+                continue;
+            }
+            let p = entry.path();
+            let rel = p
+                .strip_prefix(&root)
+                .unwrap_or(&p)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if p.is_dir() {
+                stack.push((p, depth + 1));
+                out.push(format!("{rel}/"));
+            } else {
+                out.push(rel);
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
 // ── P6: ownership (origin #1608 parity) ─────────────────────────────────────
 
-/// Update a skill's visibility/sharing. Owner-or-admin guard; visibility
-/// validated against the P1 three-tier model; share lists normalized
-/// (empty → NULL semantics via '[]').
+/// Update a skill's visibility/sharing/publication (upstream
+/// `publishHostedSkill` semantics): owner-or-admin guard; visibility validated
+/// against the three-tier model; share lists normalized (trim/dedupe/drop
+/// empty; kept only when visibility='group'); group targets validated for
+/// existence and manage permission (unmutable already-linked groups preserved);
+/// `global` only changeable by admins.
 pub async fn update_skill_sharing(
-    app: &AppHandle,
+    app: Option<&AppHandle>,
     id: &str,
     principal: &crate::services::data_scope::DataPrincipal,
     visibility: &str,
     shared_with_users: Option<Vec<String>>,
     shared_with_user_groups: Option<Vec<String>>,
     group_ids: Option<Vec<String>>,
+    enabled: Option<bool>,
+    global: Option<bool>,
 ) -> Result<()> {
     if visibility != "private" && visibility != "group" && visibility != "public" {
         return Err(anyhow!("invalid visibility '{visibility}'"));
     }
+    let row = sqlx::query(
+        "SELECT owner, publication_enabled, global_publish, group_ids, shared_with_users, shared_with_user_groups \
+         FROM skills WHERE id=? AND status='ok'",
+    )
+    .bind(id)
+    .fetch_optional(db::pool())
+    .await?
+    .ok_or_else(|| anyhow!("skill '{id}' not found"))?;
+    let owner: String = row.try_get("owner").unwrap_or_else(|_| "admin".to_string());
+    if !crate::services::data_scope::can_edit_skill(principal, &owner) {
+        return Err(anyhow!("Permission denied: not the skill owner"));
+    }
+    let cur_enabled: bool = row.try_get::<i64, _>("publication_enabled").unwrap_or(1) != 0;
+    let cur_global: bool = row.try_get::<i64, _>("global_publish").unwrap_or(0) != 0;
+    let cur_groups: Vec<String> = row
+        .try_get::<Option<String>, _>("group_ids")
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+        .unwrap_or_default();
+    // 快照共享名单（上游 updateSkillPublication parity）：请求省略
+    // sharedWithUsers/sharedWithUserGroups 时保留存量——否则仅切换
+    // enabled/group_ids 的部分更新会静默清空共享对象、吊销其访问。
+    let cur_swu: Vec<String> = row
+        .try_get::<Option<String>, _>("shared_with_users")
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+        .unwrap_or_default();
+    let cur_swg: Vec<String> = row
+        .try_get::<Option<String>, _>("shared_with_user_groups")
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+        .unwrap_or_default();
+
+    // 共享名单归一化（上游 normalizeSkillAccess）：trim/去重/丢空；
+    // 仅 visibility='group' 时保留，否则清空（避免 inert dead state）。
+    let normalize = |list: Option<Vec<String>>| -> Vec<String> {
+        let mut out: Vec<String> = list
+            .unwrap_or_default()
+            .into_iter()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    };
+    let (swu, swg) = if visibility == "group" {
+        (
+            normalize(shared_with_users.or_else(|| Some(cur_swu.clone()))),
+            normalize(shared_with_user_groups.or_else(|| Some(cur_swg.clone()))),
+        )
+    } else {
+        (Vec::new(), Vec::new())
+    };
+
+    // 发布目标（上游 publishHostedSkill 校验）：分组必须存在；非 admin 仅
+    // 可勾选自己可管理（owner）的分组，但保留已链接的不可管理分组。
+    let final_groups: Vec<String> = match group_ids {
+        Some(requested) => {
+            let mut out: Vec<String> = Vec::new();
+            for gid in normalize(Some(requested)) {
+                // 桌面兼容：group_ids 允许存分组 id 或 name（published 过滤按
+                // id||name 命中），存在性校验两者皆可。
+                let row = sqlx::query("SELECT owner FROM groups WHERE id=? OR name=?")
+                    .bind(&gid)
+                    .bind(&gid)
+                    .fetch_optional(db::pool())
+                    .await?;
+                let Some(row) = row else {
+                    return Err(anyhow!("group '{gid}' not found"));
+                };
+                if !principal.is_admin {
+                    let g_owner: String = row.try_get("owner").unwrap_or_default();
+                    if g_owner != principal.username {
+                        // 不可管理：忽略请求中的新增勾选（桌面前端只展示可
+                        // 管理分组）；原本已链接的由下方快照并集保留。
+                        continue;
+                    }
+                }
+                out.push(gid);
+            }
+            // preserve-unmutable（上游 hostedSkillController 的
+            // preservedUnmutableIds 语义）：快照中已链接、当前用户不可管理
+            // 的分组（如另一分组管理员或 admin 链接的），即使本次请求未包含
+            // 也必须保留——否则非 admin 所有者任何一次保存都会静默解绑它们。
+            if !principal.is_admin {
+                for gid in &cur_groups {
+                    if out.iter().any(|g| g == gid) {
+                        continue;
+                    }
+                    let row = sqlx::query("SELECT owner FROM groups WHERE id=? OR name=?")
+                        .bind(gid)
+                        .bind(gid)
+                        .fetch_optional(db::pool())
+                        .await?;
+                    if let Some(row) = row {
+                        let g_owner: String = row.try_get("owner").unwrap_or_default();
+                        if g_owner != principal.username {
+                            out.push(gid.clone());
+                        }
+                    }
+                }
+            }
+            out.sort();
+            out.dedup();
+            out
+        }
+        None => cur_groups.clone(),
+    };
+
+    // global 仅 admin 可变更（上游 parity）
+    let new_global = if principal.is_admin {
+        global.unwrap_or(cur_global)
+    } else {
+        if global.is_some() && global != Some(cur_global) {
+            return Err(anyhow!(
+                "Permission denied: only admins may change the global endpoint"
+            ));
+        }
+        cur_global
+    };
+    let new_enabled = enabled.unwrap_or(cur_enabled);
+
+    sqlx::query(
+        "UPDATE skills SET visibility=?, shared_with_users=?, shared_with_user_groups=?, \
+         group_ids=?, publication_enabled=?, global_publish=? WHERE id=?",
+    )
+    .bind(visibility)
+    .bind(serde_json::to_string(&swu).unwrap_or_else(|_| "[]".to_string()))
+    .bind(serde_json::to_string(&swg).unwrap_or_else(|_| "[]".to_string()))
+    .bind(serde_json::to_string(&final_groups).unwrap_or_else(|_| "[]".to_string()))
+    .bind(if new_enabled { 1i64 } else { 0 })
+    .bind(if new_global { 1i64 } else { 0 })
+    .bind(id)
+    .execute(db::pool())
+    .await?;
+    let _ = app; // library dir untouched; parameter kept for command symmetry
+    // 发布状态（enabled/global/group_ids/visibility）直接改变 /mcp 与
+    // /mcp/{group} 的技能工具广告面与 skills/list 内容——与 update_group_links
+    // 同口径通知已连接客户端刷新 tools/list，并重建投递缓存。
+    crate::services::subscription_hub::notify_tools_list_changed().await;
+    crate::services::skill_mcp_tools::refresh_delivery_cache();
+    Ok(())
+}
+
+/// 分组侧技能关联/取消（上游 PATCH /groups/:id/skills 语义）：
+/// 权限门是「分组管理」（调用方已校验 can_edit_group），技能侧只做
+/// 「可查看」校验（skill_visible）——非 admin 也可关联他人可查看的技能。
+/// 只增删目标分组的关联，其他分组/全局关联保留。add 与 remove 互斥。
+pub async fn update_group_links(
+    principal: &crate::services::data_scope::DataPrincipal,
+    group_id: &str,
+    group_name: &str,
+    add: &[String],
+    remove: &[String],
+) -> Result<()> {
+    let add_set: std::collections::HashSet<&str> = add.iter().map(String::as_str).collect();
+    let remove_set: std::collections::HashSet<&str> = remove.iter().map(String::as_str).collect();
+    if add_set.intersection(&remove_set).next().is_some() {
+        return Err(anyhow!("skill cannot be both added and removed"));
+    }
+    let rows = sqlx::query(
+        "SELECT id, owner, visibility, shared_with_users, shared_with_user_groups, group_ids \
+         FROM skills WHERE status='ok'",
+    )
+    .fetch_all(db::pool())
+    .await?;
+    let mut touched = false;
+    for r in rows {
+        use sqlx::Row;
+        let id: String = r.try_get("id")?;
+        if !add_set.contains(id.as_str()) && !remove_set.contains(id.as_str()) {
+            continue;
+        }
+        let owner: String = r.try_get("owner").unwrap_or_else(|_| "admin".to_string());
+        let visibility: String = r.try_get("visibility").unwrap_or_else(|_| "private".to_string());
+        let swu: Option<String> = r.try_get("shared_with_users").ok();
+        let swg: Option<String> = r.try_get("shared_with_user_groups").ok();
+        let parse = |v: Option<String>| -> Option<Vec<String>> {
+            v.and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+        };
+        // 上游 canViewSkillForUser：不可见的技能不能被关联/取消
+        if !crate::services::data_scope::skill_visible(
+            principal,
+            &owner,
+            &visibility,
+            &parse(swu),
+            &parse(swg),
+        ) {
+            return Err(anyhow!("skill '{id}' is not visible to this user"));
+        }
+        let mut links: Vec<String> = r
+            .try_get::<Option<String>, _>("group_ids")
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok())
+            .unwrap_or_default();
+        if add_set.contains(id.as_str()) {
+            // 桌面兼容：链接可存 id 或 name，两种形态都去重
+            if !links.iter().any(|g| g == group_id || g == group_name) {
+                links.push(group_id.to_string());
+            }
+        }
+        if remove_set.contains(id.as_str()) {
+            links.retain(|g| g != group_id && g != group_name);
+        }
+        links.sort();
+        links.dedup();
+        sqlx::query("UPDATE skills SET group_ids=? WHERE id=?")
+            .bind(serde_json::to_string(&links).unwrap_or_else(|_| "[]".to_string()))
+            .bind(&id)
+            .execute(db::pool())
+            .await?;
+        touched = true;
+    }
+    if touched {
+        crate::services::subscription_hub::notify_tools_list_changed().await;
+        crate::services::skill_mcp_tools::refresh_delivery_cache();
+    }
+    Ok(())
+}
+
+/// 上游 getHostedSkillShareCandidates：可共享的候选用户名（除所有者）+
+/// 用户组名。owner-or-admin 可见。
+pub async fn skill_share_candidates(
+    id: &str,
+    principal: &crate::services::data_scope::DataPrincipal,
+) -> Result<(Vec<String>, Vec<String>)> {
     let row = sqlx::query("SELECT owner FROM skills WHERE id=? AND status='ok'")
         .bind(id)
         .fetch_optional(db::pool())
@@ -934,37 +1301,33 @@ pub async fn update_skill_sharing(
     if !crate::services::data_scope::can_edit_skill(principal, &owner) {
         return Err(anyhow!("Permission denied: not the skill owner"));
     }
-    let swu = shared_with_users
-        .as_ref()
-        .map(|l| serde_json::to_string(l).unwrap_or_else(|_| "[]".to_string()))
-        .unwrap_or_else(|| "[]".to_string());
-    let swg = shared_with_user_groups
-        .as_ref()
-        .map(|l| serde_json::to_string(l).unwrap_or_else(|_| "[]".to_string()))
-        .unwrap_or_else(|| "[]".to_string());
-    let gids = group_ids
-        .as_ref()
-        .map(|l| serde_json::to_string(l).unwrap_or_else(|_| "[]".to_string()))
-        .unwrap_or_else(|| "[]".to_string());
-    sqlx::query(
-        "UPDATE skills SET visibility=?, shared_with_users=?, shared_with_user_groups=?, group_ids=? WHERE id=?",
-    )
-    .bind(visibility)
-    .bind(&swu)
-    .bind(&swg)
-    .bind(&gids)
-    .bind(id)
-    .execute(db::pool())
-    .await?;
-    let _ = app; // library dir untouched; parameter kept for command symmetry
-    Ok(())
+    let users: Vec<String> =
+        sqlx::query_scalar("SELECT username FROM users WHERE username != ? ORDER BY username")
+            .bind(&owner)
+            .fetch_all(db::pool())
+            .await
+            .unwrap_or_default();
+    let groups: Vec<String> = sqlx::query_scalar("SELECT name FROM groups ORDER BY name")
+        .fetch_all(db::pool())
+        .await
+        .unwrap_or_default();
+    Ok((users, groups))
 }
 
 /// 删除用户时的级联清理（P6）：从 skills.shared_with_users 移除该用户。
 pub async fn cascade_remove_skill_share(username: &str) -> Result<bool> {
+    let mut conn = db::pool().acquire().await?;
+    cascade_remove_skill_share_conn(&mut conn, username).await
+}
+
+/// 事务内变体（读-改-写串行化，见 data_scope::cascade_remove_shared_user_conn）。
+pub async fn cascade_remove_skill_share_conn(
+    conn: &mut sqlx::SqliteConnection,
+    username: &str,
+) -> Result<bool> {
     let rows =
         sqlx::query("SELECT id, shared_with_users FROM skills WHERE shared_with_users != '[]'")
-            .fetch_all(db::pool())
+            .fetch_all(&mut *conn)
             .await?;
     let mut changed = false;
     for r in rows {
@@ -980,7 +1343,7 @@ pub async fn cascade_remove_skill_share(username: &str) -> Result<bool> {
             sqlx::query("UPDATE skills SET shared_with_users=? WHERE id=?")
                 .bind(serde_json::to_string(&remaining).unwrap_or_else(|_| "[]".to_string()))
                 .bind(&id)
-                .execute(db::pool())
+                .execute(&mut *conn)
                 .await?;
             changed = true;
         }
@@ -1000,6 +1363,11 @@ pub async fn cascade_remove_skill_share(username: &str) -> Result<bool> {
 /// on failure the partial dir + row are removed. Crash mid-copy → status=pending
 /// → reconcile_pending cleans at next startup.
 pub async fn import_skills(app: &AppHandle, items: Vec<ImportItem>, owner: &str) -> Result<ImportSummary> {
+    import_skills_for_principal(app, items, owner, None).await
+}
+
+/// `principal`: Some = 调用者身份（replace_existing 归属守卫用）；None = 系统/测试上下文（不设限）。
+pub async fn import_skills_for_principal(app: &AppHandle, items: Vec<ImportItem>, owner: &str, principal: Option<&crate::services::data_scope::DataPrincipal>) -> Result<ImportSummary> {
     // Same tree-mutation contract as export/uninstall/delete: concurrent
     // import-vs-import of the same dir_name would both pass the exists()
     // check and both copy_dir_recursive into the same dst (copy_dir_inner
@@ -1007,7 +1375,9 @@ pub async fn import_skills(app: &AppHandle, items: Vec<ImportItem>, owner: &str)
     // tree); import-vs-export would export a truncated tree marked ok.
     let _fs_guard = skill_fs_lock().lock().await;
     let lib = library_dir(app)?;
-    fs::create_dir_all(&lib).ok();
+    // 库目录创建失败必须提前暴露（磁盘满/权限拒绝），否则每个 item 都报
+    // 误导性的 copy 错误，真实原因不可见。
+    fs::create_dir_all(&lib)?;
     let agents = list_agents().await?;
     let agent_by_id: HashMap<String, &SkillAgent> = agents.iter().map(|a| (a.id.clone(), a)).collect();
 
@@ -1028,13 +1398,18 @@ pub async fn import_skills(app: &AppHandle, items: Vec<ImportItem>, owner: &str)
             || dir_name.contains(':')
             || dir_name == "."
             || dir_name == ".."
+            // 隐藏目录（前导 .）不收：与 re-import 备份目录
+            // .{name}.reimport-bak 同域，允许导入会产生备份名冲突，
+            // 且 scan_folder_for_skills 也会把残留备份误扫为技能。
+            || dir_name.starts_with('.')
         {
             failure_count += 1;
             results.push(ImportResultItem { dir_name, success: false, message: Some("invalid dir name".into()) });
             continue;
         }
-        // Filesystem check (not DB): if the library already has this dir, skip.
-        if lib.join(&dir_name).exists() {
+        // Filesystem check (not DB): if the library already has this dir,
+        // skip — unless replace_existing (re-import: atomic replace below).
+        if lib.join(&dir_name).exists() && !item.replace_existing {
             failure_count += 1;
             results.push(ImportResultItem { dir_name, success: false, message: Some("already imported".into()) });
             continue;
@@ -1068,6 +1443,102 @@ pub async fn import_skills(app: &AppHandle, items: Vec<ImportItem>, owner: &str)
         let id = Uuid::new_v4().to_string();
         let dst = lib.join(&dir_name);
 
+        // Re-import (replace_existing): back up the existing tree first so a
+        // failed copy can be restored — the old copy must never be lost.
+        let backup = if item.replace_existing && dst.exists() {
+            let b = lib.join(format!(".{}.reimport-bak", dir_name));
+            let _ = remove_link(&b);
+            match std::fs::rename(&dst, &b) {
+                Ok(()) => Some(b),
+                Err(_) => None, // fall through: copy_dir_inner deletes dst anyway
+            }
+        } else {
+            None
+        };
+
+        // Re-import: 旧行（同 dir_name、status='ok'）必须先删，否则下方
+        // INSERT 撞 skills.dir_name UNIQUE 必然失败。级联 skill_exports +
+        // FTS；FS 旧副本已由上方备份接管。旧行先快照——后续任一步失败
+        // 时按快照重插，避免「FS 旧目录完好、DB 无行」的孤儿态。
+        let mut old_row: Option<(String, String, Option<String>, Option<String>, Option<String>, Option<String>, String, Option<String>)> = None;
+        if item.replace_existing {
+            // 归属守卫：re-import 会删除旧行（含其 group_ids/共享/发布状态）
+            // 并以调用者为新 owner——非 owner/admin 对他人技能发起 re-import
+            // 即跨用户摧毁 + 内容替换（供应链注入到已发布分组）。上游
+            // saveSkillSnapshot 同样要求 canReplace。
+            if let Ok(Some(existing_owner)) = sqlx::query_scalar::<_, Option<String>>(
+                "SELECT owner FROM skills WHERE dir_name=?",
+            )
+            .bind(&dir_name)
+            .fetch_optional(db::pool())
+            .await
+            {
+                if let Some(p) = principal {
+                    if !crate::services::data_scope::can_edit_skill(
+                        p,
+                        existing_owner.as_deref().unwrap_or("admin"),
+                    ) {
+                        failure_count += 1;
+                        results.push(ImportResultItem { dir_name, success: false, message: Some("permission denied: skill owned by another user".into()) });
+                        continue;
+                    }
+                }
+            }
+            if let Ok(Some(r)) = sqlx::query_as::<_, (
+                String, String, Option<String>, Option<String>, Option<String>, Option<String>, String, Option<String>,
+            )>("SELECT id, COALESCE(name,''), description, source_agent, source_path, status, owner, visibility FROM skills WHERE dir_name=?")
+                .bind(&dir_name)
+                .fetch_optional(db::pool())
+                .await
+            {
+                old_row = Some(r);
+            }
+            if let Err(e) = sqlx::query("DELETE FROM skills WHERE dir_name=?")
+                .bind(&dir_name)
+                .execute(db::pool())
+                .await
+            {
+                failure_count += 1;
+                results.push(ImportResultItem { dir_name, success: false, message: Some(format!("db: {}", e)) });
+                continue;
+            }
+            let _ = crate::services::fts_service::sync_delete(
+                crate::services::fts_service::FtsTable::Skills,
+                &dir_name,
+            )
+            .await;
+        }
+        // 失败路径恢复旧行（快照重插 + FTS 回填）；无快照则仅 FTS 清理。
+        let dir_name_for_restore = dir_name.clone();
+        let restore_old_row = move |old: &Option<(String, String, Option<String>, Option<String>, Option<String>, Option<String>, String, Option<String>)>| {
+            let old = old.clone();
+            async move {
+                if let Some((oid, oname, odesc, osa, osp, ostatus, oowner, ovis)) = old {
+                    let _ = sqlx::query(
+                        "INSERT OR IGNORE INTO skills (id, dir_name, name, description, source_agent, source_path, status, owner, visibility) \
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    )
+                    .bind(&oid)
+                    .bind(&dir_name_for_restore)
+                    .bind(&oname)
+                    .bind(&odesc)
+                    .bind(&osa)
+                    .bind(&osp)
+                    .bind(&ostatus)
+                    .bind(&oowner)
+                    .bind(&ovis)
+                    .execute(db::pool())
+                    .await;
+                    let _ = crate::services::fts_service::sync_upsert(
+                        crate::services::fts_service::FtsTable::Skills,
+                        &dir_name_for_restore,
+                        &skill_fts_text(&dir_name_for_restore, Some(&oname), odesc.as_deref()),
+                    )
+                    .await;
+                }
+            }
+        };
+
         // 1. pending insert (placeholder; counts as not-imported until ok)
         if let Err(e) = sqlx::query(
             "INSERT INTO skills (id, dir_name, name, description, source_agent, source_path, status, owner, visibility) \
@@ -1083,19 +1554,54 @@ pub async fn import_skills(app: &AppHandle, items: Vec<ImportItem>, owner: &str)
         .execute(db::pool())
         .await
         {
+            // 旧行已删：按快照重插恢复，避免 DB 孤儿。
+            restore_old_row(&old_row).await;
             failure_count += 1;
             results.push(ImportResultItem { dir_name, success: false, message: Some(format!("db: {}", e)) });
             continue;
         }
 
         // 2. copy (delete-then-copy)
-        match copy_dir_recursive(&src, &dst) {
+        if let Err(e) = check_import_size(&src) {
+            failure_count += 1;
+            results.push(ImportResultItem { dir_name, success: false, message: Some(e.to_string()) });
+            continue;
+        }
+        match copy_dir_recursive(&src, dst.clone()) {
             Ok(()) => {
-                // 3. mark ok
-                let _ = sqlx::query("UPDATE skills SET status='ok' WHERE id=?")
+                // 3. mark ok —— 失败不能吞：行停留 pending 会被下次启动
+                // reconcile_pending 连同已拷贝的库目录一起删除（安装静默消失）。
+                if let Err(e) = sqlx::query("UPDATE skills SET status='ok' WHERE id=?")
                     .bind(&id)
                     .execute(db::pool())
+                    .await
+                {
+                    let _ = remove_link(&dst);
+                    // Re-import：mark-ok 失败同样要恢复备份，否则旧版从库中
+                    // 消失（数据困在隐藏备份目录，扫描不收录）。
+                    let mut msg = format!("db: {}", e);
+                    if let Some(b) = &backup {
+                        if let Err(re) = std::fs::rename(b, &dst) {
+                            log::error!("[skills] re-import restore failed for '{}': {re} (backup preserved at {})", dir_name, b.display());
+                            msg = format!("db: {}；restore failed: {}（旧版本已保留在 {}）", e, re, b.display());
+                        }
+                    }
+                    let _ = sqlx::query("DELETE FROM skills WHERE id=?")
+                        .bind(&id)
+                        .execute(db::pool())
+                        .await;
+                    let _ = crate::services::fts_service::sync_delete(
+                        crate::services::fts_service::FtsTable::Skills,
+                        &dir_name,
+                    )
                     .await;
+                    log::error!("[skills] mark ok failed for '{}': {e}", dir_name);
+                    // 旧行已删：按快照重插恢复（FS 侧备份已由上方 rename 回位）。
+                    restore_old_row(&old_row).await;
+                    failure_count += 1;
+                    results.push(ImportResultItem { dir_name, success: false, message: Some(msg) });
+                    continue;
+                }
                 // FTS 同步（skills 特例：安装是 FS 耦合多步非事务流，FTS 同步
                 // best-effort——失败不回滚安装；漂移由启动 rebuild_all 对账自愈）
                 if let Err(e) = crate::services::fts_service::sync_upsert(
@@ -1122,20 +1628,38 @@ pub async fn import_skills(app: &AppHandle, items: Vec<ImportItem>, owner: &str)
                 }
                 success_count += 1;
                 results.push(ImportResultItem { dir_name, success: true, message: None });
+                // Re-import succeeded: drop the backup.
+                if let Some(b) = &backup {
+                    let _ = remove_link(b);
+                }
             }
             Err(e) => {
                 let _ = remove_link(&dst);
+                // Re-import: restore the backed-up old copy so the previous
+                // version survives a failed replace.
+                let mut msg = format!("copy: {}", e);
+                if let Some(b) = &backup {
+                    if let Err(re) = std::fs::rename(b, &dst) {
+                        // 恢复失败：旧版仍在备份目录，必须告知用户位置。
+                        log::error!("[skills] re-import restore failed for '{}': {re} (backup preserved at {})", dir_name, b.display());
+                        msg = format!("copy: {}；restore failed: {}（旧版本已保留在 {}）", e, re, b.display());
+                    }
+                }
+                // 旧行已删：先删 pending 行（否则 INSERT OR IGNORE 撞
+                // dir_name UNIQUE 静默失效），再按快照重插恢复
+                // （FS 侧备份已由上方 rename 回位）。
                 let _ = sqlx::query("DELETE FROM skills WHERE id=?")
                     .bind(&id)
                     .execute(db::pool())
                     .await;
+                restore_old_row(&old_row).await;
                 let _ = crate::services::fts_service::sync_delete(
                     crate::services::fts_service::FtsTable::Skills,
                     &dir_name,
                 )
                 .await;
                 failure_count += 1;
-                results.push(ImportResultItem { dir_name, success: false, message: Some(format!("copy: {}", e)) });
+                results.push(ImportResultItem { dir_name, success: false, message: Some(msg) });
             }
         }
     }
@@ -1303,11 +1827,14 @@ pub async fn reconcile_pending(app: &AppHandle) -> Result<()> {
     let gone_skills = sqlx::query("SELECT id, dir_name FROM skills WHERE status='ok'")
         .fetch_all(db::pool())
         .await?;
+    // 库目录整体缺失（卷未挂载/权限瞬断/误删）≠ 逐个技能缺失：
+    // 此时全量判 gone 会连 exports/FTS 一起清空且不可逆。跳过扫描。
+    let lib_exists = lib.exists();
     let mut gone_count = 0usize;
     for r in &gone_skills {
         let id: String = r.try_get("id").unwrap_or_default();
         let dir_name: String = r.try_get("dir_name").unwrap_or_default();
-        if !dir_name.is_empty() && !lib.join(&dir_name).exists() {
+        if lib_exists && !dir_name.is_empty() && !lib.join(&dir_name).exists() {
             let mut tx = db::pool().begin().await?;
             let _ = sqlx::query("DELETE FROM skill_exports WHERE skill_id=?")
                 .bind(&id).execute(&mut *tx).await?;
@@ -1338,11 +1865,12 @@ pub async fn reconcile_pending(app: &AppHandle) -> Result<()> {
         let id: String = r.try_get("id").unwrap_or_default();
         let agent_id: String = r.try_get("agent_id").unwrap_or_default();
         let dir_name: String = r.try_get("dir_name").unwrap_or_default();
-        let exists = agent_path
-            .get(&agent_id)
-            .and_then(|ap| ap.as_ref())
-            .map(|ap| ap.join(&dir_name).exists())
-            .unwrap_or(false);
+        // agent 路径解析不了（HOME 异常/网络卷未就绪）≠ 安装已删：
+        // 跳过该行，等路径恢复后下次对账再判。
+        let Some(ap) = agent_path.get(&agent_id).and_then(|ap| ap.as_ref()) else {
+            continue;
+        };
+        let exists = ap.join(&dir_name).exists();
         if !exists {
             let _ = sqlx::query("DELETE FROM skill_exports WHERE id=?")
                 .bind(&id)
@@ -1493,7 +2021,7 @@ pub async fn export_to_agents(
             let _ = remove_link(&link);
 
             let outcome: CreateOutcome = if method == "copy" {
-                match copy_dir_recursive(&target_lib, &link) {
+                match copy_dir_recursive(&target_lib, link.clone()) {
                     Ok(()) => CreateOutcome::Success,
                     Err(e) => CreateOutcome::Failed(format!("copy: {}", e)),
                 }
@@ -1538,10 +2066,17 @@ pub async fn export_to_agents(
 
             match outcome {
                 CreateOutcome::Success => {
-                    let _ = sqlx::query("UPDATE skill_exports SET status='ok' WHERE id=?")
+                    // 标记失败不能静默：行停留 pending 会被下次启动 reconcile
+                    // 连同已创建的导出安装一起删除。
+                    if let Err(e) = sqlx::query("UPDATE skill_exports SET status='ok' WHERE id=?")
                         .bind(&row_id)
                         .execute(db::pool())
-                        .await;
+                        .await
+                    {
+                        log::error!("[skills] export mark ok failed (skill {} -> agent {}): {e}", sid, aid);
+                        results.push(ExportResultItem { skill_id: sid.clone(), agent_id: aid.clone(), success: false, message: Some(format!("db: {}", e)) });
+                        continue;
+                    }
                     results.push(ExportResultItem { skill_id: sid.clone(), agent_id: aid.clone(), success: true, message: None });
                 }
                 CreateOutcome::Failed(msg) => {
@@ -1779,6 +2314,19 @@ pub async fn uninstall_skill(skill_id: &str, agent_id: &str) -> Result<bool> {
     let Some(sr) = skill_row else { return Ok(false); };
     let dir_name: String = sr.try_get("dir_name")?;
 
+    // 先查安装记录：无 export 行说明该技能并未安装到此 agent——不动 FS，
+    // 避免误删 agent 目录下用户自建的同名文件夹。
+    let installed = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM skill_exports WHERE skill_id=? AND agent_id=?",
+    )
+    .bind(skill_id)
+    .bind(agent_id)
+    .fetch_one(db::pool())
+    .await?;
+    if installed == 0 {
+        return Ok(false);
+    }
+
     let agents = list_agents().await?;
     if let Some(agent) = agents.iter().find(|a| a.id == agent_id) {
         if let Some(ap) = resolve_agent_path(&agent.skills_path) {
@@ -1895,6 +2443,37 @@ pub async fn delete_skill(app: &AppHandle, id: &str, cleanup_agent_ids: Vec<Stri
 /// Reveal a path (e.g. an agent's skillsPath) in the OS file manager. `~` is
 /// expanded via resolve_agent_path. Errors if the path can't be resolved or
 /// doesn't exist.
+/// 白名单判定：路径必须位于技能库目录或某个 agent skills 目录之内
+/// （open_path_in_explorer 的最小权限约束）。
+pub async fn is_openable_path(app: &AppHandle, path: &str) -> bool {
+    let p = match resolve_agent_path(path) {
+        Some(p) => p,
+        None => return false,
+    };
+    // canonicalize 后再比较：词法 starts_with 可被 `..` 绕过
+    // （~/skills/../.ssh 前缀匹配仍成立）。
+    let p = match std::fs::canonicalize(&p) {
+        Ok(p) => p,
+        Err(_) => return false,
+    };
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(lib) = library_dir(app) {
+        if let Ok(c) = std::fs::canonicalize(&lib) {
+            roots.push(c);
+        }
+    }
+    if let Ok(agents) = list_agents().await {
+        for a in agents {
+            if let Some(dir) = resolve_agent_path(&a.skills_path) {
+                if let Ok(c) = std::fs::canonicalize(&dir) {
+                    roots.push(c);
+                }
+            }
+        }
+    }
+    roots.iter().any(|r| p.starts_with(r))
+}
+
 pub async fn open_path_in_explorer(path: &str) -> Result<()> {
     let p = resolve_agent_path(path).ok_or_else(|| anyhow::anyhow!("path unresolvable: {}", path))?;
     if !p.exists() {
@@ -1972,3 +2551,124 @@ pub async fn pick_directory(app: &AppHandle) -> Result<Option<String>> {
     })
 }
 
+#[cfg(test)]
+mod sharing_effect_tests {
+    use super::*;
+
+    /// 配置生效端到端核查（第 3 项：技能勾选到分组）：
+    /// update_skill_sharing 写 group_ids → skill_group_ids 解析回读 →
+    /// published 过滤逻辑（ids.contains(group.id || group.name)）命中。
+    /// 直接对 DB 行做真实读写，不 mock。
+    #[tokio::test]
+    async fn skill_group_sharing_round_trip_and_published_filter() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        // 直接插一行技能（绕过库目录扫描，聚焦 sharing 链路）
+        let id = format!("sv-skill-{suffix}");
+        let dir = format!("dir-{suffix}");
+        sqlx::query(
+            "INSERT INTO skills (id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups, group_ids, status)              VALUES (?, ?, ?, ?, 'claude', '/tmp/x', datetime('now'), 'admin', 'private', '[]', '[]', '[]', 'ok')",
+        )
+        .bind(&id).bind(&dir).bind(&id).bind("d")
+        .execute(crate::db::pool()).await.unwrap();
+
+        let gid = format!("grp-{suffix}");
+        let gname = format!("gname-{suffix}");
+        sqlx::query("INSERT INTO groups (id, name, owner, visibility, servers) VALUES (?, ?, 'admin', 'private', '[]')")
+            .bind(&gid).bind(&gname)
+            .execute(crate::db::pool()).await.unwrap();
+
+        // 通过真实 service 写 sharing（admin 勾选该组；同步发布开关与全局端点）
+        update_skill_sharing(
+            None, // app 参数未使用（库目录不动）
+            &id,
+            &crate::services::data_scope::DataPrincipal::admin(),
+            "group",
+            Some(vec!["  bob ".to_string(), String::new(), "alice".to_string(), "bob".to_string()]),
+            Some(vec![gname.clone()]),
+            Some(vec![gid.clone(), gname.clone()]),
+            Some(false), // enabled：暂停发布
+            Some(true),  // global：发布到全局端点（admin）
+        ).await.unwrap();
+
+        // 从 DB 行读回（list_library 的同款列解析）
+        let row = sqlx::query("SELECT id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups, group_ids, publication_enabled, global_publish FROM skills WHERE id=?")
+            .bind(&id).fetch_one(crate::db::pool()).await.unwrap();
+        let ids = skill_group_ids(&row).expect("group_ids must parse");
+        assert!(ids.contains(&gid) && ids.contains(&gname), "ids: {ids:?}");
+        // 发布字段读回 + 共享名单归一化（trim/去重/丢空）
+        let (enabled, global) = skill_publication(&row);
+        assert!(!enabled, "publication must be paused");
+        assert!(global, "global endpoint must be on");
+        let swu: Vec<String> = serde_json::from_str(
+            &row.try_get::<String, _>("shared_with_users").unwrap(),
+        ).unwrap();
+        assert_eq!(swu, vec!["alice".to_string(), "bob".to_string()], "shares normalized: {swu:?}");
+        let swg: Vec<String> = serde_json::from_str(
+            &row.try_get::<String, _>("shared_with_user_groups").unwrap(),
+        ).unwrap();
+        assert_eq!(swg, vec![gname.clone()], "group shares kept for visibility=group");
+
+        // visibility != group 时共享名单应被清空（上游 normalizeSkillAccess）
+        update_skill_sharing(
+            None, &id, &crate::services::data_scope::DataPrincipal::admin(),
+            "private",
+            Some(vec!["bob".to_string()]), Some(vec![gname.clone()]),
+            None, None, None,
+        ).await.unwrap();
+        let row = sqlx::query("SELECT shared_with_users, shared_with_user_groups, group_ids FROM skills WHERE id=?")
+            .bind(&id).fetch_one(crate::db::pool()).await.unwrap();
+        let swu: Vec<String> = serde_json::from_str(&row.try_get::<String, _>("shared_with_users").unwrap()).unwrap();
+        let swg: Vec<String> = serde_json::from_str(&row.try_get::<String, _>("shared_with_user_groups").unwrap()).unwrap();
+        assert!(swu.is_empty() && swg.is_empty(), "shares must clear outside group visibility");
+        let ids = skill_group_ids(&row).expect("group_ids preserved on visibility-only change");
+        assert!(ids.contains(&gid), "publication targets preserved: {ids:?}");
+
+        // published_skills 的过滤谓词（按 id 或 name 命中）
+        let hit = ids.iter().any(|x| x == &gid || x == &gname);
+        assert!(hit, "published filter must match by id or name");
+
+        // 清理
+        sqlx::query("DELETE FROM skills WHERE id=?").bind(&id).execute(crate::db::pool()).await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE id=?").bind(&gid).execute(crate::db::pool()).await.unwrap();
+    }
+
+    /// 分组侧关联/取消（PATCH /groups/:id/skills 语义）：分组管理权限门下
+    /// 非 admin 也能关联可查看的技能；add/remove 互斥；其他关联保留。
+    #[tokio::test]
+    async fn group_side_skill_links_round_trip() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let skill_id = format!("gsl-skill-{suffix}");
+        let gid = format!("gsl-grp-{suffix}");
+        let gname = format!("gsl-name-{suffix}");
+        sqlx::query(
+            "INSERT INTO skills (id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups, group_ids, status)              VALUES (?, ?, ?, 'd', 'claude', '/tmp/x', datetime('now'), 'admin', 'public', '[]', '[]', '[\"other-group\"]', 'ok')",
+        )
+        .bind(&skill_id).bind(format!("gdir-{suffix}")).bind(&skill_id)
+        .execute(crate::db::pool()).await.unwrap();
+        sqlx::query("INSERT INTO groups (id, name, owner, visibility, servers) VALUES (?, ?, 'admin', 'private', '[]')")
+            .bind(&gid).bind(&gname)
+            .execute(crate::db::pool()).await.unwrap();
+
+        let p = crate::services::data_scope::DataPrincipal::admin();
+        // add 与 remove 互斥
+        assert!(update_group_links(&p, &gid, &gname, &[skill_id.clone()], &[skill_id.clone()]).await.is_err());
+        // 关联（保留既有 other-group）
+        update_group_links(&p, &gid, &gname, &[skill_id.clone()], &[]).await.unwrap();
+        let row = sqlx::query("SELECT group_ids FROM skills WHERE id=?").bind(&skill_id)
+            .fetch_one(crate::db::pool()).await.unwrap();
+        let links: Vec<String> = serde_json::from_str(&row.try_get::<String, _>("group_ids").unwrap()).unwrap();
+        assert!(links.contains(&gid) && links.contains(&"other-group".to_string()), "{links:?}");
+        // 取消（other-group 仍在）
+        update_group_links(&p, &gid, &gname, &[], &[skill_id.clone()]).await.unwrap();
+        let row = sqlx::query("SELECT group_ids FROM skills WHERE id=?").bind(&skill_id)
+            .fetch_one(crate::db::pool()).await.unwrap();
+        let links: Vec<String> = serde_json::from_str(&row.try_get::<String, _>("group_ids").unwrap()).unwrap();
+        assert!(!links.contains(&gid), "{links:?}");
+        assert!(links.contains(&"other-group".to_string()), "{links:?}");
+
+        sqlx::query("DELETE FROM skills WHERE id=?").bind(&skill_id).execute(crate::db::pool()).await.unwrap();
+        sqlx::query("DELETE FROM groups WHERE id=?").bind(&gid).execute(crate::db::pool()).await.unwrap();
+    }
+}

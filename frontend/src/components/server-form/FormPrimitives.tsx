@@ -119,6 +119,8 @@ interface KeyValueListEditorProps {
   label: string;
   addLabel: string;
   items: EnvVar[];
+  /** 凭据槽位光标插入：输入框的 data-insert-target 前缀（可选）。 */
+  insertTargetPrefix?: string;
   onAdd: () => void;
   onChange: (index: number, field: 'key' | 'value', value: string) => void;
   onRemove: (index: number) => void;
@@ -135,6 +137,7 @@ export const KeyValueListEditor: React.FC<KeyValueListEditorProps> = ({
   label,
   addLabel,
   items,
+  insertTargetPrefix,
   onAdd,
   onChange,
   onRemove,
@@ -170,6 +173,7 @@ export const KeyValueListEditor: React.FC<KeyValueListEditorProps> = ({
                 value={item.key}
                 readOnly={item.retain && item.hidden}
                 onChange={(e) => onChange(index, 'key', e.target.value)}
+                {...(insertTargetPrefix ? { 'data-insert-target': `${insertTargetPrefix}:${index}:key` } : {})}
                 className={`${FORM_CONTROL_CLASS} flex-1 min-w-0 hub-mono`}
                 placeholder={keyPlaceholder}
               />
@@ -180,6 +184,7 @@ export const KeyValueListEditor: React.FC<KeyValueListEditorProps> = ({
                 value={item.value}
                 readOnly={masked}
                 onChange={(e) => onChange(index, 'value', e.target.value)}
+                {...(insertTargetPrefix ? { 'data-insert-target': `${insertTargetPrefix}:${index}:value` } : {})}
                 className={`${FORM_CONTROL_CLASS} flex-1 min-w-0`}
                 placeholder={masked ? savedValuePlaceholder : valuePlaceholder}
               />
@@ -219,6 +224,8 @@ interface ArgumentListEditorProps {
   hint: string;
   addLabel: string;
   args: string[];
+  /** 凭据槽位光标插入：输入框的 data-insert-target 前缀（可选）。 */
+  insertTargetPrefix?: string;
   onAdd: () => void;
   onChange: (index: number, value: string) => void;
   onRemove: (index: number) => void;
@@ -231,6 +238,7 @@ export const ArgumentListEditor: React.FC<ArgumentListEditorProps> = ({
   hint,
   addLabel,
   args,
+  insertTargetPrefix,
   onAdd,
   onChange,
   onRemove,
@@ -255,6 +263,7 @@ export const ArgumentListEditor: React.FC<ArgumentListEditorProps> = ({
               aria-label={getItemAriaLabel(index + 1)}
               value={arg}
               onChange={(e) => onChange(index, e.target.value)}
+              {...(insertTargetPrefix ? { 'data-insert-target': `${insertTargetPrefix}:${index}` } : {})}
               className={`${FORM_CONTROL_CLASS} flex-1 min-w-0 hub-mono`}
             />
             <button

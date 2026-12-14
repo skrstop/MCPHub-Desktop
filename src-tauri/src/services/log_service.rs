@@ -301,11 +301,10 @@ pub async fn write_activity_ctx(
         Some(u) => u.to_string(),
         None => {
             if let Some(kid) = ctx.key_id {
-                crate::services::bearer_key_service::list_all()
+                crate::services::bearer_key_service::get_owner_by_id(&kid)
                     .await
                     .ok()
-                    .and_then(|keys| keys.into_iter().find(|k| k.id == kid))
-                    .map(|k| k.owner)
+                    .flatten()
                     .unwrap_or_else(|| "admin".to_string())
             } else {
                 "admin".to_string()
@@ -560,6 +559,7 @@ pub async fn get_activity_stats(
     tool: Option<&str>,
     group_name: Option<&str>,
     key_name: Option<&str>,
+    owner_username: Option<&str>,
 ) -> Result<ActivityStats> {
     // Build optional WHERE clause from filters
     let mut conditions: Vec<String> = Vec::new();
@@ -568,6 +568,8 @@ pub async fn get_activity_stats(
     if tool.is_some() { conditions.push("tool LIKE ? ESCAPE '\\'".into()); }
     if group_name.is_some() { conditions.push("group_name = ?".into()); }
     if key_name.is_some() { conditions.push("key_name = ?".into()); }
+    // 非 admin 只统计自己的活动（与 get_tool_activities 同口径）。
+    if owner_username.is_some() { conditions.push("username = ?".into()); }
     let where_clause = if conditions.is_empty() {
         String::new()
     } else {
@@ -591,6 +593,7 @@ pub async fn get_activity_stats(
     }
     if let Some(g) = group_name { q = q.bind(g); }
     if let Some(k) = key_name { q = q.bind(k); }
+    if let Some(u) = owner_username { q = q.bind(u); }
     let row = q.fetch_one(db::pool()).await?;
     Ok(ActivityStats {
         total: row.try_get("total")?,
@@ -601,12 +604,21 @@ pub async fn get_activity_stats(
 }
 
 /// Returns a distinct list of server names that appear in activity_log (for filter UI).
-pub async fn get_activity_filters() -> Result<Vec<String>> {
-    let rows = sqlx::query(
-        "SELECT DISTINCT server FROM activity_log WHERE server != '' ORDER BY server",
-    )
-    .fetch_all(db::pool())
-    .await?;
+pub async fn get_activity_filters(owner_username: Option<&str>) -> Result<Vec<String>> {
+    let rows = if let Some(u) = owner_username {
+        sqlx::query(
+            "SELECT DISTINCT server FROM activity_log WHERE server != '' AND username = ? ORDER BY server",
+        )
+        .bind(u)
+        .fetch_all(db::pool())
+        .await?
+    } else {
+        sqlx::query(
+            "SELECT DISTINCT server FROM activity_log WHERE server != '' ORDER BY server",
+        )
+        .fetch_all(db::pool())
+        .await?
+    };
     rows.into_iter().map(|r| Ok(r.try_get("server")?)).collect()
 }
 

@@ -33,7 +33,10 @@ pub async fn clear_logs(session: State<'_, SessionState>) -> Result<(), String> 
 /// lifecycle events (check started, new version available, up-to-date, error).
 /// `level` is one of: info | warn | error | debug.
 #[tauri::command]
-pub async fn log_event(level: String, message: String) -> Result<(), String> {
+pub async fn log_event(session: State<'_, SessionState>, level: String, message: String) -> Result<(), String> {
+    // 门控：未认证调用方不得伪造诊断日志（日志欺骗/误导取证）。
+    // skipAuth 模式短路为 admin，桌面 guest 正常可用。
+    crate::commands::config::require_access(&session, "activity.view").await?;
     // Whitelist the level: arbitrary strings would land in app_log but be
     // filtered out by the Logs page's known-level filters (invisible rows),
     // and the endpoint has no rate limit, so junk values shouldn't persist.
@@ -91,7 +94,7 @@ pub async fn get_activity_filters(session: State<'_, SessionState>) -> Result<Ve
     // Admin-gated (matches get_activity_stats/get_tool_activities): the
     // candidate lists enumerate server/tool/bearer-key display names.
     crate::commands::config::require_access(&session, "activity.view").await?;
-    log_service::get_activity_filters()
+    log_service::get_activity_filters(activity_owner_scope(&session).await?.as_deref())
         .await
         .map_err(|e| e.to_string())
 }
@@ -112,6 +115,7 @@ pub async fn get_activity_stats(
         tool.as_deref(),
         group_name.as_deref(),
         key_name.as_deref(),
+        activity_owner_scope(&session).await?.as_deref(),
     )
     .await
     .map_err(|e| e.to_string())

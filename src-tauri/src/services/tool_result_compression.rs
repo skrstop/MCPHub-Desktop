@@ -179,9 +179,7 @@ fn detect_strategy(text: &str, configured: &str) -> &'static str {
             return "json";
         }
     }
-    if fancy_regex::Regex::new(r"(?m)^(diff --git|diff --combined |diff --cc |--- a/|@@\s+-\d+)")
-        .expect("static regex")
-        .is_match(text).unwrap()
+    if re(r"(?m)^(diff --git|diff --combined |diff --cc |--- a/|@@\s+-\d+)").is_match(text).unwrap()
     {
         return "diff";
     }
@@ -194,11 +192,7 @@ fn detect_strategy(text: &str, configured: &str) -> &'static str {
     if search_matches as u64 >= threshold {
         return "search";
     }
-    if fancy_regex::Regex::new(
-        r"\b(ERROR|FAIL|FAILED|FATAL|CRITICAL|WARN|WARNING)\b|Traceback \(most recent call last\)|^\s*at\s+[\w.$]+\(",
-    )
-    .expect("static regex")
-    .is_match(text).unwrap()
+    if re(r"(?m)\b(ERROR|FAIL|FAILED|FATAL|CRITICAL|WARN|WARNING)\b|Traceback \(most recent call last\)|^\s*at\s+[\w.$]+\(").is_match(text).unwrap()
     {
         return "log";
     }
@@ -300,10 +294,49 @@ fn compress_json(text: &str) -> TextCompressionResult {
     }
 }
 
+
+// ── 静态编译正则（此前每次调用/每行重新编译，搜索类工具 1000 行输出
+// ≈3000 次 fancy_regex 编译，单次调用额外消耗数百 ms~秒级 CPU）───────
+fn re(pattern: &'static str) -> &'static fancy_regex::Regex {
+    CACHE_ONCE
+        .get_or_init(|| {
+            let mut m = std::collections::HashMap::new();
+            for p in REGEX_PATTERNS {
+                m.insert(*p, fancy_regex::Regex::new(p).expect("static regex"));
+            }
+            m
+        })
+        .get(pattern)
+        .unwrap_or_else(|| panic!("static regex not precompiled: {pattern}"))
+}
+
+// 预热：进程内首次使用前由 ensure_static_regexes 填充。
+static REGEX_PATTERNS: &[&str] = &[
+    r"(?m)^(diff --git|diff --combined |diff --cc |--- a/|@@\s+-\d+)",
+    r"(?m)\b(ERROR|FAIL|FAILED|FATAL|CRITICAL|WARN|WARNING)\b|Traceback \(most recent call last\)|^\s*at\s+[\w.$]+\(",
+    r"\b0x[0-9a-f]+\b",
+    r"\b\d+\b",
+    r"/[^\s:]+",
+    r"^(?:\d{4}-\d{2}-\d{2}|\d{2}:\d{2}:\d{2}|\[\d{4}-\d{2}-\d{2}|\[\d{2}:\d{2}:\d{2})",
+    r"^(.*?):(\d+):(.*)$",
+    r"^(.*?)-(\d+)-(.*)$",
+    r#"(?i)\b(ERROR|FAIL|FAILED|FATAL|CRITICAL|WARN|WARNING)\b|Traceback \(most recent call last\)|^\s*at\s+[\w.$]+\(|^\s*File \".*\", line \d+|^=+\s*(FAILURES|ERRORS|short test summary info)|^[-=]{5,}$"#,
+    r"^(diff --git|diff --combined |diff --cc |index |--- |\+\+\+ |@@|Binary files|new file mode|deleted file mode)",
+    r"^[+-](?![+-])",
+];
+
+/// 预热静态正则（可选调用；`re` 首次访问也会惰性初始化）。
+pub(crate) fn ensure_static_regexes() {
+    let _ = CACHE_ONCE.get();
+}
+
+static CACHE_ONCE: std::sync::OnceLock<std::collections::HashMap<&'static str, fancy_regex::Regex>> =
+    std::sync::OnceLock::new();
+
 fn unique_by_normalized_message(lines: &[String]) -> Vec<String> {
-    let hex_re = fancy_regex::Regex::new(r"\b0x[0-9a-f]+\b").expect("static regex");
-    let num_re = fancy_regex::Regex::new(r"\b\d+\b").expect("static regex");
-    let path_re = fancy_regex::Regex::new(r"/[^\s:]+").expect("static regex");
+    let hex_re = re(r"\b0x[0-9a-f]+\b");
+    let num_re = re(r"\b\d+\b");
+    let path_re = re(r"/[^\s:]+");
     let mut seen = HashSet::new();
     let mut output = Vec::with_capacity(lines.len());
     for line in lines {
@@ -319,11 +352,8 @@ fn unique_by_normalized_message(lines: &[String]) -> Vec<String> {
 }
 
 fn compress_log(text: &str) -> TextCompressionResult {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let important_re = fancy_regex::Regex::new(
-        r#"(?i)\b(ERROR|FAIL|FAILED|FATAL|CRITICAL|WARN|WARNING)\b|Traceback \(most recent call last\)|^\s*at\s+[\w.$]+\(|^\s*File \".*\", line \d+|^=+\s*(FAILURES|ERRORS|short test summary info)|^[-=]{5,}$"#,
-    )
-    .expect("static regex");
+    let lines: Vec<&str> = text.lines().collect();
+    let important_re = re(r#"(?i)\b(ERROR|FAIL|FAILED|FATAL|CRITICAL|WARN|WARNING)\b|Traceback \(most recent call last\)|^\s*at\s+[\w.$]+\(|^\s*File \".*\", line \d+|^=+\s*(FAILURES|ERRORS|short test summary info)|^[-=]{5,}$"#);
 
     let mut selected = HashSet::new();
     for (index, line) in lines.iter().enumerate() {
@@ -401,10 +431,7 @@ fn looks_like_path(candidate: &str) -> bool {
 
 fn parse_search_line(line: &str) -> Option<SearchLine> {
     // Timestamp-prefixed lines are log output, not search matches.
-    let ts_re = fancy_regex::Regex::new(
-        r"^(?:\d{4}-\d{2}-\d{2}|\d{2}:\d{2}:\d{2}|\[\d{4}-\d{2}-\d{2}|\[\d{2}:\d{2}:\d{2})",
-    )
-    .expect("static regex");
+    let ts_re = re(r"^(?:\d{4}-\d{2}-\d{2}|\d{2}:\d{2}:\d{2}|\[\d{4}-\d{2}-\d{2}|\[\d{2}:\d{2}:\d{2})");
     if ts_re.is_match(line).unwrap() {
         return None;
     }
@@ -412,8 +439,8 @@ fn parse_search_line(line: &str) -> Option<SearchLine> {
     // Neither form can simply win (a file may contain `-<digits>-`, a body may
     // contain `:<digits>:`), so a candidate file must look like a path; when
     // both match and neither file looks like a path, the line stays unparsed.
-    let colon_re = fancy_regex::Regex::new(r"^(.*?):(\d+):(.*)$").expect("static regex");
-    let hyphen_re = fancy_regex::Regex::new(r"^(.*?)-(\d+)-(.*)$").expect("static regex");
+    let colon_re = re(r"^(.*?):(\d+):(.*)$");
+    let hyphen_re = re(r"^(.*?)-(\d+)-(.*)$");
     let colon = colon_re.captures(line).unwrap();
     let hyphen = hyphen_re.captures(line).unwrap();
     let pick = |c: &fancy_regex::Captures| -> Option<SearchLine> {
@@ -444,7 +471,7 @@ fn parse_search_line(line: &str) -> Option<SearchLine> {
 }
 
 fn compress_search(text: &str) -> TextCompressionResult {
-    let lines: Vec<&str> = text.split('\n').collect();
+    let lines: Vec<&str> = text.lines().collect();
     let mut by_file: BTreeMap<String, Vec<SearchLine>> = BTreeMap::new();
     let mut passthrough: Vec<String> = Vec::new();
 
@@ -499,12 +526,9 @@ fn compress_search(text: &str) -> TextCompressionResult {
 }
 
 fn compress_diff(text: &str) -> TextCompressionResult {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let header_re = fancy_regex::Regex::new(
-        r"^(diff --git|diff --combined |diff --cc |index |--- |\+\+\+ |@@|Binary files|new file mode|deleted file mode)",
-    )
-    .expect("static regex");
-    let delta_re = fancy_regex::Regex::new(r"^[+-](?![+-])").expect("static regex");
+    let lines: Vec<&str> = text.lines().collect();
+    let header_re = re(r"^(diff --git|diff --combined |diff --cc |index |--- |\+\+\+ |@@|Binary files|new file mode|deleted file mode)");
+    let delta_re = re(r"^[+-](?![+-])");
 
     let mut keep = HashSet::new();
     for (index, line) in lines.iter().enumerate() {
@@ -550,7 +574,7 @@ fn ceil_pct(len: u64, pct: u64) -> u64 {
 }
 
 fn compress_text(text: &str) -> TextCompressionResult {
-    let lines: Vec<&str> = text.split('\n').collect();
+    let lines: Vec<&str> = text.lines().collect();
     let len = lines.len() as u64;
     let keep_head = std::cmp::min(40, ceil_pct(len, 35));
     let keep_tail = std::cmp::min(30, ceil_pct(len, 25));
@@ -595,7 +619,7 @@ fn fit_to_token_budget(text: &str, max_output_tokens: u64) -> String {
         return text.to_string();
     }
 
-    let lines: Vec<&str> = text.split('\n').collect();
+    let lines: Vec<&str> = text.lines().collect();
     let len = lines.len();
     let mut head_count = std::cmp::min(30, ceil_pct(len as u64, 45)) as usize;
     let mut tail_count = std::cmp::min(20, ceil_pct(len as u64, 25)) as usize;

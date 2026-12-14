@@ -9,6 +9,7 @@ import UserPermissionsDialog from '@/components/UserPermissionsDialog';
 import { mapUserError } from '@/utils/userErrors';
 import { Edit3, Trash2, User as UserIcon, Plus, AlertCircle, X, RefreshCw, Ban, CircleCheck, Shield } from 'lucide-react';
 import DeleteDialog from '@/components/ui/DeleteDialog';
+import InputDialog from '@/components/ui/InputDialog';
 import { StatusDot } from '@/components/ui/StatusDot';
 
 const UsersPage: React.FC = () => {
@@ -29,6 +30,36 @@ const UsersPage: React.FC = () => {
   const [permUser, setPermUser] = useState<User | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
   const [userToDelete, setUserToDelete] = useState<string | null>(null);
+  const [suspendUser, setSuspendUser] = useState<User | null>(null);
+  const doSetSuspended = async (u: User, until: string | null) => {
+    const result = await setUserSuspended(u.username, !u.suspended, until);
+    if (!result?.success) {
+      setUserError(mapUserError(result?.message, t) || t('users.suspendError'));
+    }
+  };
+
+  const handleSuspendUntil = (choice: string) => {
+    const u = suspendUser;
+    setSuspendUser(null);
+    if (!u) return;
+    const trimmed = choice.trim();
+    let until: string | null = null;
+    if (trimmed) {
+      const days = Number(trimmed);
+      if (Number.isFinite(days) && days > 0) {
+        until = new Date(Date.now() + days * 86_400_000).toISOString();
+      } else {
+        const parsed = new Date(trimmed);
+        if (Number.isNaN(parsed.getTime())) {
+          setUserError(t('users.suspendUntilInvalid'));
+          return;
+        }
+        until = parsed.toISOString();
+      }
+    }
+    void doSetSuspended(u, until);
+  };
+
 
   if (!currentUser?.isAdmin) {
     return (
@@ -199,34 +230,11 @@ const UsersPage: React.FC = () => {
                     <button
                       onClick={async () => {
                         // suspended 增强：封禁时可选择截止时间（永久/7天/30天）
-                        let until: string | null = null;
                         if (!user.suspended) {
-                          const choice = window.prompt(
-                            t('users.suspendUntilPrompt'),
-                            '',
-                          );
-                          if (choice === null) return;
-                          const trimmed = choice.trim();
-                          if (trimmed) {
-                            const days = Number(trimmed);
-                            if (Number.isFinite(days) && days > 0) {
-                              until = new Date(
-                                Date.now() + days * 86_400_000,
-                              ).toISOString();
-                            } else {
-                              const parsed = new Date(trimmed);
-                              if (Number.isNaN(parsed.getTime())) {
-                                setUserError(t('users.suspendUntilInvalid'));
-                                return;
-                              }
-                              until = parsed.toISOString();
-                            }
-                          }
+                          setSuspendUser(user);
+                          return;
                         }
-                        const result = await setUserSuspended(user.username, !user.suspended, until);
-                        if (!result?.success) {
-                          setUserError(mapUserError(result?.message, t) || t('users.suspendError'));
-                        }
+                        await doSetSuspended(user, null);
                       }}
                       className="hub-icon-btn sm"
                       title={user.suspended ? t('users.unsuspend') : t('users.suspend')}
@@ -308,6 +316,13 @@ const UsersPage: React.FC = () => {
         serverName={userToDelete || ''}
         isGroup={false}
         isUser={true}
+      />
+      <InputDialog
+        isOpen={suspendUser !== null}
+        title={t('users.suspend')}
+        message={t('users.suspendUntilPrompt')}
+        onConfirm={handleSuspendUntil}
+        onClose={() => setSuspendUser(null)}
       />
     </div>
   );

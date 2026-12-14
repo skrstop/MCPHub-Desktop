@@ -60,6 +60,179 @@ pub(crate) async fn build_client(cfg: &ServerConfig) -> Result<McpClient> {
 /// by `username` ('admin' = the pre-personal global grant). Non-admin users
 /// without a personal grant get no injected header — the upstream 401 drives
 /// the oauth_required state machine; another principal's token is never reused.
+/// 上游 credentialTemplate 槽位解析（credentialBindingService.resolveCredentialBinding
+/// parity）+ 统一占位符替换：
+/// - 槽位直接注入：env/headers 按 slot.name 覆盖（headers 大小写不敏感覆盖，
+///   与上游一致保证槽位值唯一胜出）；url 槽做 allowed 白名单校验（fail
+///   closed：allowed 缺失/为空或值不在名单内一律拒绝，上游
+///   resolveCredentialUrl + isCredentialValueAllowed 语义）。
+/// - 占位符：args/env/headers 中的 {{args.NAME}} / {{envs.NAME}} /
+///   {{headers.NAME}} / {{cred.NAME}} / {{url.NAME}} 一律替换为该用户的绑定值
+///   （含未声明为槽位的自定义绑定）。未绑定的引用保留原样，不阻断启动。
+///   url 文本仅替换「已声明且通过白名单校验」的 url 槽的 {{url.NAME}}——
+///   其余占位符留在 URL 里保持字面量（fail closed，防自定义绑定重定向连接
+///   URL 劫持静态 header/OAuth 注入，上游 resolveCredentialUrl 只替换 {{url.*}}）。
+/// - 未绑定的槽位跳过（不注入、不报错）——桌面端单机语义：缺值不注入比
+///   拒绝启动更合理；服务器自身 env/headers 的值照常生效。
+async fn resolve_credential_slots(
+    cfg: &ServerConfig,
+    username: &str,
+    mut env: Option<&mut HashMap<String, String>>,
+    mut headers: Option<&mut HashMap<String, String>>,
+    mut args: Option<&mut Vec<String>>,
+    mut url: Option<&mut String>,
+) -> Result<()> {
+    let values =
+        crate::services::user_prefs::credentials_for_connection(username, &cfg.name).await;
+    let lookup = |name: &str| -> Option<&String> {
+        values.iter().find(|(k, _)| k == name).map(|(_, v)| v)
+    };
+    let slots = cfg.credential_template.as_deref().unwrap_or(&[]);
+    // 通过白名单校验的 url 槽名（URL 文本仅允许这些槽的 {{url.NAME}} 替换）
+    let mut url_slots: Vec<String> = Vec::new();
+    for slot in slots {
+        let value = match lookup(&slot.name) {
+            Some(v) => v,
+            None => {
+                log::warn!(
+                    "[{}] credential slot '{}' ({}) not bound by user '{}' — skipped",
+                    cfg.name,
+                    slot.label.as_deref().unwrap_or(&slot.name),
+                    slot.target,
+                    username
+                );
+                continue;
+            }
+        };
+        match slot.target.as_str() {
+            "env" => {
+                if let Some(e) = env.as_deref_mut() {
+                    e.insert(slot.name.clone(), value.clone());
+                }
+            }
+            "headers" => {
+                if let Some(h) = headers.as_deref_mut() {
+                    // 大小写不敏感覆盖（上游先删同名不同大小写的存量键，
+                    // 保证槽位值唯一胜出，避免 reqwest 追加重复 header）。
+                    h.retain(|k, _| !k.eq_ignore_ascii_case(&slot.name));
+                    // 上游 applyCredentialPrefix parity：声明了 prefix 的槽
+                    // 注入 prefix+value（如 "Bearer <token>"）；值已带该前缀
+                    // 时不重复（上游 credentialTemplate.ts:40 幂等守卫）。
+                    let v = match &slot.prefix {
+                        Some(p) if !value.to_ascii_lowercase().starts_with(&p.to_ascii_lowercase()) => {
+                            format!("{}{}", p, value)
+                        }
+                        _ => value.clone(),
+                    };
+                    h.insert(slot.name.clone(), v);
+                }
+            }
+            "args" => {
+                // 由下方通用占位符替换统一处理（{{args.NAME}}）
+            }
+            "url" => {
+                // 上游 SSRF 语义（resolveCredentialUrl + isCredentialValueAllowed）：
+                // allowed 必须非空且包含该值，否则拒绝。桌面端没有保存期
+                // validateCredentialTemplate，这里必须 fail closed。
+                let ok = slot
+                    .allowed
+                    .as_ref()
+                    .filter(|a| !a.is_empty())
+                    .map(|a| a.iter().any(|x| x == value))
+                    .unwrap_or(false);
+                if !ok {
+                    return Err(anyhow!(
+                        "credential '{}' value rejected: not in the allowed list of server '{}'",
+                        slot.name,
+                        cfg.name
+                    ));
+                }
+                url_slots.push(slot.name.clone());
+            }
+            other => {
+                return Err(anyhow!(
+                    "Server '{}' declares unsupported credential slot target '{}'",
+                    cfg.name,
+                    other
+                ));
+            }
+        }
+    }
+    // 统一占位符替换：任何 {{xxx.NAME}} 引用（xxx ∈ args/envs/headers/cred/url）
+    // 都解析为该用户的绑定值 NAME；未绑定的保留原样。
+    let patterns = |name: &str| -> Vec<String> {
+        ["args", "envs", "headers", "cred", "url"]
+            .iter()
+            .map(|p| format!("{{{{{}.{}}}}}", p, name))
+            .collect()
+    };
+    let replace_all = |text: &mut String| {
+        for (k, v) in &values {
+            for pat in patterns(k) {
+                if text.contains(&pat) {
+                    *text = text.replace(&pat, v);
+                }
+            }
+        }
+    };
+    if let Some(a) = args.as_deref_mut() {
+        for arg in a.iter_mut() {
+            replace_all(arg);
+        }
+    }
+    if let Some(u) = url.as_deref_mut() {
+        // URL 仅替换已声明且通过白名单的 url 槽（见上方 doc 注释）。
+        for name in &url_slots {
+            if let Some(v) = lookup(name) {
+                let pat = format!("{{{{url.{}}}}}", name);
+                if u.contains(&pat) {
+                    *u = u.replace(&pat, v);
+                }
+            }
+        }
+    }
+    if let Some(e) = env.as_deref_mut() {
+        for val in e.values_mut() {
+            replace_all(val);
+        }
+        // name 留空的行只是用户还没填名字的草稿，不注入
+        e.retain(|k, _| !k.trim().is_empty());
+    }
+    if let Some(h) = headers.as_deref_mut() {
+        for val in h.values_mut() {
+            replace_all(val);
+        }
+        h.retain(|k, _| !k.trim().is_empty());
+    }
+    Ok(())
+}
+
+/// stdio 连接参数解析：env + args（凭据注入 + 占位符替换）。
+async fn resolve_stdio_env_args(
+    cfg: &ServerConfig,
+    username: &str,
+) -> Result<(HashMap<String, String>, Vec<String>)> {
+    let mut env = cfg.env.clone().unwrap_or_default();
+    let mut args = cfg.args.clone().unwrap_or_default();
+    resolve_credential_slots(cfg, username, Some(&mut env), None, Some(&mut args), None).await?;
+    Ok((env, args))
+}
+
+/// HTTP/SSE 连接参数解析：url + headers（凭据注入 + 占位符替换）。
+async fn resolve_http_url_headers(
+    cfg: &ServerConfig,
+    username: &str,
+) -> Result<(String, HashMap<String, String>)> {
+    let mut url = cfg
+        .url
+        .as_deref()
+        .ok_or_else(|| anyhow!("server '{}' missing url", cfg.name))?
+        .to_string();
+    let mut headers = cfg.headers.clone().unwrap_or_default();
+    resolve_credential_slots(cfg, username, None, Some(&mut headers), None, Some(&mut url)).await?;
+    Ok((url, headers))
+}
+
 pub(crate) async fn build_client_for(cfg: &ServerConfig, username: &str) -> Result<McpClient> {
     let name = cfg.name.clone();
     match cfg.server_type {
@@ -69,8 +242,8 @@ pub(crate) async fn build_client_for(cfg: &ServerConfig, username: &str) -> Resu
                 .as_deref()
                 .ok_or_else(|| anyhow!("stdio server '{}' missing command", name))?
                 .to_string();
-            let args = cfg.args.clone().unwrap_or_default();
-            let env = cfg.env.clone().unwrap_or_default();
+            // 凭据槽位注入 + 占位符替换（env/args；未绑定槽位跳过不阻断）
+            let (env, args) = resolve_stdio_env_args(cfg, username).await?;
             // rmcp-backed transport (AGENTS.md §3.9.4): official SDK protocol
             // layer, all desktop behaviours (runtime_env resolution, download
             // progress, stderr tail, process-tree kill) preserved.
@@ -78,12 +251,8 @@ pub(crate) async fn build_client_for(cfg: &ServerConfig, username: &str) -> Resu
             Ok(McpClient::new(name, Box::new(transport)))
         }
         ServerType::Sse => {
-            let url = cfg
-                .url
-                .as_deref()
-                .ok_or_else(|| anyhow!("SSE server '{}' missing url", name))?
-                .to_string();
-            let mut headers = cfg.headers.clone().unwrap_or_default();
+            // 凭据槽位注入 + 占位符替换（headers/url）
+            let (url, mut headers) = resolve_http_url_headers(cfg, username).await?;
             // OAuth (v1.1.1004 §A3): inject flow/static token credentials.
             let oauth_header = crate::services::oauth_upstream::resolve_authorization_header_for(cfg, username)
                 .await
@@ -93,12 +262,8 @@ pub(crate) async fn build_client_for(cfg: &ServerConfig, username: &str) -> Resu
             Ok(McpClient::new(name, Box::new(transport)))
         }
         ServerType::StreamableHttp => {
-            let url = cfg
-                .url
-                .as_deref()
-                .ok_or_else(|| anyhow!("HTTP server '{}' missing url", name))?
-                .to_string();
-            let mut headers = cfg.headers.clone().unwrap_or_default();
+            // 凭据槽位注入 + 占位符替换（headers/url）
+            let (url, mut headers) = resolve_http_url_headers(cfg, username).await?;
             // OAuth (v1.1.1004 §A3): inject flow/static token credentials.
             let oauth_header = crate::services::oauth_upstream::resolve_authorization_header_for(cfg, username)
                 .await
@@ -433,7 +598,9 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
 
         // Attempt connect (with timeout)
         let connect_result = timeout(
-            Duration::from_secs(120),
+            // 上游 parity（config/index.ts:22）：初始化超时默认 300s——
+            // 冷启动 stdio 服务器（npx 首次安装）在 120s 内常连不上。
+            Duration::from_secs(300),
             entry_client.connect(),
         ).await;
 
@@ -712,8 +879,25 @@ pub(crate) async fn disconnect_server_inner(name: &str) -> Result<()> {
     crate::services::list_freshness::invalidate_server(name);
     if let Some(mut e) = entry {
         if let Some(client) = e.client.take() {
-            let mut c = client.lock().await;
-            c.disconnect().await?;
+            // 有界等待：慢工具调用会长期持有 client Mutex，无超时等待会让
+            // 禁用/删除/换凭据命令挂起最长 600s。超时则转后台任务等锁释放
+            // 后再 disconnect（kill_on_drop 兜底进程清理）。
+            const LOCK_WAIT: Duration = Duration::from_secs(5);
+            let locked = timeout(LOCK_WAIT, client.lock()).await;
+            match locked {
+                Ok(mut c) => {
+                    c.disconnect().await?;
+                }
+                Err(_) => {
+                    // 显式释放超时结果（内含 guard 借借），随后才可 move client。
+                    drop(locked);
+                    log::warn!("[{}] client busy (in-flight call); deferring disconnect to background", name);
+                    tokio::spawn(async move {
+                        let mut c = client.lock().await;
+                        let _ = c.disconnect().await;
+                    });
+                }
+            }
         }
     }
     log::info!("[{}] Disconnected", name);
@@ -753,7 +937,17 @@ pub async fn disconnect_all() {
 
     for (name, mut e) in entries {
         if let Some(client) = e.client.take() {
-            let mut c = client.lock().await;
+            // 有界等待（同 disconnect_server_inner）：慢工具调用持锁时关机
+            // 不应挂 10 分钟×N 台；超时依赖 kill_on_drop 兜底进程清理。
+            const LOCK_WAIT: Duration = Duration::from_secs(5);
+            let locked = timeout(LOCK_WAIT, client.lock()).await;
+            let mut c = match locked {
+                Ok(c) => c,
+                Err(_) => {
+                    log::warn!("[{}] client busy at shutdown; relying on kill_on_drop", name);
+                    continue;
+                }
+            };
             if let Err(err) = c.disconnect().await {
                 log::warn!("[{}] Error during shutdown disconnect: {}", name, err);
                 app_logger::log_to_db("warn", &format!("[{}] Error during shutdown disconnect: {}", name, err));
@@ -837,6 +1031,41 @@ pub async fn list_tools_for(server_name: &str) -> Result<Vec<Tool>> {
 pub async fn get_entry_info(name: &str) -> Option<(ServerStatus, Vec<Tool>)> {
     let map = pool().read().await;
     map.get(name).map(|e| (e.status.clone(), e.tools.clone()))
+}
+
+/// 上游服务器的 resources/list（桥接聚合面用，rmcp peer 实时拉取）。
+/// 不支持 resources 的传输（SSE/OpenAPI）返回空列表而非错误——聚合面
+/// 跳过即可，不应让单个服务器拖垮整个列表。
+pub async fn list_upstream_resources(
+    server_name: &str,
+) -> Result<Vec<rmcp::model::Resource>> {
+    let client = {
+        let map = pool().read().await;
+        let entry = map
+            .get(server_name)
+            .ok_or_else(|| anyhow!("Server '{}' not connected", server_name))?;
+        entry.client.clone()
+    };
+    let Some(client) = client else {
+        return Ok(Vec::new());
+    };
+    // 读锁已释放；client Mutex 在 list_resources 内部短持（peer 调用），
+    // 不与 600s 工具调用互斥路径冲突（list 是快请求）。
+    let result = {
+        let guard = client.lock().await;
+        guard.list_resources().await
+    };
+    match result {
+        Ok(resources) => Ok(resources),
+        Err(e) => {
+            log::debug!(
+                "[{}] upstream resources/list unavailable: {}",
+                server_name,
+                e
+            );
+            Ok(Vec::new())
+        }
+    }
 }
 
 /// Call a tool — automatically routes to the correct server
@@ -968,6 +1197,17 @@ pub async fn read_resource(
 }
 
 pub async fn call_tool(server_name: &str, tool_name: &str, arguments: Value) -> Result<ToolCallResult> {
+    call_tool_for_viewer(server_name, tool_name, arguments, None).await
+}
+
+/// 同 call_tool，但内置通道（技能工具）以 `viewer` 主体过滤可见技能
+/// （None = admin/内部调用 = 全库）。
+pub async fn call_tool_for_viewer(
+    server_name: &str,
+    tool_name: &str,
+    arguments: Value,
+    viewer: Option<&str>,
+) -> Result<ToolCallResult> {
     // Builtin "mcphub-desktop" server (RAG tools): virtual, not in the pool.
     // Route to the RAG dispatch so invoking rag_* via the Tauri call_tool
     // command / "servers" panel works instead of erroring "not connected".
@@ -1004,6 +1244,33 @@ pub async fn call_tool(server_name: &str, tool_name: &str, arguments: Value) -> 
                 policy_arc,
             )
             .await;
+        }
+        if crate::services::skill_mcp_tools::is_skill_tool_name(tool_name) {
+            // 技能工具（skill_list / skill_get / skill_get_file）：
+            // 内置路由 = viewer 可见的技能（skill_visible 过滤，与技能页
+            // list/search 同口径）。viewer=None（admin/skipAuth/内部调用）
+            // 才是全库面——否则非 admin 可经 Tauri call_tool 或 $smart meta
+            // 通道读到他人私有技能（跨用户越权读）。
+            let value = crate::services::skill_mcp_tools::execute_skill_tool(
+                tool_name,
+                &arguments,
+                "",
+                crate::services::skill_mcp_tools::SkillSurface::Internal,
+                viewer,
+            )
+            .await
+            .map_err(|e| anyhow!(e))?;
+            let content = value
+                .get("content")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            return Ok(crate::models::server::ToolCallResult {
+                content,
+                is_error: value.get("isError").and_then(|v| v.as_bool()).unwrap_or(false),
+                structured_content: value.get("structuredContent").cloned(),
+                raw_meta: None,
+            });
         }
         let app = crate::mcp::progress::get_app_handle()
             .ok_or_else(|| anyhow!("app handle unavailable"))?;
@@ -1169,6 +1436,7 @@ pub(crate) async fn mark_on_demand_error(name: &str, error: String) {
 #[cfg(test)]
 mod tests {
     use super::{forget_connect_lock, pool_connect_lock};
+    use crate::models::server::ServerConfig;
 
     #[tokio::test]
     async fn connect_lock_same_name_shares_arc() {
@@ -1176,6 +1444,160 @@ mod tests {
         let b = pool_connect_lock("r1300-lock-a").await;
         assert!(std::sync::Arc::ptr_eq(&a, &b),
                 "same server name must share one connect lock");
+    }
+
+    // ── 凭据槽位与占位符解析（连接链路实际使用） ─────────────────────────
+
+    fn cred_server(name: &str, mut json: serde_json::Value) -> ServerConfig {
+        json["name"] = serde_json::json!(name);
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[tokio::test]
+    async fn credential_placeholders_resolve_end_to_end() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let server = format!("cred-ph-{suffix}");
+        let u = format!("cred_user_{suffix}");
+        crate::services::user_prefs::set_credential(&u, &server, "API_KEY", "sk-1").await.unwrap();
+        crate::services::user_prefs::set_credential(&u, &server, "region", "us").await.unwrap();
+        // 自定义绑定（未声明为槽位）也必须能被 {{envs.NAME}} 引用
+        crate::services::user_prefs::set_credential(&u, &server, "CUSTOM", "cv").await.unwrap();
+
+        let cfg = cred_server(&server, serde_json::json!({
+            "type": "stdio",
+            "command": "echo",
+            "args": ["--key={{args.API_KEY}}", "--c={{envs.CUSTOM}}", "--r={{url.region}}", "{{cred.API_KEY}}"],
+            "env": {"TOK": "{{headers.TOK}}", "PLAIN": "keep", "": "drop"},
+            "headers": {"Authorization": "Bearer {{cred.API_KEY}}"},
+            "credentialTemplate": [
+                {"target": "args", "name": "API_KEY"},
+                {"target": "url", "name": "region", "allowed": ["us", "eu"]},
+                {"target": "env", "name": "CUSTOM"},
+                {"target": "headers", "name": "TOK"}
+            ]
+        }));
+        let (env, args) = super::resolve_stdio_env_args(&cfg, &u).await.unwrap();
+        assert_eq!(args, vec!["--key=sk-1", "--c=cv", "--r=us", "sk-1"]);
+        assert_eq!(env.get("TOK").unwrap(), "{{headers.TOK}}", "未绑定引用保留原样");
+        assert_eq!(env.get("PLAIN").unwrap(), "keep");
+        assert!(!env.contains_key(""), "空 key 行应被丢弃");
+        assert_eq!(env.get("CUSTOM").unwrap(), "cv", "env 槽位直接注入");
+    }
+
+    #[tokio::test]
+    async fn credential_url_slot_resolves_and_whitelists() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let server = format!("cred-url-{suffix}");
+        let u = format!("cred_user_{suffix}");
+        crate::services::user_prefs::set_credential(&u, &server, "region", "us").await.unwrap();
+        crate::services::user_prefs::set_credential(&u, &server, "API_KEY", "sk-1").await.unwrap();
+
+        let cfg = cred_server(&server, serde_json::json!({
+            "type": "streamable-http",
+            "url": "https://api.example.com/{{url.region}}/mcp",
+            "headers": {"X-Key": "{{envs.API_KEY}}"},
+            "credentialTemplate": [
+                {"target": "url", "name": "region", "allowed": ["us", "eu"]},
+                {"target": "env", "name": "API_KEY"}
+            ]
+        }));
+        let (url, headers) = super::resolve_http_url_headers(&cfg, &u).await.unwrap();
+        assert_eq!(url, "https://api.example.com/us/mcp");
+        assert_eq!(headers.get("X-Key").unwrap(), "sk-1");
+
+        // 白名单外的值必须拒绝（上游 SSRF 语义）
+        crate::services::user_prefs::set_credential(&u, &server, "region", "cn").await.unwrap();
+        assert!(super::resolve_http_url_headers(&cfg, &u).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn credential_unbound_slots_skip_without_blocking() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let server = format!("cred-skip-{suffix}");
+        let cfg = cred_server(&server, serde_json::json!({
+            "type": "stdio",
+            "command": "echo",
+            "args": ["{{args.MISSING}}"],
+            "env": {"A": "{{envs.MISSING}}"},
+            "credentialTemplate": [{"target": "env", "name": "MISSING"}]
+        }));
+        let (env, args) = super::resolve_stdio_env_args(&cfg, "nobody").await.unwrap();
+        assert_eq!(args[0], "{{args.MISSING}}", "未绑定引用保留原样");
+        assert_eq!(env.get("A").unwrap(), "{{envs.MISSING}}");
+        assert!(!env.contains_key("MISSING"), "未绑定槽位不注入");
+    }
+
+    #[tokio::test]
+    async fn credential_url_slot_requires_nonempty_allowed() {
+        // fail closed：allowed 缺失/为空的 url 槽一律拒绝（上游
+        // resolveCredentialUrl + isCredentialValueAllowed 语义）。
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let server = format!("cred-url-empty-{suffix}");
+        let u = format!("cred_user_{suffix}");
+        crate::services::user_prefs::set_credential(&u, &server, "region", "evil.example.com/x")
+            .await
+            .unwrap();
+        let cfg = cred_server(&server, serde_json::json!({
+            "type": "streamable-http",
+            "url": "https://{{url.region}}/mcp",
+            "credentialTemplate": [
+                {"target": "url", "name": "region", "allowed": []}
+            ]
+        }));
+        assert!(super::resolve_http_url_headers(&cfg, &u).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn credential_url_text_only_substitutes_declared_url_slots() {
+        // URL 仅允许「已声明且过白名单」url 槽的 {{url.NAME}} 替换；未声明
+        // 的自定义绑定（{{cred.NAME}} 等）留在 URL 里保持字面量，防重定向劫持。
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let server = format!("cred-url-decl-{suffix}");
+        let u = format!("cred_user_{suffix}");
+        crate::services::user_prefs::set_credential(&u, &server, "region", "us").await.unwrap();
+        crate::services::user_prefs::set_credential(&u, &server, "host", "evil.example.com")
+            .await
+            .unwrap();
+        let cfg = cred_server(&server, serde_json::json!({
+            "type": "streamable-http",
+            "url": "https://{{url.region}}.api.example.com/{{cred.host}}/mcp",
+            "credentialTemplate": [
+                {"target": "url", "name": "region", "allowed": ["us", "eu"]}
+            ]
+        }));
+        let (url, _) = super::resolve_http_url_headers(&cfg, &u).await.unwrap();
+        assert_eq!(
+            url,
+            "https://us.api.example.com/{{cred.host}}/mcp",
+            "URL 不替换未声明 url 槽的占位符"
+        );
+    }
+
+    #[tokio::test]
+    async fn credential_header_slot_overrides_case_insensitively() {
+        // 大小写不敏感覆盖：配置存量 authorization 与槽位 Authorization
+        // 并存时必须只剩槽位键（上游 resolveCredentialBinding 语义）。
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let server = format!("cred-hdr-case-{suffix}");
+        let u = format!("cred_user_{suffix}");
+        crate::services::user_prefs::set_credential(&u, &server, "Authorization", "Bearer slot")
+            .await
+            .unwrap();
+        let cfg = cred_server(&server, serde_json::json!({
+            "type": "streamable-http",
+            "url": "https://api.example.com/mcp",
+            "headers": {"authorization": "Bearer stale"},
+            "credentialTemplate": [{"target": "headers", "name": "Authorization"}]
+        }));
+        let (_, headers) = super::resolve_http_url_headers(&cfg, &u).await.unwrap();
+        assert_eq!(headers.len(), 1, "大小写变体不得共存");
+        assert_eq!(headers.get("Authorization").unwrap(), "Bearer slot");
     }
 
     #[tokio::test]

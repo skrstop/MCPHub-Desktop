@@ -12,11 +12,15 @@ const Slider: React.FC<{
   step: number;
   onChange: (v: number) => void;
 }> = ({ label, value, min, max, step, onChange }) => {
+  const [draft, setDraft] = useState<string | null>(null);
   const decimals = step < 1 ? 2 : 0;
   return (
     <div>
       <div className="flex items-center justify-between mb-1 gap-2">
-        <label className="text-[13px] font-medium" style={{ color: 'var(--hub-ink)' }}>
+        <label
+          className="text-[13px] font-medium whitespace-nowrap"
+          style={{ color: 'var(--hub-ink)' }}
+        >
           {label}
         </label>
         <input
@@ -24,13 +28,15 @@ const Slider: React.FC<{
           min={min}
           max={max}
           step={step}
-          value={value.toFixed(decimals)}
+          value={draft ?? value.toFixed(decimals)}
           onChange={(e) => {
+            setDraft(e.target.value);
             const v = parseFloat(e.target.value);
-            if (Number.isNaN(v)) return;
-            onChange(Math.max(min, Math.min(max, v)));
+            if (!Number.isNaN(v)) onChange(Math.max(min, Math.min(max, v)));
           }}
-          className="hub-input w-20 text-right text-[13px] py-1"
+          onBlur={() => setDraft(null)}
+          className="hub-mono text-[12px] text-right shrink-0"
+          style={{ width: 56, background: 'var(--hub-bg-2)', color: 'var(--hub-ink)' }}
         />
       </div>
       <input
@@ -40,7 +46,8 @@ const Slider: React.FC<{
         step={step}
         value={value}
         onChange={(e) => onChange(parseFloat(e.target.value))}
-        className="w-full accent-blue-600"
+        className="w-full"
+        style={{ accentColor: 'var(--hub-accent)' }}
       />
     </div>
   );

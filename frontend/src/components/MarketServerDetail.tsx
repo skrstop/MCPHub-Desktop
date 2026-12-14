@@ -2,6 +2,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { getServerConfigPermissionError } from '../utils/serverPermissions.js';
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { safeExternalUrl } from '@/utils/externalLink';
 import { MarketServer, MarketServerInstallation } from '@/types';
 import ServerForm from './ServerForm';
 import { detectVariables } from '../utils/variableDetection';
@@ -168,7 +169,7 @@ const MarketServerDetail: React.FC<MarketServerDetailProps> = ({
               {t('market.license')}: {server.license} •
               {server.repository?.url ? (
                 <a
-                  href={server.repository.url}
+                  href={safeExternalUrl(server.repository.url) ?? undefined}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-blue-500 hover:underline ml-1"

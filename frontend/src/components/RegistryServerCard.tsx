@@ -12,6 +12,8 @@ const formatDate = (dateString?: string) => {
   if (!dateString) return '';
   try {
     const date = new Date(dateString);
+    // 非法日期串不抛异常但 getTime() 为 NaN → 渲染 "NaN/NaN/NaN"。
+    if (Number.isNaN(date.getTime())) return '';
     const y = date.getFullYear();
     const m = (date.getMonth() + 1).toString().padStart(2, '0');
     const d = date.getDate().toString().padStart(2, '0');
@@ -96,7 +98,8 @@ const RegistryServerCard: React.FC<RegistryServerCardProps> = ({ serverEntry, on
               className="hub-mono truncate"
               style={{ fontSize: 11, color: 'var(--hub-ink-3)' }}
             >
-              {server.name} · v{server.version}
+              {server.name}
+              {server.version ? ` · v${server.version}` : ''}
             </div>
           </div>
         </div>

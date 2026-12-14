@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { safeExternalUrl } from '@/utils/externalLink';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { ArrowUpRight, CheckCircle2, Download, Loader2, RefreshCw, X } from 'lucide-react';
@@ -367,12 +368,12 @@ const AboutDialog: React.FC<AboutDialogProps> = ({
                           </div>
                         </div>
                         <a
-                          href={entry.changelogUrl}
+                          href={safeExternalUrl(entry.changelogUrl) ?? undefined}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="hub-icon-btn sm"
                           aria-label={t('about.viewReleaseNotes')}
-                          onClick={(e) => handleExternalClick(e, entry.changelogUrl)}
+                          onClick={(e) => handleExternalClick(e, safeExternalUrl(entry.changelogUrl) ?? '')}
                         >
                           <ArrowUpRight className="h-3.5 w-3.5" />
                         </a>
@@ -546,9 +547,9 @@ const AboutDialog: React.FC<AboutDialogProps> = ({
                 {t('about.officialWebsite')}
                 <ArrowUpRight className="h-3.5 w-3.5" />
               </a>
-              {latestEntry?.url && (
+              {latestEntry?.url && safeExternalUrl(latestEntry.url) && (
                 <a
-                  href={latestEntry.url}
+                  href={safeExternalUrl(latestEntry.url) ?? undefined}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="hub-btn ghost"

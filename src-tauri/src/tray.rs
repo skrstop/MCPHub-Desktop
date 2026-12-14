@@ -156,7 +156,7 @@ static MENU_HANDLER_REGISTERED: std::sync::atomic::AtomicBool =
 /// Resolve the current menu language: explicit override first, then English.
 /// Only meaningful at init — later switches come through `set_menu_language`.
 fn resolve_lang(_app: &AppHandle<tauri::Wry>) -> String {
-    if let Some(lang) = CURRENT_LANG.lock().unwrap().clone() {
+    if let Some(lang) = CURRENT_LANG.lock().unwrap_or_else(|p| p.into_inner()).clone() {
         return lang;
     }
     // NOTE: we intentionally do NOT probe localStorage from Rust here. At
@@ -331,7 +331,7 @@ fn on_menu_action(app: &AppHandle<tauri::Wry>, id: &str) {
                 // enable/disable failed (state unchanged).
                 let now = app.autolaunch().is_enabled().unwrap_or(false);
                 log::info!("[tray] autostart toggled -> requested={}, actual={}", enabled, now);
-                if let Some(item) = TRAY_AUTOSTART_ITEM.lock().unwrap().clone() {
+                if let Some(item) = TRAY_AUTOSTART_ITEM.lock().unwrap_or_else(|p| p.into_inner()).clone() {
                     let _ = item.set_checked(now);
                 }
             });
@@ -367,7 +367,7 @@ pub fn rebuild_menus(app: &AppHandle<tauri::Wry>) -> tauri::Result<()> {
     // Keep the check-item handle so the toggle handler can flip the ✓ without
     // rebuilding both menus (a full rebuild from the main-thread menu callback
     // would deadlock on run_item_main_thread dispatch).
-    *TRAY_AUTOSTART_ITEM.lock().unwrap() = Some(autostart);
+    *TRAY_AUTOSTART_ITEM.lock().unwrap_or_else(|p| p.into_inner()) = Some(autostart);
 
     if let Some(tray) = app.tray_by_id("mcphub-tray") {
         tray.set_menu(Some(tray_menu))?;
@@ -533,7 +533,7 @@ const HELP_SUBMENU_ID_EDIT: &str = "__mcphub_edit_menu__";
 #[tauri::command]
 pub fn set_menu_language(app: AppHandle, lang: String) -> Result<(), String> {
     if let Some(base) = normalize_lang(&lang) {
-        *CURRENT_LANG.lock().unwrap() = Some(base);
+        *CURRENT_LANG.lock().unwrap_or_else(|p| p.into_inner()) = Some(base);
     }
     rebuild_menus(&app).map_err(|e| e.to_string())
 }

@@ -57,6 +57,7 @@ pub struct ChunkRecord {
     pub chunk_index: i64,
     pub chunk_text: String,
     pub embedding: Vec<f32>,
+    pub tags: Vec<String>,
 }
 
 /// A chunk to insert.
@@ -477,6 +478,7 @@ impl VectorDb {
             let chunk_idx = col::<Int64Array>(&batch, "chunk_index");
             let texts = col::<StringArray>(&batch, "chunk_text");
             let embs = col::<FixedSizeListArray>(&batch, "embedding");
+            let tags_list = col::<ListArray>(&batch, "tags");
             for i in 0..n {
                 let cell = embs.value(i);
                 // A failed downcast means the stored schema is not what we
@@ -490,6 +492,14 @@ impl VectorDb {
                     .ok_or_else(|| {
                         anyhow!("read_chunks: embedding cell {} is not Float32Array (schema mismatch)", i)
                     })?;
+                // tags 回读：reindex 回滚重放需要原 tags（否则 tag 过滤
+                // 结果与回滚前不一致）。
+                let tags: Vec<String> = tags_list
+                    .value(i)
+                    .as_any()
+                    .downcast_ref::<StringArray>()
+                    .map(|arr| (0..arr.len()).map(|j| arr.value(j).to_string()).collect())
+                    .unwrap_or_default();
                 out.push(ChunkRecord {
                     chunk_id: ids.value(i).to_string(),
                     doc_id: doc_ids.value(i).to_string(),
@@ -497,6 +507,7 @@ impl VectorDb {
                     chunk_index: chunk_idx.value(i),
                     chunk_text: texts.value(i).to_string(),
                     embedding,
+                    tags,
                 });
             }
         }

@@ -2471,6 +2471,34 @@ pub async fn builtin_server_tools() -> Vec<crate::models::server::Tool> {
     };
     // Smart Routing meta tools on the builtin server (UI + test invocation).
     tools.extend(crate::smart_routing::meta::builtin_meta_tools().await);
+    // 技能工具（skill_list / skill_get / skill_get_file）：
+    // 内置路由 = 全库技能；库为空时不广告（避免空目录工具）。
+    if let Some(app) = crate::mcp::progress::get_app_handle() {
+        if crate::services::skill_service::list_library(app)
+            .await
+            .map(|all| !all.is_empty())
+            .unwrap_or(false)
+        {
+            for def in crate::services::skill_mcp_tools::skill_tool_definitions() {
+                tools.push(crate::models::server::Tool {
+                    hidden_params: None,
+                    disable_result_compression: None,
+                    name: def.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string(),
+                    description: def.get("description").and_then(|d| d.as_str()).map(String::from),
+                    input_schema: def.get("inputSchema").cloned().unwrap_or(json!({})),
+                    server_name: BUILTIN_SERVER_NAME.to_string(),
+                    enabled: true,
+                    annotations: None,
+                    output_schema: None,
+                    title: None,
+                    execution: None,
+                    icons: None,
+                    meta: None,
+                    description_overridden: false,
+                });
+            }
+        }
+    }
     tools
 }
 
@@ -2517,6 +2545,7 @@ pub async fn builtin_server_info() -> Option<crate::models::server::ServerInfo> 
             remove_values: None,
             expected_visible_values: None,
             hidden_values: None,
+            credential_template: None,
         },
         status: ServerStatus {
             name: BUILTIN_SERVER_NAME.to_string(),
@@ -4074,7 +4103,15 @@ async fn write_doc_and_index(
         source,
         raw_ext,
     };
-    write_meta_atomic(&meta_path, &meta)?;
+    if let Err(e) = write_meta_atomic(&meta_path, &meta) {
+        // 补偿：向量已落库而 meta 未写 = 永久孤儿向量（列表看不到、无法
+        // 删除、但搜索可命中）。删掉刚写的向量，让失败保持原子。
+        let rt_guard = runtime().lock().await;
+        if let Some(rt) = rt_guard.as_ref() {
+            let _ = rt.db.delete_by_doc(doc_id).await;
+        }
+        return Err(e);
+    }
     // 增量同步 SQL 镜像（rag_docs / rag_doc_tags / rag_tags）。镜像失败不阻断
     // 导入主流程（.meta 已落盘，事实源完整；启动对账会修复漂移），但记日志。
     if let Err(e) = upsert_doc_sql(&meta).await {
@@ -4126,6 +4163,18 @@ pub async fn update_doc_from_file(app: &AppHandle, id: &str, file_path: &str) ->
 
     // Read + validate the new file (same rules as upload — extractable
     // formats go through the extract strategies, text via sniff+decode).
+    // 体积预检在读之前（同 upload_one_path_inner 注释）。
+    {
+        let sz = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        if sz > MAX_UPLOAD_BYTES as u64 {
+            return Err(anyhow!(
+                "file too large: {} ({} bytes, max {} bytes)",
+                name,
+                sz,
+                MAX_UPLOAD_BYTES
+            ));
+        }
+    }
     let raw = std::fs::read(path).map_err(|e| anyhow!("read failed for {}: {}", name, e))?;
     if raw.len() > MAX_UPLOAD_BYTES {
         return Err(anyhow!(
@@ -4302,6 +4351,18 @@ pub async fn update_doc_from_original(app: &AppHandle, id: &str) -> Result<u32> 
 
     // Read + validate the source (same rules as upload — extractable formats
     // are re-extracted to Markdown, text via sniff+decode).
+    // 体积预检在读之前：original 可在导入后增长，batch update 自动触发。
+    {
+        let sz = std::fs::metadata(&source_path).map(|m| m.len()).unwrap_or(0);
+        if sz > MAX_UPLOAD_BYTES as u64 {
+            return Err(anyhow!(
+                "file too large: {} ({} bytes, max {} bytes)",
+                name,
+                sz,
+                MAX_UPLOAD_BYTES
+            ));
+        }
+    }
     let raw = std::fs::read(&source_path).map_err(|e| anyhow!("read failed for {}: {}", name, e))?;
     if raw.len() > MAX_UPLOAD_BYTES {
         return Err(anyhow!(
@@ -4448,6 +4509,19 @@ async fn upload_one_path_inner(
         .unwrap_or_else(|| file_path.to_string());
 
     // Read raw bytes from disk first (content-based validation, not extension).
+    // 体积预检在读之前：original 是外部文件、导入后可任意增长（batch update
+    // 自动触发此路径），先整读后校验会让 GB 级文件 OOM（panic=abort）。
+    {
+        let sz = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+        if sz > MAX_UPLOAD_BYTES as u64 {
+            return Err(anyhow!(
+                "file too large: {} ({} bytes, max {} bytes)",
+                name,
+                sz,
+                MAX_UPLOAD_BYTES
+            ));
+        }
+    }
     let t_read = std::time::Instant::now();
     let raw = std::fs::read(path)
         .map_err(|e| anyhow!("read failed for {}: {}", name, e))?;
@@ -4891,10 +4965,12 @@ fn classify_original(meta: &DocMeta, excluded: &[String]) -> RagUpdateCheck {
     // OR stored md5 != fresh hash). If the source can't be read we treat it as
     // not-changed rather than erroring (the caller already knows original_exists).
     let original_changed = if original_exists && has_md5 {
-        if let Ok(fresh) = md5_of_file(Path::new(original_path.unwrap())) {
-            fresh != meta.md5.as_deref().unwrap_or("")
-        } else {
-            false
+        // 同步全量 md5 在 async 上下文会占住 executor（源在网络盘时整批
+        // IPC 卡顿）——转 blocking 线程。
+        let p = Path::new(original_path.unwrap()).to_path_buf();
+        match tokio::task::block_in_place(|| md5_of_file(&p)) {
+            Ok(fresh) => fresh != meta.md5.as_deref().unwrap_or(""),
+            Err(_) => false,
         }
     } else {
         original_exists && !has_md5
@@ -5346,7 +5422,10 @@ pub async fn update_doc(
             .original_path
             .as_deref()
             .filter(|p| !p.is_empty())
-            .and_then(|p| md5_of_file(Path::new(p)).ok());
+            .and_then(|p| {
+            // 同上：blocking 线程计算，不占 executor。
+            tokio::task::block_in_place(|| md5_of_file(Path::new(p)).ok())
+        });
         meta.md5 = source_md5.or_else(|| Some(compute_md5(ct.as_bytes())));
     }
 
@@ -5658,6 +5737,9 @@ async fn reindex_doc(
         // A failed delete followed by a successful add leaves BOTH old and
         // new chunks in the table — stale text stays searchable (review
         // round 8, 2026-10-04). Fail instead of writing on top.
+        // 快照旧 chunks：add 失败时回滚重插，避免「旧向量已删、新向量未写」
+        // 的静默不可检索态（meta.chunk_count 仍声称已索引，启动对账发现不了）。
+        let old_chunks = rt.db.read_chunks_by_doc(doc_id).await?;
         rt.db.delete_by_doc(doc_id).await?;
         let inputs: Vec<ChunkInput> = chunks
             .iter()
@@ -5673,10 +5755,42 @@ async fn reindex_doc(
                 tags: tags.clone(),
             })
             .collect();
-        rt.db
-            .add_chunks(&inputs)
-            .await
-            .map_err(|e| anyhow!("add_chunks failed for '{}': {}", doc_name, e))?;
+        if let Err(e) = rt.db.add_chunks(&inputs).await {
+            // ChunkRecord 无 tags 列（回滚丢失 tag 维度可接受——重建入口仍在）。
+            let rollback_inputs: Vec<ChunkInput> = old_chunks
+                .iter()
+                .map(|r| ChunkInput {
+                    chunk_id: r.chunk_id.clone(),
+                    doc_id: r.doc_id.clone(),
+                    doc_name: r.doc_name.clone(),
+                    chunk_index: r.chunk_index,
+                    chunk_text: r.chunk_text.clone(),
+                    embedding: &r.embedding,
+                    tags: r.tags.clone(),
+                })
+                .collect();
+            let rollback = rt.db.add_chunks(&rollback_inputs).await;
+            match rollback {
+                Ok(()) => log::warn!("[rag] reindex '{}' add failed, old chunks restored: {e}", doc_name),
+                Err(re) => {
+                    // 回滚也失败：清掉残留向量并把 meta.chunk_count 置 0，
+                    // 让列表/对账能识别该文档待重建，而不是静默不可检索。
+                    log::error!("[rag] reindex '{}' add failed AND rollback failed ({re}); zeroing doc", doc_name);
+                    let _ = rt.db.delete_by_doc(doc_id).await;
+                    if let Ok(dir) = files_dir(app) {
+                        let path = meta_path_for(&dir, doc_id);
+                        if let Ok(bytes) = std::fs::read(&path) {
+                            if let Ok(mut fresh) = serde_json::from_slice::<DocMeta>(&bytes) {
+                                fresh.chunk_count = 0;
+                                let _g = meta_lock().await.lock().await;
+                                let _ = write_meta_atomic(&path, &fresh);
+                            }
+                        }
+                    }
+                }
+            }
+            return Err(anyhow!("add_chunks failed for '{}': {}", doc_name, e));
+        }
         n_chunks = chunks.len();
     }
     Ok(n_chunks)
@@ -7492,6 +7606,18 @@ pub fn restart_auto_update_timer(app: &AppHandle) {
 /// Search Settings dialog takes effect on the next search.
 pub async fn search(query: String, tags: Vec<String>) -> Result<Vec<RagSearchResult>> {
     let started = std::time::Instant::now();
+    // 查询长度上限：超长查询（MCP 工具面可传几百 KB）经 CJK bigram 展开成
+    // 数十万条 LIKE 子句，关键词通道解析/规划耗时不可控。截断到 8KB。
+    const MAX_QUERY_BYTES: usize = 8 * 1024;
+    let query = if query.len() > MAX_QUERY_BYTES {
+        let mut end = MAX_QUERY_BYTES;
+        while !query.is_char_boundary(end) {
+            end += 1;
+        }
+        query[..end].to_string()
+    } else {
+        query
+    };
     let settings = get_settings().await?;
     let limit = settings.max_results.max(1) as usize;
     let vw = settings.vector_weight.max(0.0).min(1.0);

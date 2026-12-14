@@ -48,7 +48,9 @@ pub async fn stop_http_server(session: State<'_, SessionState>) -> Result<Value,
 /// failure it may have missed (the server starts before the webview registers
 /// its event listener); live updates arrive on the `http://server-status` event.
 #[tauri::command]
-pub async fn get_http_server_status() -> Result<Value, String> {
+pub async fn get_http_server_status(session: State<'_, SessionState>) -> Result<Value, String> {
+    // 与 start/stop 同级：端口/绑定/错误信息属管理面，不向未授权会话暴露。
+    crate::commands::config::require_admin(&session).await?;
     let s = http_server::current_status();
     serde_json::to_value(&s).map_err(|e| e.to_string())
 }

@@ -39,7 +39,22 @@ const CLONE_TIMEOUT_SECS: u64 = 120;
 
 /// Temp root for scan-stage clones: `temp_dir()/mcphub-rag-git/`.
 pub fn temp_root() -> PathBuf {
-    std::env::temp_dir().join("mcphub-rag-git")
+    // 固定名可被同机用户抢占后投毒（克隆内容落入他人目录再被索引）。
+    // 每进程一次性随机子目录（OnceLock 保证 clone→lookup→map 三个调用点
+    // 看到同一根），独占创建失败（极端碰撞）则退回进程名子目录。
+    static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!(
+            "mcphub-rag-git-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => dir,
+            Err(_) => std::env::temp_dir().join(format!("mcphub-rag-git-{}", std::process::id())),
+        }
+    })
+    .clone()
 }
 
 /// Public accessor for the temp dir of a repo hash (the upload command uses
@@ -729,11 +744,17 @@ fn ensure_ssh_wrapper(password: Option<&str>) -> Result<Option<SshWrapper>> {
     }
     let nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default();
     let dir = std::env::temp_dir().join(format!("mcphub-ssh-{}-{}", std::process::id(), nanos));
-    std::fs::create_dir_all(&dir)?;
+    // 独占创建 + 立即 0700：create_dir_all(0755) 与 chmod 之间的窗口内，
+    // 内嵌明文密码的 askpass 脚本所在目录世界可读。
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir(&dir)?;
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(&dir)?;
     }
 
     // Optional askpass helper (password auth). The password is embedded with

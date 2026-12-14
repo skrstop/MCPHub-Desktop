@@ -148,7 +148,6 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           instructions,
           ...ownership,
         });
-        console.log('Group created successfully:', result);
 
         if (!result || !result.success) {
           setError(result?.message || t('groups.createError'));
@@ -168,9 +167,7 @@ export const GroupProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const updateGroup: GroupContextType['updateGroup'] = useCallback(
     async (id, data) => {
       try {
-        console.log('[useGroupData] updateGroup sending:', { id, data });
         const result: ApiResponse<Group> = await apiPut(`/groups/${id}`, data);
-        console.log('[useGroupData] updateGroup result:', result?.data);
         if (!result || !result.success) {
           setError(result?.message || t('groups.updateError'));
           return result;

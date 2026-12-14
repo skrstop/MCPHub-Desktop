@@ -339,12 +339,16 @@ const DynamicForm: React.FC<DynamicFormProps> = ({
           step={schema.type === 'integer' ? '1' : 'any'}
           value={value ?? ''}
           onChange={(e) => {
+            if (e.target.value === '') {
+              onChange('');
+              return;
+            }
             const val =
-              e.target.value === ''
-                ? ''
-                : schema.type === 'integer'
-                  ? parseInt(e.target.value)
-                  : parseFloat(e.target.value);
+              schema.type === 'integer'
+                ? parseInt(e.target.value, 10)
+                : parseFloat(e.target.value);
+            // NaN 直接传播会渲染 "NaN" 且 JSON.stringify 序列化为 null。
+            if (Number.isNaN(val)) return;
             onChange(val);
           }}
           className="w-full border rounded-md px-2 py-1 text-sm border-gray-300 focus:outline-none focus:ring-1 focus:ring-blue-500 form-input"

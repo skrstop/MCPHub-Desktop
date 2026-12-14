@@ -17,6 +17,11 @@ vi.mock('@/contexts/ToastContext', () => ({
   useToast: () => ({ showToast: vi.fn() }),
 }));
 
+// CredentialsSection 读服务器声明的槽位做 key 提示（useServerData → useServerContext）
+vi.mock('@/hooks/useServerData', () => ({
+  useServerData: () => ({ servers: [] }),
+}));
+
 describe('CredentialsSection', () => {
   beforeEach(() => {
     h.invokeMock.mockReset();
@@ -46,7 +51,7 @@ describe('CredentialsSection', () => {
     });
   });
 
-  it('列表渲染掩码值（不出现完整值）', async () => {
+  it('列表明文渲染值（用户要求不脱敏）', async () => {
     h.invokeMock.mockImplementation((cmd: string) => {
       if (cmd === 'list_user_credentials')
         return Promise.resolve([
@@ -55,6 +60,7 @@ describe('CredentialsSection', () => {
             username: 'u',
             serverName: 'srv-a',
             credName: 'API_KEY',
+            value: 'secret-123',
             maskedValue: '****abcd',
             createdAt: '',
             updatedAt: '',
@@ -63,8 +69,8 @@ describe('CredentialsSection', () => {
       return Promise.resolve(null);
     });
     render(<CredentialsSection />);
-    await waitFor(() => expect(screen.getByText('****abcd')).toBeTruthy());
-    expect(screen.queryByText(/secret-123/)).toBeNull();
+    await waitFor(() => expect(screen.getByText('secret-123')).toBeTruthy());
+    expect(screen.queryByText('****abcd')).toBeNull();
   });
 });
 

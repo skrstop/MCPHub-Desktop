@@ -265,7 +265,8 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
     skipAuth: true,
     multiUser: false,
     httpPort: 23333,
-    exposeHttp: true,
+    // 与后端 fail-closed 默认对齐（http_server.rs unwrap_or(false)、DB 列默认 0）
+    exposeHttp: false,
     mcpStrictValidation: false,
   });
 
@@ -388,7 +389,7 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
           skipAuth: routing.skipAuth ?? true,
           multiUser: routing.multiUser ?? false,
           httpPort: data.data.systemConfig.httpPort ?? 23333,
-          exposeHttp: data.data.systemConfig.exposeHttp ?? true,
+          exposeHttp: data.data.systemConfig.exposeHttp ?? false,
           mcpStrictValidation: data.data.systemConfig.mcp?.strictValidation ?? false,
         });
       }
@@ -563,7 +564,11 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
     } catch (error) {
       console.error('Failed to update routing config', { key, value, error });
       setError(error instanceof Error ? error.message : 'Failed to update routing config');
-      showToast(t('errors.failedToUpdateRoutingConfig'));
+      showToast(
+        error instanceof Error && error.message
+          ? error.message
+          : t('errors.failedToUpdateRoutingConfig'),
+      );
       return false;
     } finally {
       setLoading(false);
@@ -813,7 +818,11 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
     } catch (error) {
       console.error('Failed to batch update routing config', { updates, error });
       setError(error instanceof Error ? error.message : 'Failed to update routing config');
-      showToast(t('errors.failedToUpdateRoutingConfig'));
+      showToast(
+        error instanceof Error && error.message
+          ? error.message
+          : t('errors.failedToUpdateRoutingConfig'),
+      );
       return false;
     } finally {
       setLoading(false);
@@ -1140,7 +1149,11 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
       return null;
     } catch (error) {
       console.error('Failed to create bearer key', { error });
-      showToast(t('errors.failedToUpdateRoutingConfig'));
+      showToast(
+        error instanceof Error && error.message
+          ? error.message
+          : t('errors.failedToUpdateRoutingConfig'),
+      );
       return null;
     }
   };
@@ -1160,7 +1173,11 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
       return null;
     } catch (error) {
       console.error('Failed to update bearer key', { id, error });
-      showToast(t('errors.failedToUpdateRoutingConfig'));
+      showToast(
+        error instanceof Error && error.message
+          ? error.message
+          : t('errors.failedToUpdateRoutingConfig'),
+      );
       return null;
     }
   };
@@ -1177,7 +1194,11 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
       return false;
     } catch (error) {
       console.error('Failed to delete bearer key', { id, error });
-      showToast(t('errors.failedToUpdateRoutingConfig'));
+      showToast(
+        error instanceof Error && error.message
+          ? error.message
+          : t('errors.failedToUpdateRoutingConfig'),
+      );
       return false;
     }
   };
@@ -1190,7 +1211,6 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
   // Watch for authentication status changes - refetch settings after login
   useEffect(() => {
     if (auth.isAuthenticated) {
-      console.log('[SettingsContext] User authenticated, triggering settings refresh');
       // When user logs in, trigger a refresh to load settings
       triggerRefresh();
     } else {

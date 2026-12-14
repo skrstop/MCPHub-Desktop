@@ -45,6 +45,17 @@ describe('mapRestToCommand: public config & auth', () => {
 describe('mapRestToCommand: servers', () => {
   it('maps list/add and flattens the nested config', () => {
     expect(mapRestToCommand('GET', '/servers')).toEqual({ command: 'list_servers', args: {} });
+    expect(mapRestToCommand('GET', '/servers/update-states')).toEqual({
+      command: 'list_update_states',
+      args: {},
+    });
+    expect(
+      mapRestToCommand('POST', '/servers/dismiss-update-states', { names: ['a', 'b'] }),
+    ).toEqual({ command: 'dismiss_update_states', args: { names: ['a', 'b'] } });
+    expect(mapRestToCommand('POST', '/servers/dismiss-update-states')).toEqual({
+      command: 'dismiss_update_states',
+      args: { names: [] },
+    });
     expect(
       mapRestToCommand('POST', '/servers', { name: 's', config: { type: 'stdio', command: 'x' } }),
     ).toEqual({ command: 'add_server', args: { config: { name: 's', type: 'stdio', command: 'x' } } });
@@ -855,6 +866,23 @@ describe('mapRestToCommand: skills', () => {
     expect(mapRestToCommand('PATCH', '/skills/s1')).toEqual({
       command: '__stub__',
       args: { __response: { success: false, message: 'Not found' } },
+    });
+  });
+
+  it('maps detail/share-candidates/files routes (order-sensitive before :id catch-all)', () => {
+    // skill_detail 必须先于 GET /skills/:id 兜底命中，否则 detail 被当成
+    // get_skill { id: 'detail' }——分支顺序回归由本断言钉住。
+    expect(mapRestToCommand('GET', '/skills/detail?source=o%2Fr&skillId=s')).toEqual({
+      command: 'skill_detail',
+      args: { source: 'o/r', skillId: 's' },
+    });
+    expect(mapRestToCommand('GET', '/skills/s1/share-candidates')).toEqual({
+      command: 'get_skill_share_candidates',
+      args: { id: 's1' },
+    });
+    expect(mapRestToCommand('GET', '/skills/s1/files')).toEqual({
+      command: 'list_skill_files',
+      args: { id: 's1' },
     });
   });
 });

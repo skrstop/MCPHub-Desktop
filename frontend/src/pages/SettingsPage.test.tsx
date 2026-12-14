@@ -6,6 +6,23 @@ import { render, screen, fireEvent, act, cleanup } from '@testing-library/react'
 import React from 'react';
 
 import SettingsPage from './SettingsPage';
+import { ThemeProvider } from '@/contexts/ThemeContext';
+
+// jsdom lacks matchMedia（ThemeProvider 的系统主题监听需要）
+window.matchMedia =
+  window.matchMedia ||
+  ((query: string) =>
+    ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      dispatchEvent: () => false,
+    }) as unknown as MediaQueryList);
+
 import { authState, setupTauriEnv, emptyTKeys } from '@/test/settingsTestSetup';
 
 // ---------------------------------------------------------------------------
@@ -26,7 +43,9 @@ const h = vi.hoisted(() => {
     serversHolder: { value: [] as unknown[] },
     groupsHolder: { value: [] as unknown[] },
     ToolPolicyPanel: sectionStub(),
-    ModelVectorSettings: sectionStub(),
+    LocalModelSettingsSection: sectionStub(),
+    VectorModelSection: sectionStub(),
+    DecisionModelSection: sectionStub(),
     BearerKeysSection: sectionStub(),
     SmartRoutingSection: sectionStub(),
     ToolResultCompressionSection: sectionStub(),
@@ -104,7 +123,7 @@ vi.mock('@/services/groupService', () => ({
 }));
 
 vi.mock('@/contexts/ServerContext', () => ({
-  useServerContext: () => ({ allServers: h.serversHolder.value }),
+  useServerContext: () => ({ allServers: h.serversHolder.value, refreshIfNeeded: () => undefined }),
 }));
 
 vi.mock('@/hooks/useGroupData', () => ({
@@ -119,7 +138,9 @@ vi.mock('@/components/ToolPolicyPanel', () => ({
   default: (props: unknown) => (h.ToolPolicyPanel(props), null),
 }));
 vi.mock('@/components/ModelVectorSettings', () => ({
-  default: (props: unknown) => (h.ModelVectorSettings(props), null),
+  LocalModelSettingsSection: (props: unknown) => (h.LocalModelSettingsSection(props), null),
+  VectorModelSection: (props: unknown) => (h.VectorModelSection(props), null),
+  DecisionModelSection: (props: unknown) => (h.DecisionModelSection(props), null),
 }));
 vi.mock('@/components/settings/BearerKeysSection', () => ({
   default: (props: unknown) => (h.BearerKeysSection(props), null),
@@ -162,16 +183,28 @@ vi.mock('@/components/settings/DataCleanupSection', () => ({
 let currentRender: ReturnType<typeof render> | null = null;
 
 const renderPage = () => {
-  currentRender = render(<SettingsPage />);
+  currentRender = render(
+    <ThemeProvider>
+      <SettingsPage />
+    </ThemeProvider>,
+  );
   return currentRender;
 };
 
 const rerenderPage = () => {
-  currentRender?.rerender(<SettingsPage />);
+  currentRender?.rerender(
+    <ThemeProvider>
+      <SettingsPage />
+    </ThemeProvider>,
+  );
 };
 
 const lastProps = (stub: { mock: { calls: unknown[][] } }) =>
   stub.mock.calls[stub.mock.calls.length - 1][0] as Record<string, unknown>;
+
+const openGroup = (titleKey: string) => {
+  fireEvent.click(screen.getByText(titleKey));
+};
 
 const setSearch = (value: string) => {
   fireEvent.change(screen.getByRole('searchbox'), { target: { value } });
@@ -212,29 +245,43 @@ beforeEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('SettingsPage', () => {
-  it('web + admin：渲染搜索框与全部分区，不渲染 ModelVectorSettings', () => {
+  it('web + admin：按分组渲染分区，不渲染模型分区', () => {
     renderPage();
     expect(screen.getByRole('searchbox')).toBeTruthy();
-    expect(h.ToolPolicyPanel).toHaveBeenCalled();
-    expect(h.BearerKeysSection).toHaveBeenCalled();
-    expect(h.SmartRoutingSection).toHaveBeenCalled();
+    // 默认展开「常规与外观」
     expect(h.ToolResultCompressionSection).toHaveBeenCalled();
-    expect(h.OAuthServerSection).toHaveBeenCalled();
-    expect(h.McpRouterSection).toHaveBeenCalled();
     expect(h.SystemSettingsSection).toHaveBeenCalled();
     expect(h.RouteConfigSection).toHaveBeenCalled();
+    // 访问安全
+    openGroup('settings.groupAccess');
+    expect(h.ToolPolicyPanel).toHaveBeenCalled();
+    expect(h.BearerKeysSection).toHaveBeenCalled();
+    expect(h.OAuthServerSection).toHaveBeenCalled();
+    // 智能路由
+    openGroup('settings.groupRouting');
+    expect(h.SmartRoutingSection).toHaveBeenCalled();
+    // 环境与维护
+    openGroup('settings.groupMaintenance');
+    expect(h.McpRouterSection).toHaveBeenCalled();
     expect(h.InstallConfigSection).toHaveBeenCalled();
-    expect(h.PasswordSection).toHaveBeenCalled();
     expect(h.ExportConfigSection).toHaveBeenCalled();
-    expect(h.ModelVectorSettings).not.toHaveBeenCalled();
+    // 账号与安全
+    openGroup('settings.groupAccount');
+    expect(h.PasswordSection).toHaveBeenCalled();
+    expect(h.LocalModelSettingsSection).not.toHaveBeenCalled();
+    expect(h.VectorModelSection).not.toHaveBeenCalled();
+    expect(h.DecisionModelSection).not.toHaveBeenCalled();
     // 初始未展开
-    expect(lastProps(h.BearerKeysSection).expanded).toBe(false);
+    expect(lastProps(h.PasswordSection).expanded).toBe(false);
   });
 
-  it('isTauri 时渲染 ModelVectorSettings', () => {
+  it('isTauri 时渲染模型分区（本地模型设置/向量模型/决策模型）', () => {
     setupTauriEnv();
     renderPage();
-    expect(h.ModelVectorSettings).toHaveBeenCalled();
+    openGroup('settings.groupModels');
+    expect(h.LocalModelSettingsSection).toHaveBeenCalled();
+    expect(h.VectorModelSection).toHaveBeenCalled();
+    expect(h.DecisionModelSection).toHaveBeenCalled();
   });
 
   it('isAdmin 时拉取 /users（BearerKeysSection 范围筛选用；R23 后 ToolPolicyPanel 不再接收 users）', async () => {
@@ -243,6 +290,7 @@ describe('SettingsPage', () => {
     );
     renderPage();
     await act(async () => {});
+    openGroup('settings.groupAccess');
     expect(h.fetchApiGetMock).toHaveBeenCalledWith('/users');
     expect(lastProps(h.ToolPolicyPanel).users).toBeUndefined();
   });
@@ -251,6 +299,7 @@ describe('SettingsPage', () => {
     h.fetchApiGetMock.mockImplementation(() => Promise.resolve({ success: false, data: [] }));
     renderPage();
     await act(async () => {});
+    openGroup('settings.groupAccess');
     expect(lastProps(h.ToolPolicyPanel).users).toBeUndefined();
   });
 
@@ -258,6 +307,7 @@ describe('SettingsPage', () => {
     h.fetchApiGetMock.mockImplementation(() => Promise.reject(new Error('network')));
     renderPage();
     await act(async () => {});
+    openGroup('settings.groupAccess');
     expect(lastProps(h.ToolPolicyPanel).users).toBeUndefined();
   });
 
@@ -273,6 +323,7 @@ describe('SettingsPage', () => {
       ],
     };
     renderPage();
+    openGroup('settings.groupAccess');
     expect(h.fetchApiGetMock).not.toHaveBeenCalled();
     expect(h.ToolPolicyPanel).not.toHaveBeenCalled();
     expect(h.BearerKeysSection).toHaveBeenCalled();
@@ -327,16 +378,18 @@ describe('SettingsPage', () => {
   it('Tauri 下搜索 web 专属分区（mcprouter）：命中但不可见 → 空态提示', () => {
     setupTauriEnv();
     renderPage();
+    openGroup('settings.groupModels');
     const routerBefore = callCount(h.McpRouterSection);
     setSearch('mcprouter');
     expect(callCount(h.McpRouterSection)).toBe(routerBefore);
     expect(screen.getByRole('status')).toBeTruthy();
-    expect(h.ModelVectorSettings).toHaveBeenCalled();
+    expect(h.VectorModelSection).toHaveBeenCalled();
   });
 
   it('清空搜索恢复用户手动展开状态', () => {
     renderPage();
-    // 手动展开 bearerKeys
+    // 手动展开 bearerKeys（访问安全组）
+    openGroup('settings.groupAccess');
     act(() => (lastProps(h.BearerKeysSection).onToggle as () => void)());
     expect(lastProps(h.BearerKeysSection).expanded).toBe(true);
     // 搜索命中强制展开
@@ -345,7 +398,8 @@ describe('SettingsPage', () => {
     // 清空搜索 → 回到手动展开状态（仍为 true）
     setSearch('');
     expect(lastProps(h.BearerKeysSection).expanded).toBe(true);
-    // 未手动展开过的分区清空后回到 false
+    // 未手动展开过的分区清空后回到 false（常规与外观组）
+    openGroup('settings.groupGeneral');
     expect(lastProps(h.RouteConfigSection).expanded).toBe(false);
   });
 
@@ -365,16 +419,25 @@ describe('SettingsPage', () => {
       act(() => (lastProps(stub).onToggle as () => void)());
       expect(lastProps(stub).expanded).toBe(true);
     };
-    toggleAndCheck(h.ToolPolicyPanel);
-    toggleAndCheck(h.SmartRoutingSection);
+    // 常规与外观
     toggleAndCheck(h.ToolResultCompressionSection);
-    toggleAndCheck(h.OAuthServerSection);
-    toggleAndCheck(h.McpRouterSection);
     toggleAndCheck(h.SystemSettingsSection);
-    toggleAndCheck(h.PasswordSection);
+    // 访问安全
+    openGroup('settings.groupAccess');
+    toggleAndCheck(h.ToolPolicyPanel);
+    toggleAndCheck(h.OAuthServerSection);
+    // 智能路由
+    openGroup('settings.groupRouting');
+    toggleAndCheck(h.SmartRoutingSection);
+    // 环境与维护
+    openGroup('settings.groupMaintenance');
+    toggleAndCheck(h.McpRouterSection);
     toggleAndCheck(h.ExportConfigSection);
     toggleAndCheck(h.InstallConfigSection);
     toggleAndCheck(h.DataCleanupSection);
+    // 账号与安全
+    openGroup('settings.groupAccount');
+    toggleAndCheck(h.PasswordSection);
   });
 
   it('搜索态下命中分区可手动折叠（覆盖强制展开）', () => {
@@ -415,6 +478,7 @@ describe('SettingsPage', () => {
 
     it('exposeHttp 走 updateSystemConfig', async () => {
       renderPage();
+      openGroup('settings.groupAccess');
       await act(async () => {
         await getHandler()('exposeHttp', true);
       });
@@ -424,6 +488,7 @@ describe('SettingsPage', () => {
 
     it('httpPort 走 updateSystemConfig', async () => {
       renderPage();
+      openGroup('settings.groupAccess');
       await act(async () => {
         await getHandler()('httpPort', 1234);
       });
@@ -432,6 +497,7 @@ describe('SettingsPage', () => {
 
     it('mcpStrictValidation 同时写顶层与嵌套 mcp.strictValidation', async () => {
       renderPage();
+      openGroup('settings.groupAccess');
       await act(async () => {
         await getHandler()('mcpStrictValidation', true);
       });
@@ -443,6 +509,7 @@ describe('SettingsPage', () => {
 
     it('普通 routing 键走 updateRoutingConfig', async () => {
       renderPage();
+      openGroup('settings.groupAccess');
       await act(async () => {
         await getHandler()('enableGlobalRoute', true);
       });
@@ -452,6 +519,7 @@ describe('SettingsPage', () => {
 
     it('skipAuth ON：updateRoutingConfig 后 reloadAuth', async () => {
       renderPage();
+      openGroup('settings.groupAccess');
       await act(async () => {
         await getHandler()('skipAuth', true);
       });
@@ -462,6 +530,7 @@ describe('SettingsPage', () => {
 
     it('skipAuth OFF：exitGuestMode 并跳转登录页', async () => {
       renderPage();
+      openGroup('settings.groupAccess');
       await act(async () => {
         await getHandler()('skipAuth', false);
       });
@@ -493,6 +562,7 @@ describe('SettingsPage', () => {
     h.serversHolder.value = [{ name: 's1' }];
     h.groupsHolder.value = [{ name: 'g1' }];
     renderPage();
+    openGroup('settings.groupAccess');
     expect(lastProps(h.BearerKeysSection).availableServers).toEqual([
       { value: 's1', label: 's1' },
     ]);
@@ -506,6 +576,7 @@ describe('SettingsPage', () => {
       Promise.resolve({ items: [{ name: 'g1' }, { name: 'g2' }], total: 2 }),
     );
     renderPage();
+    openGroup('settings.groupAccess');
     const fn = lastProps(h.BearerKeysSection).groupSearchFn as (
       searchKey: string,
       page: number,
@@ -537,6 +608,7 @@ describe('SettingsPage', () => {
         npmRegistry: 'http://n',
       });
       renderPage();
+      openGroup('settings.groupMaintenance');
       expect(getInstallProps().installConfig).toEqual({
         baseUrl: 'http://saved',
         pythonIndexUrl: 'http://p',
@@ -546,6 +618,7 @@ describe('SettingsPage', () => {
 
     it('touched 键保护：远端快照更新不冲掉未保存草稿', () => {
       renderPage();
+      openGroup('settings.groupMaintenance');
       act(() => getInstallProps().onChange('pythonIndexUrl', 'http://draft'));
       // 远端快照变化（新对象引用触发合并 effect）
       setSavedInstallConfig({
@@ -563,6 +636,7 @@ describe('SettingsPage', () => {
 
     it('saveInstallConfig 成功：清除 touched 保护，后续快照可覆盖', async () => {
       renderPage();
+      openGroup('settings.groupMaintenance');
       act(() => getInstallProps().onChange('npmRegistry', 'http://draft-npm'));
       await act(async () => {
         await getInstallProps().onSave('npmRegistry');
@@ -583,6 +657,7 @@ describe('SettingsPage', () => {
     it('saveInstallConfig 失败：保留 touched 保护', async () => {
       h.settingsData.updateInstallConfig.mockResolvedValueOnce(false);
       renderPage();
+      openGroup('settings.groupMaintenance');
       act(() => getInstallProps().onChange('npmRegistry', 'http://draft-npm'));
       await act(async () => {
         await getInstallProps().onSave('npmRegistry');
@@ -608,21 +683,26 @@ describe('SettingsPage 补充分支', () => {
   it('savedInstallConfig 为空时不合并（effect 早退）', () => {
     setSavedInstallConfig(null as unknown as { baseUrl: string; pythonIndexUrl: string; npmRegistry: string });
     renderPage();
+    openGroup('settings.groupMaintenance');
     expect(h.InstallConfigSection).toHaveBeenCalled();
   });
 
   it('web 端搜索命中桌面专属分区：不展示也不算有效命中', () => {
     renderPage();
     setSearch('model');
-    // modelVector 是桌面专属分区：web 端命中但不渲染
-    expect(h.ModelVectorSettings).not.toHaveBeenCalled();
+    // 模型分区是桌面专属：web 端命中但不渲染
+    expect(h.LocalModelSettingsSection).not.toHaveBeenCalled();
+    expect(h.VectorModelSection).not.toHaveBeenCalled();
+    expect(h.DecisionModelSection).not.toHaveBeenCalled();
   });
 
   it('桌面端搜索命中桌面专属分区', () => {
     setupTauriEnv();
     renderPage();
     setSearch('model');
-    expect(h.ModelVectorSettings).toHaveBeenCalled();
+    expect(h.LocalModelSettingsSection).toHaveBeenCalled();
+    expect(h.VectorModelSection).toHaveBeenCalled();
+    expect(h.DecisionModelSection).toHaveBeenCalled();
   });
 
   it('翻译缺失时副标题回退为空字符串', () => {

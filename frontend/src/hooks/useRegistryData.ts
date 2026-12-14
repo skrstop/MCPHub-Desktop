@@ -306,7 +306,6 @@ export const useRegistryData = (options?: UseRegistryDataOptions) => {
   // Search servers by query (client-side filtering on loaded data)
   const searchServers = useCallback(
     async (query: string) => {
-      console.log('Searching registry servers', { query });
       searchQueryRef.current = query;
       setSearchQuery(query);
       setCurrentPage(1);

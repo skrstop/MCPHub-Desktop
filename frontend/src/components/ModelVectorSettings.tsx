@@ -30,6 +30,7 @@ import {
 } from '@/services/decisionService';
 import { decisionStatusKey } from '@/utils/decisionFormat';
 import { apiGet, apiPut } from '@/utils/fetchInterceptor';
+import { emitQueryCacheChange, onQueryCacheChange } from '@/utils/queryCacheSync';
 import type { RagModelInfo, RagStatus } from '@/types';
 import { SectionTitle, SearchText } from '@/components/settings/SearchHighlight';
 
@@ -48,10 +49,23 @@ const MCP_TOOL_LANGUAGES: { value: string; label: string }[] = [
   { value: 'es', label: 'Español' },
 ];
 
-/** 设置页【模型和向量】卡片（桌面端专属）：共享的本地 embedding 模型与向量库
- *  运行时的统一管理入口。RAG 与 Smart Routing 是当前的两个消费方——任一开启
- *  即自动加载模型（全局单实例），全部关闭后释放。 */
-const ModelVectorSettings: React.FC = () => {
+/** 设置页【本地模型】分区（桌面端专属），按 part 拆成三张卡：
+ *  - general（本地模型设置）：MCP 工具语言 + 消费方徽章（SmartRouting/RAG/决策）。
+ *  - vector（向量模型）：embedding 运行状态/模型切换/查询缓存/运行设备。
+ *  - decision（决策模型）：决策运行状态/模型切换/决策设备。
+ *  三张卡共享同一套状态与命令（单一组件实例树按 part 取用所需部分），
+ *  RAG 与 Smart Routing 是向量运行时的两个消费方——任一开启即自动加载
+ *  模型（全局单实例），全部关闭后释放。 */
+export interface MvSectionProps {
+  expanded: boolean;
+  onToggle: () => void;
+}
+
+interface ModelVectorSettingsProps extends MvSectionProps {
+  part: 'general' | 'vector' | 'decision';
+}
+
+const ModelVectorSettings: React.FC<ModelVectorSettingsProps> = ({ part, expanded, onToggle }) => {
   const { t, i18n: i18nInst } = useTranslation();
   // UI 语言主子标签（zh-CN → zh），随写 mcp.uiLanguage 供 "auto" 解析。
   const uiLangPrimary = () => (i18nInst.language || 'en').split('-')[0].toLowerCase();
@@ -76,7 +90,6 @@ const ModelVectorSettings: React.FC = () => {
   // Dialog copy mode: 'switch' (model swap) vs 'reload' (plain re-embed with
   // the current model) — same shared ReindexDialog, different lead/done text.
   const [reindexMode, setReindexMode] = useState<'switch' | 'reload'>('switch');
-  const [sectionOpen, setSectionOpen] = useState(false);
   // MCP 内置工具描述语言（system_config.mcp.toolLanguage，默认 en）。
   const [toolLanguage, setToolLanguage] = useState<string>('en');
   // #1619 查询 embedding 缓存（systemConfig.mv.queryEmbeddingCache，默认关）。
@@ -189,12 +202,21 @@ const ModelVectorSettings: React.FC = () => {
         setQCacheEnabled(enabled);
         setQCacheTtl(ttlSecs);
       }
+      // 与【数据清理】的冗余入口实时联动（同一 mv.queryEmbeddingCache 配置）。
+      emitQueryCacheChange({ enabled, ttlSecs });
     } catch (e) {
       showToast(e instanceof Error ? e.message : String(e), 'error');
     } finally {
       if (mounted.current) setQCacheSaving(false);
     }
   };
+
+  // 与【数据清理】冗余入口的双向联动：对方改动同一配置时同步本卡显示。
+  useEffect(() => onQueryCacheChange((d) => {
+    if (!mounted.current) return;
+    setQCacheEnabled(d.enabled);
+    setQCacheTtl(d.ttlSecs);
+  }), []);
 
   // 设备自定义下拉的点击外部关闭。
   useEffect(() => {
@@ -440,17 +462,32 @@ const ModelVectorSettings: React.FC = () => {
           model: decisionModelLabel,
         });
 
+  const headerTitleKey =
+    part === 'general'
+      ? 'settings.localModelSettings'
+      : part === 'vector'
+        ? 'settings.vectorModelTitle'
+        : 'settings.decisionTitle';
+
   return (
-    <div className="hub-card mb-6 overflow-visible">
+    <div className="hub-card mb-6 overflow-visible" data-section={part}>
       {/* 可折叠头部（与其他设置区一致的交互） */}
       <div
         className="flex justify-between items-center cursor-pointer transition-colors hover:bg-[var(--hub-surface-hover)] py-3 px-5"
-        onClick={() => setSectionOpen((v) => !v)}
+        onClick={onToggle}
       >
         <div className="flex items-center gap-2.5">
-          <Boxes size={15} className="text-[var(--hub-ink-2)]" />
-          <h2 className="font-medium text-[var(--hub-ink)]"><SectionTitle text={t('settings.mvTitle')} /></h2>
-          {/* 消费方徽章移到标题行（原在展开内容首行，收起时不可见） */}
+          {part === 'general' ? (
+            <Boxes size={15} className="text-[var(--hub-ink-2)]" />
+          ) : part === 'vector' ? (
+            <Database size={15} className="text-[var(--hub-ink-2)]" />
+          ) : (
+            <BrainCircuit size={15} className="text-[var(--hub-ink-2)]" />
+          )}
+          <h2 className="font-medium text-[var(--hub-ink)]"><SectionTitle text={t(headerTitleKey)} /></h2>
+          {/* 消费方徽章挂在【向量模型】卡（共享 embedding 运行时的管理入口） */}
+          {part === 'vector' && (
+            <>
           <span
             className="hub-tag"
             title={t('settings.mvSourceSmartRouting')}
@@ -469,21 +506,28 @@ const ModelVectorSettings: React.FC = () => {
           >
             {t('settings.mvSourceRag')}
           </span>
-          <span
-            className="hub-tag"
-            title={t('settings.decisionTitle')}
-            style={decisionEnabled
-              ? { background: 'oklch(0.66 0.15 145 / 0.15)', color: 'var(--hub-ok)', borderColor: 'transparent' }
-              : { opacity: 0.45 }}
-          >
-            <SearchText text={t('settings.decisionTitle')} />
-          </span>
+            </>
+          )}
+          {/* 决策模型卡：标题行直接显示激活态（替代原「决策」徽章） */}
+          {part === 'decision' && (
+            <span
+              className="hub-tag"
+              title={t('settings.decisionTitle')}
+              style={decisionEnabled
+                ? { background: 'oklch(0.66 0.15 145 / 0.15)', color: 'var(--hub-ok)', borderColor: 'transparent' }
+                : { opacity: 0.45 }}
+            >
+              {decisionEnabled ? t('settings.decisionActive') : t('settings.decisionInactive')}
+            </span>
+          )}
         </div>
-        <span className="text-[var(--hub-ink-3)]">{sectionOpen ? '−' : '+'}</span>
+        <span className="text-[var(--hub-ink-3)]">{expanded ? '−' : '+'}</span>
       </div>
 
-      {sectionOpen && (
+      {expanded && (
       <div className="px-5 py-4 border-t space-y-4" style={{ borderColor: 'var(--hub-line-2)' }}>
+        {part === 'general' && (
+          <>
         {/* MCP 工具语言——【本地模型】卡的顶层配置（不属于向量模型、也不属于
             决策模型），置于卡体最上方：内置工具（rag_*、decision_decide、
             smart_route_* 等）的描述语言；默认英文，「跟随界面语言」时由前端同步
@@ -508,9 +552,10 @@ const ModelVectorSettings: React.FC = () => {
             {t('settings.mcpToolLanguageHint')}
           </p>
         </div>
-        {/* 分段线：MCP 工具语言（本地模型级配置）/ 向量模型段 */}
-        <div style={{ borderTop: '1px solid var(--hub-line-2)' }} />
-
+          </>
+        )}
+        {part === 'vector' && (
+          <>
         {/* 运行状态（只读）：单实例共享运行时 + 启用来源徽章 */}
         <div className="flex items-center gap-2 flex-wrap">
           <span className="hub-status" data-state={mvRunning ? 'on' : 'off'}>
@@ -700,12 +745,16 @@ const ModelVectorSettings: React.FC = () => {
           )}
         </div>
 
-        {/* ── 决策模型（独立分段，border-t 与向量模型分区）：仅模型管理——
+          </>
+        )}
+        {part === 'decision' && (
+          <>
+        {/* ── 决策模型（独立分段）：仅模型管理——
             启用开关在决策支持页面标题旁（与 RAG 页同构）。与向量模型完全
             同构（同一套 deploy.json 契约与下载机制），仅模型根目录
             （decision/）与选择键（decision.model）不同；切换模型无需重建
             索引（决策模型无向量库），即时生效。 */}
-        <div className="pt-4 space-y-3 border-t" style={{ borderColor: 'var(--hub-line-2)' }}>
+        <div className="space-y-3">
           {/* 运行状态（决策模型）：与 RAG 运行状态行同构。 */}
           <div className="flex items-center gap-2 flex-wrap">
             <span className="hub-status" data-state={decisionRunning ? 'on' : 'off'}>
@@ -875,9 +924,11 @@ const ModelVectorSettings: React.FC = () => {
             )}
           </div>
         </div>
+          </>
+        )}
       </div>
       )}
-      {reindexConfirmOpen && (
+      {part === 'vector' && reindexConfirmOpen && (
         <ReindexDialog
           open
           mode={reindexMode}
@@ -891,4 +942,13 @@ const ModelVectorSettings: React.FC = () => {
   );
 };
 
-export default ModelVectorSettings;
+/** 设置页「模型」分组的三张卡：同一状态/逻辑按 part 取用各自所需部分。 */
+export const LocalModelSettingsSection: React.FC<MvSectionProps> = (props) => (
+  <ModelVectorSettings part="general" {...props} />
+);
+export const VectorModelSection: React.FC<MvSectionProps> = (props) => (
+  <ModelVectorSettings part="vector" {...props} />
+);
+export const DecisionModelSection: React.FC<MvSectionProps> = (props) => (
+  <ModelVectorSettings part="decision" {...props} />
+);

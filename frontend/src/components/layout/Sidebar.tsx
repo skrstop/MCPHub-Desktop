@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { useSettingsData } from '@/hooks/useSettingsData';
 import { useBranding } from '@/contexts/BrandingContext';
 import { useServerContext } from '@/contexts/ServerContext';
 import { useBuiltinData } from '@/contexts/BuiltinDataContext';
@@ -120,7 +121,11 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed, mobileOpen = false, onClos
   // null on first render, flips to a value after the auth request resolves)
   // → React throws "Rendered more hooks than during the previous render".
   const hasManageUsersPermission = usePermissionCheck(PERMISSIONS.USERS_MANAGE);
-  const userCanManageUsers = !!auth.user?.isAdmin && hasManageUsersPermission;
+  // 多用户体系关闭（含免登录模式的同步关闭）时不提供用户管理入口。
+  const { routingConfig } = useSettingsData();
+  const multiUserActive = !!routingConfig?.multiUser && !routingConfig?.skipAuth;
+  const userCanManageUsers =
+    !!auth.user?.isAdmin && hasManageUsersPermission && multiUserActive;
 
   // 多用户体系：按功能域权限显隐菜单（admin/免登录恒为 rw）。
   // Hooks must be called UNCONDITIONALLY (see comment above).

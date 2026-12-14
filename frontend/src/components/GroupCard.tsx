@@ -1,7 +1,7 @@
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect, useMemo, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Edit3, Trash2, Copy, Check, Link as LinkIcon, FileCode, ChevronDown, Wrench, X, Sparkles, Loader2 } from 'lucide-react';
-import { Group, Server, IGroupServerConfig, GroupCost } from '@/types';
+import { Edit3, Trash2, Copy, Check, Link as LinkIcon, FileCode, ChevronDown, Wrench, X, Sparkles, Loader2, BookOpen, MessageSquare, FileText } from 'lucide-react';
+import { Group, Server, IGroupServerConfig, GroupCost, Skill, BuiltinPrompt, BuiltinResource } from '@/types';
 import DeleteDialog from '@/components/ui/DeleteDialog';
 import CopyClientConfigDialog from '@/components/ui/CopyClientConfigDialog';
 import {
@@ -23,6 +23,10 @@ interface GroupCardProps {
   onEdit?: (group: Group) => void;
   onDelete?: (groupId: string) => void;
   cost?: GroupCost;
+  /** Skills published to this group (already filtered by the caller). */
+  skills?: Skill[];
+  prompts?: BuiltinPrompt[];
+  resources?: BuiltinResource[];
 }
 
 const getServerNames = (servers: string[] | IGroupServerConfig[]): string[] =>
@@ -44,7 +48,92 @@ const getServerDisplayName = (group: Group, serverName: string): string => {
   return config.alias?.trim() || serverName;
 };
 
-const GroupCard = ({ group, servers, onEdit, onDelete, cost }: GroupCardProps) => {
+/**
+ * 动态 SVG 连线（上游 GroupCard GroupRouteLines 镜像）：按节点/端点的实际
+ * 渲染位置绘制虚线路径，随容器尺寸变化（ResizeObserver）重算。
+ */
+function GroupRouteLines({
+  diagram,
+  serverOrder,
+  mcpSourceCounts,
+}: {
+  diagram: RefObject<HTMLDivElement | null>;
+  serverOrder: string;
+  mcpSourceCounts: string;
+}) {
+  const svg = useRef<SVGSVGElement>(null);
+  const [paths, setPaths] = useState({ servers: '', mcp: '' });
+
+  useEffect(() => {
+    const root = diagram.current;
+    const canvas = svg.current;
+    const mcp = root?.querySelector('[data-route-endpoint="mcp"]');
+    const openApi = root?.querySelector('[data-route-endpoint="openapi"]');
+    if (!root || !canvas || !mcp || !openApi) return;
+    const servers = [...root.querySelectorAll('[data-route-source="server"]')];
+    const mcpNodes = [...root.querySelectorAll('[data-route-source="mcp"]')];
+
+    const draw = () => {
+      const { top, width } = canvas.getBoundingClientRect();
+      if (width === 0) return;
+      const center = (node: Element) => {
+        const rect = node.getBoundingClientRect();
+        return rect.top - top + rect.height / 2;
+      };
+      const mcpY = center(mcp);
+      const openApiY = center(openApi);
+      const junctionX = width * 0.55;
+      const serverYs = servers.map(center);
+      const routeYs = [...serverYs, mcpY, openApiY];
+      const mergeX = width - 8;
+      const next = {
+        servers: servers.length
+          ? [
+              ...serverYs.map((y) => `M 0,${y} H ${junctionX}`),
+              `M ${junctionX},${Math.min(...routeYs)} V ${Math.max(...routeYs)}`,
+              `M ${junctionX},${mcpY} H ${width}`,
+              `M ${junctionX},${openApiY} H ${width}`,
+            ].join(' ')
+          : '',
+        mcp: mcpNodes
+          .map((node) => {
+            const y = center(node);
+            return `M 0,${y} H ${junctionX} C ${mergeX},${y} ${junctionX},${mcpY} ${mergeX},${mcpY} H ${width}`;
+          })
+          .join(' '),
+      };
+      setPaths((current) =>
+        current.servers === next.servers && current.mcp === next.mcp ? current : next,
+      );
+    };
+
+    draw();
+    // jsdom（测试环境）没有 ResizeObserver — 退化为只绘制一次。
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(draw);
+    [root, canvas, mcp, openApi, ...servers, ...mcpNodes].forEach((node) => observer.observe(node));
+    return () => observer.disconnect();
+  }, [diagram, serverOrder, mcpSourceCounts]);
+
+  return (
+    <div className="relative self-stretch" aria-hidden="true">
+      <svg
+        ref={svg}
+        className="absolute inset-0 size-full overflow-visible"
+        fill="none"
+        stroke="var(--hub-ink-3)"
+        strokeOpacity="0.65"
+        strokeDasharray="3 3"
+        strokeLinecap="round"
+      >
+        <path d={paths.servers} />
+        <path d={paths.mcp} />
+      </svg>
+    </div>
+  );
+}
+
+const GroupCard = ({ group, servers, onEdit, onDelete, cost, skills, prompts, resources }: GroupCardProps) => {
   const { t } = useTranslation();
   const { showToast } = useToast();
   const { installConfig, nameSeparator, routingConfig } = useSettingsData();
@@ -63,6 +152,35 @@ const GroupCard = ({ group, servers, onEdit, onDelete, cost }: GroupCardProps) =
   const [showCopyDropdown, setShowCopyDropdown] = useState(false);
   const [showTools, setShowTools] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const diagramRef = useRef<HTMLDivElement>(null);
+
+  // 技能投递面（上游 #1587 镜像）：off 时不暴露任何技能；desktop 技能无
+  // 暂停态，可用数即发布到本分组的技能数。
+  const skillsDelivery = group.skillsDelivery ?? 'native';
+  const availableSkills =
+    skills && (skillsDelivery === 'off' ? 0 : skills.length);
+  const linksToMcp = !!availableSkills;
+  // 内置 prompts/resources 的分组归属依赖 groupIds（上游内建发布模型）；
+  // desktop 目录项暂无该字段时计数为 0，节点不渲染。
+  const countGroupBuiltins = (
+    items?: Array<BuiltinPrompt | BuiltinResource>,
+  ) =>
+    items?.filter(
+      (item) =>
+        item.enabled !== false &&
+        Array.isArray((item as { groupIds?: string[] }).groupIds) &&
+        (item as { groupIds?: string[] }).groupIds!.includes(group.id),
+    ).length;
+  const builtinNodes = [
+    { kind: 'prompts', count: countGroupBuiltins(prompts), Icon: MessageSquare },
+    { kind: 'resources', count: countGroupBuiltins(resources), Icon: FileText },
+  ] as const;
+  const mcpSourceCounts = JSON.stringify([
+    availableSkills,
+    ...builtinNodes.map(({ count }) => count),
+  ]);
+  const skillNodeStatus =
+    skillsDelivery === 'off' ? 'groups.skillsDeliveryOff' : undefined;
 
   useEffect(() => {
     const handle = (e: MouseEvent) => {
@@ -261,6 +379,7 @@ const GroupCard = ({ group, servers, onEdit, onDelete, cost }: GroupCardProps) =
 
       {/* Routing diagram */}
       <div
+        ref={diagramRef}
         className="grid flex-1 items-center gap-3 px-4 py-3"
         style={{ gridTemplateColumns: '1.8fr 48px 1fr', minHeight: 180 }}
       >
@@ -274,6 +393,7 @@ const GroupCard = ({ group, servers, onEdit, onDelete, cost }: GroupCardProps) =
               return (
                 <div
                   key={s.name}
+                  data-route-source="server"
                   className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md"
                   style={{
                     background: 'var(--hub-bg-2)',
@@ -307,35 +427,64 @@ const GroupCard = ({ group, servers, onEdit, onDelete, cost }: GroupCardProps) =
               );
             })
           )}
+          {/* 技能节点（上游镜像）：skillsDelivery=off 时显示关闭态。 */}
+          {skills && (
+            <div
+              data-route-source={linksToMcp ? 'mcp' : undefined}
+              className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md"
+              style={{
+                background: 'var(--hub-bg-2)',
+                border: '1px solid var(--hub-line-2)',
+              }}
+            >
+              <BookOpen size={12} style={{ color: 'var(--hub-ink-3)' }} className="flex-shrink-0" />
+              <span className="truncate flex-1" style={{ fontSize: 12.5 }}>
+                {t('skills.title')}
+              </span>
+              <span
+                className="hub-mono flex-shrink-0"
+                style={{ fontSize: 11, color: 'var(--hub-ink-3)' }}
+              >
+                {skillNodeStatus
+                  ? `${skills.length ? `0/${skills.length} · ` : ''}${t(skillNodeStatus)}`
+                  : availableSkills}
+              </span>
+            </div>
+          )}
+          {/* 内置 prompts/resources 节点（上游镜像）：仅在有归属时显示。 */}
+          {builtinNodes.map(
+            ({ kind, count, Icon }) =>
+              !!count && (
+                <div
+                  key={kind}
+                  data-route-source="mcp"
+                  className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md"
+                  style={{
+                    background: 'var(--hub-bg-2)',
+                    border: '1px solid var(--hub-line-2)',
+                  }}
+                >
+                  <Icon size={12} style={{ color: 'var(--hub-ink-3)' }} className="flex-shrink-0" />
+                  <span className="truncate flex-1" style={{ fontSize: 12.5 }}>
+                    {t(`pages.${kind}.title`)}
+                  </span>
+                  <span
+                    className="hub-mono flex-shrink-0"
+                    style={{ fontSize: 11, color: 'var(--hub-ink-3)' }}
+                  >
+                    {count}
+                  </span>
+                </div>
+              ),
+          )}
         </div>
 
         {/* Flow */}
-        <svg width="48" height="80" viewBox="0 0 80 80" className="self-center">
-          {groupServers.length === 0 ? (
-            <path
-              d="M0,40 C30,40 50,40 80,40"
-              stroke="var(--hub-line)"
-              strokeWidth="1"
-              fill="none"
-              strokeDasharray="3 3"
-            />
-          ) : (
-            groupServers.map((_, i) => {
-              const y1 = 12 + (60 / Math.max(groupServers.length, 1)) * (i + 0.5);
-              return (
-                <path
-                  key={i}
-                  d={`M0,${y1} C 30,${y1} 50,40 80,40`}
-                  stroke="var(--hub-line)"
-                  strokeWidth="1"
-                  fill="none"
-                  strokeDasharray="3 3"
-                />
-              );
-            })
-          )}
-          <circle cx="80" cy="40" r="4" fill="var(--hub-ink)" />
-        </svg>
+        <GroupRouteLines
+          diagram={diagramRef}
+          serverOrder={JSON.stringify(groupServers.map(({ name }) => name))}
+          mcpSourceCounts={mcpSourceCounts}
+        />
 
         {/* Endpoint */}
         <div
@@ -349,6 +498,7 @@ const GroupCard = ({ group, servers, onEdit, onDelete, cost }: GroupCardProps) =
             endpoint
           </div>
           <div
+            data-route-endpoint="mcp"
             className="hub-mono break-all"
             style={{ fontSize: 12, color: 'var(--hub-ink-2)', lineHeight: 1.4 }}
           >
@@ -356,27 +506,12 @@ const GroupCard = ({ group, servers, onEdit, onDelete, cost }: GroupCardProps) =
             <b style={{ color: 'var(--hub-ink)', fontWeight: 600 }}>{group.name}</b>
           </div>
           <div
+            data-route-endpoint="openapi"
             className="hub-mono break-all"
             style={{ fontSize: 12, color: 'var(--hub-ink-2)', lineHeight: 1.4 }}
           >
             <span style={{ color: 'var(--hub-ink-3)' }}>/api/</span>
             <b style={{ color: 'var(--hub-ink)', fontWeight: 600 }}>{group.name}</b>
-          </div>
-          <div className="flex gap-1.5 mt-2">
-            <button
-              className="hub-btn sm flex-1 justify-center"
-              onClick={() => doCopy(groupEndpoint)}
-              title={t('common.copyUrl')}
-            >
-              <Copy size={11} /> MCP
-            </button>
-            <button
-              className="hub-btn sm flex-1 justify-center"
-              onClick={() => doCopy(groupOpenApiEndpoint)}
-              title={t('common.copyOpenApiUrl')}
-            >
-              <Copy size={11} /> OpenAPI
-            </button>
           </div>
         </div>
       </div>
@@ -401,6 +536,12 @@ const GroupCard = ({ group, servers, onEdit, onDelete, cost }: GroupCardProps) =
             {t('server.prompts').toLowerCase()} ·{' '}
             <span style={{ color: 'var(--hub-ink-2)' }}>{totalVisibleResources}</span>{' '}
             {t('server.resources').toLowerCase()}
+            {availableSkills !== undefined && (
+              <> ·{' '}
+                <span style={{ color: 'var(--hub-ink-2)' }}>{availableSkills}</span>{' '}
+                {t('groups.skillsCountLabel', { count: availableSkills })}
+              </>
+            )}
             {group.skillsDelivery && group.skillsDelivery !== 'native' && (
               <> ·{' '}
                 <span

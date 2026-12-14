@@ -1,9 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Group, GroupFormData, Server, IGroupServerConfig } from '@/types';
+import { Group, GroupFormData, Server, IGroupServerConfig, Skill } from '@/types';
 import { useGroupData } from '@/hooks/useGroupData';
 import { useServerData } from '@/hooks/useServerData';
 import { useCostData } from '@/hooks/useCostData';
+import { useSkillData } from '@/hooks/useSkillData';
+import { updateGroupSkills } from '@/services/groupService';
 import { ServerToolConfig } from './ServerToolConfig';
 
 interface EditGroupFormProps {
@@ -27,6 +29,83 @@ function sanitizeGroupMembers(
   ) as NonNullable<Group['servers']>;
 }
 
+const DELIVERY_MODES = ['native', 'tools', 'both', 'off'] as const;
+type DeliveryMode = (typeof DELIVERY_MODES)[number];
+
+/// 自定义下拉：每项两行（标题 + 小字描述），选中项的小字显示在 select 下方。
+function DeliveryModeSelect({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (v: DeliveryMode) => void;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [open]);
+
+  const label = (m: DeliveryMode) =>
+    t(`groups.skillsDelivery${m.charAt(0).toUpperCase()}${m.slice(1)}`);
+  const desc = (m: DeliveryMode) => t(`groups.skillsDelivery${m.charAt(0).toUpperCase()}${m.slice(1)}Desc`);
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        id="group-skills-delivery"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="w-full flex items-center justify-between border border-[var(--hub-line)] bg-[var(--hub-surface)] rounded-md px-3 py-2 text-[var(--hub-ink)] focus:outline-none focus:border-[var(--hub-ink-2)]"
+      >
+        <span>{label(value as DeliveryMode)}</span>
+        <svg
+          className={`w-4 h-4 text-[var(--hub-ink-3)] transition-transform ${open ? 'rotate-180' : ''}`}
+          fill="none"
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          strokeWidth="2"
+        >
+          <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+        </svg>
+      </button>
+      {open && (
+        <ul
+          role="listbox"
+          className="absolute z-20 mt-1 w-full border border-[var(--hub-line)] bg-[var(--hub-surface)] rounded-md shadow-lg overflow-hidden"
+        >
+          {DELIVERY_MODES.map((m) => (
+            <li
+              key={m}
+              role="option"
+              aria-selected={m === value}
+              onClick={() => {
+                onChange(m);
+                setOpen(false);
+              }}
+              className={`px-3 py-2 cursor-pointer hover:bg-[var(--hub-bg-2)] ${
+                m === value ? 'bg-[var(--hub-bg-2)]' : ''
+              }`}
+            >
+              <div className="text-sm text-[var(--hub-ink)]">{label(m)}</div>
+              <div className="text-xs text-[var(--hub-ink-3)] mt-0.5">{desc(m)}</div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 const EditGroupForm = ({ group, onEdit, onCancel }: EditGroupFormProps) => {
   const { t } = useTranslation();
   const { updateGroup } = useGroupData();
@@ -35,6 +114,34 @@ const EditGroupForm = ({ group, onEdit, onCancel }: EditGroupFormProps) => {
   const [availableServers, setAvailableServers] = useState<Server[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // 上游 GroupSkillSelection 镜像：技能勾选（发布到本分组）。selection 记录
+  // 与存量 linked 状态的差量；保存时对变更技能逐个调 update_skill_sharing。
+  const { skills: allSkills, triggerRefresh: refreshSkills } = useSkillData();
+  const [skillSelection, setSkillSelection] = useState<Record<string, boolean>>({});
+  const [skillSearch, setSkillSearch] = useState('');
+  const [skillSaveError, setSkillSaveError] = useState<string | null>(null);
+  // group.skills 后端从未填充（Group 模型没有该字段）；关联状态从技能侧
+  // skill.groupIds 反推（上游 GroupSkillSelection 同款语义，id||name 兼容）。
+  const linkedSkillIds = useMemo(
+    () =>
+      new Set(
+        allSkills
+          .filter((s) => (s.groupIds ?? []).some((gid) => gid === group.id || gid === group.name))
+          .map((s) => s.id),
+      ),
+    [allSkills, group.id, group.name],
+  );
+  const skillChanges = useMemo(() => {
+    const add: string[] = [];
+    const remove: string[] = [];
+    for (const skill of allSkills) {
+      const linked = linkedSkillIds.has(skill.id);
+      const selected = skillSelection[skill.id] ?? linked;
+      if (selected !== linked) (selected ? add : remove).push(skill.id);
+    }
+    return { add, remove };
+  }, [allSkills, linkedSkillIds, skillSelection]);
+  const skillsChanged = skillChanges.add.length + skillChanges.remove.length > 0;
 
   // 上游 #1547 同款分段导航（分组表单镜像 #12）：基本/服务器/技能三页签。
   const [section, setSection] = useState<'general' | 'servers' | 'skills'>('general');
@@ -63,6 +170,7 @@ const EditGroupForm = ({ group, onEdit, onCancel }: EditGroupFormProps) => {
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
+    setSkillSaveError(null);
     e.preventDefault();
     setIsSubmitting(true);
     setError(null);
@@ -97,6 +205,22 @@ const EditGroupForm = ({ group, onEdit, onCancel }: EditGroupFormProps) => {
         return;
       }
 
+      // 上游 saveSkills 镜像（PATCH /groups/:id/skills）：一次性提交关联/
+      // 取消——分组管理权限门（非 admin 也能关联可查看的技能，而非技能
+      // 归属门）；失败保持弹窗打开并展示原因，不静默吞错。
+      if (skillsChanged) {
+        try {
+          await updateGroupSkills(group.id, skillChanges.add, skillChanges.remove);
+          // 关联变更写 skills.group_ids——共享技能库（GroupsPage chips /
+          // 下次打开本表单的勾选态数据源）必须同步刷新。
+          refreshSkills();
+        } catch (err) {
+          setSkillSaveError(err instanceof Error ? err.message : String(err));
+          setIsSubmitting(false);
+          return;
+        }
+      }
+
       onEdit();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -106,13 +230,20 @@ const EditGroupForm = ({ group, onEdit, onCancel }: EditGroupFormProps) => {
 
   return (
     <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-      <div className="hub-card shadow-lg max-w-3xl w-full max-h-[90vh] flex flex-col">
+      <div className="hub-card shadow-lg max-w-3xl w-full h-[80vh] flex flex-col">
         <div className="p-6 flex-shrink-0">
           <h2 className="text-xl font-semibold text-[var(--hub-ink)] mb-4">{t('groups.edit')}</h2>
 
           {error && (
             <div className="mb-4 p-3 bg-red-100 text-red-700 rounded-md border border-[var(--hub-line)]">
               {error}
+            </div>
+          )}
+          {/* 技能保存失败必须全局可见：Save 按钮跨页签共享，用户在技能页
+              勾选后切到其他页签保存时，错误只渲染在技能页会完全不可见。 */}
+          {skillSaveError && (
+            <div className="mb-4 p-3 bg-red-100 text-red-700 rounded-md border border-[var(--hub-line)]" role="alert">
+              {skillSaveError}
             </div>
           )}
         </div>
@@ -255,6 +386,7 @@ const EditGroupForm = ({ group, onEdit, onCancel }: EditGroupFormProps) => {
               )}
 
               {section === 'skills' && (
+              <>
               <div>
                 <label
                   className="block text-[var(--hub-ink-2)] text-sm font-bold mb-2"
@@ -262,27 +394,91 @@ const EditGroupForm = ({ group, onEdit, onCancel }: EditGroupFormProps) => {
                 >
                   {t('groups.skillsDelivery')}
                 </label>
-                <select
-                  id="group-skills-delivery"
+                <DeliveryModeSelect
                   value={formData.skillsDelivery ?? 'native'}
-                  onChange={(e) =>
-                    setFormData((prev) => ({
-                      ...prev,
-                      skillsDelivery: e.target.value,
-                    }))
+                  onChange={(v) =>
+                    setFormData((prev) => ({ ...prev, skillsDelivery: v }))
                   }
-                  className="w-full border border-[var(--hub-line)] bg-[var(--hub-surface)] rounded-md px-3 py-2 text-[var(--hub-ink)] focus:outline-none focus:border-[var(--hub-ink-2)]"
-                >
-                  <option value="native">{t('groups.skillsDeliveryNative')}</option>
-                  <option value="tools">{t('groups.skillsDeliveryTools')}</option>
-                  <option value="both">{t('groups.skillsDeliveryBoth')}</option>
-                  <option value="off">{t('groups.skillsDeliveryOff')}</option>
-                </select>
-                <p className="mt-1 text-xs text-[var(--hub-ink-3)]">{t('groups.skillsDeliveryHint')}</p>
+                />
+                <p className="mt-1 text-xs text-[var(--hub-ink-3)] italic">
+                  {t(
+                    formData.skillsDelivery === 'tools'
+                      ? 'groups.skillsDeliveryToolsDesc'
+                      : formData.skillsDelivery === 'both'
+                        ? 'groups.skillsDeliveryBothDesc'
+                        : formData.skillsDelivery === 'off'
+                          ? 'groups.skillsDeliveryOffDesc'
+                          : 'groups.skillsDeliveryNativeDesc',
+                  )}
+                </p>
               </div>
 
-                            )}
-
+              {/* 上游 GroupSkillSelection 镜像：勾选发布到本分组的技能 */}
+              <div>
+                <label className="block text-[var(--hub-ink-2)] text-sm font-bold mb-2">
+                  {t('groups.skillSelection')}
+                </label>
+                {allSkills.length > 0 ? (
+                  <>
+                    <input
+                      type="search"
+                      className="w-full border border-[var(--hub-line)] bg-[var(--hub-surface)] rounded-md px-3 py-2 text-[var(--hub-ink)] focus:outline-none focus:border-[var(--hub-ink-2)] mb-2"
+                      placeholder={t('skills.searchInstalled')}
+                      value={skillSearch}
+                      onChange={(e) => setSkillSearch(e.target.value)}
+                    />
+                    <div className="max-h-56 overflow-y-auto border border-[var(--hub-line)] rounded-md divide-y divide-[var(--hub-line-2)]">
+                      {allSkills
+                        .filter((s) => {
+                          const q = skillSearch.trim().toLowerCase();
+                          return (
+                            !q ||
+                            (s.name ?? '').toLowerCase().includes(q) ||
+                            (s.description ?? '').toLowerCase().includes(q)
+                          );
+                        })
+                        .sort((a, b) => {
+                          const la = linkedSkillIds.has(a.id) ? 0 : 1;
+                          const lb = linkedSkillIds.has(b.id) ? 0 : 1;
+                          return la - lb || (a.name ?? '').localeCompare(b.name ?? '');
+                        })
+                        .map((skill) => {
+                          const linked = linkedSkillIds.has(skill.id);
+                          const checked = skillSelection[skill.id] ?? linked;
+                          return (
+                            <label
+                              key={skill.id}
+                              className="flex items-center gap-2 px-3 py-2 text-[13px] cursor-pointer hover:bg-[var(--hub-surface-hover)]"
+                              style={{ color: 'var(--hub-ink-2)' }}
+                            >
+                              <input
+                                type="checkbox"
+                                className="hub-checkbox"
+                                checked={checked}
+                                onChange={(e) =>
+                                  setSkillSelection((prev) => ({
+                                    ...prev,
+                                    [skill.id]: e.target.checked,
+                                  }))
+                                }
+                              />
+                              <span className="truncate">{skill.name ?? skill.dirName}</span>
+                            </label>
+                          );
+                        })}
+                    </div>
+                    {skillSaveError && (
+                      <p className="mt-1 text-xs" style={{ color: 'var(--hub-err)' }} role="alert">
+                        {skillSaveError}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-xs text-[var(--hub-ink-3)]">{t('skills.empty')}</p>
+                )}
+              </div>
+              </>
+              )}
               {section === 'servers' && (
               <div>
                 <label className="block text-[var(--hub-ink-2)] text-sm font-bold mb-2">

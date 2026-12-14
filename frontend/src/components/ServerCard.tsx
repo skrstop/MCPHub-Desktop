@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useMemo, memo, type CSSProperties, type ReactNode } from 'react';
+import { safeExternalUrl } from '@/utils/externalLink';
 import { useTranslation } from 'react-i18next';
 import {
   ChevronRight,
@@ -20,6 +21,7 @@ import {
   LogOut,
   Link2,
   Loader2,
+  ArrowRight,
   type LucideIcon,
 } from 'lucide-react';
 import { Server, ServerCost } from '@/types';
@@ -42,6 +44,7 @@ import { useNewTools } from '@/hooks/useNewTools';
 import { upstreamToolName } from '@/utils/toolChanges';
 import { canManageServer } from '@/utils/serverPermissions';
 import { getServerTagList } from '@/utils/serverTags';
+import { isPackageManagerCommand } from '@/utils/packageManager';
 import { apiPost } from '@/utils/fetchInterceptor';
 import {
   getServerVisibilityDisplay,
@@ -234,9 +237,9 @@ const ServerCard = ({
   // is allowed. Everything else renders like a custom server.
   const isBuiltin = server.config?.type === 'builtin';
   const canManageServerActions = canManage && !isBuiltin;
-  // Reinstall is only available for stdio servers using npx or uvx
-  const supportsReinstall =
-    server.config?.command === 'npx' || server.config?.command === 'uvx';
+  // Reinstall is only available for stdio servers backed by a package
+  // manager (npx/uvx/bunx — path prefixes and Windows shims tolerated).
+  const supportsReinstall = isPackageManagerCommand(server.config?.command);
   // Upstream OAuth connect state: the Rust list_servers payload carries no
   // oauth status, so fetch it lazily (same pattern as the pins above) —
   // without this the "Disconnect OAuth" menu item is unreachable.
@@ -716,18 +719,21 @@ const ServerCard = ({
   // Optional repository/documentation links (origin #1495). Missing links
   // render nothing at all, so a server without metadata keeps the row height.
   const serverLinks: Array<{ key: string; href: string; label: string; Icon: LucideIcon }> = [];
-  if (server.config?.repositoryUrl) {
+  // 白名单校验失败的 URL 跳过渲染（href="" 会让窗口导航到自身）。
+  const repoHref = safeExternalUrl(server.config?.repositoryUrl);
+  if (server.config?.repositoryUrl && repoHref) {
     serverLinks.push({
       key: 'repository',
-      href: server.config.repositoryUrl,
+      href: repoHref,
       label: t('server.repositoryLink'),
       Icon: Code2,
     });
   }
-  if (server.config?.documentationUrl) {
+  const docHref = safeExternalUrl(server.config?.documentationUrl);
+  if (server.config?.documentationUrl && docHref) {
     serverLinks.push({
       key: 'documentation',
-      href: server.config.documentationUrl,
+      href: docHref,
       label: t('server.documentationLink'),
       Icon: BookOpen,
     });
@@ -799,6 +805,19 @@ const ServerCard = ({
                     v{displayedVersion}
                   </span>
                 ) : null}
+                {hasUpdate && updateInfo?.latest && (
+                  <span
+                    className="flex-shrink-0 text-[10px] tabular-nums flex items-center gap-0.5"
+                    style={{ color: 'var(--hub-accent, #3b82f6)' }}
+                    title={
+                      t('server.updateAvailable', { version: updateInfo.latest }) ||
+                      `Update available: ${updateInfo.latest}`
+                    }
+                  >
+                    <ArrowRight size={9} />
+                    v{updateInfo.latest}
+                  </span>
+                )}
                 {isMcpApp && (
                   <span className="hub-tag accent flex-shrink-0" title={t('server.mcpApp')}>
                     App
@@ -1033,7 +1052,10 @@ const ServerCard = ({
             </div>
           )}
 
-          {/* Context Footprint stat */}
+          {/* Context Footprint stat. Always rendered — the row is a fixed-track
+              grid and a missing item would shift the switch/menu one column
+              left when the server is disabled (no cost data). Hidden placeholder
+              keeps the slot without showing a number. */}
           {cost ? (
             <span
               className={`hub-server-capability-stat hub-mono hub-num ${cost.connected ? '' : 'is-empty'}`}
@@ -1047,7 +1069,16 @@ const ServerCard = ({
                 {cost.connected ? `${formatTokens(cost.exposed)}/${formatTokens(cost.gross)}` : `0/${formatTokens(cost.gross)}`}
               </span>
             </span>
-          ) : null}
+          ) : (
+            <span
+              className="hub-server-capability-stat hub-mono hub-num is-empty"
+              style={{ visibility: 'hidden' }}
+              aria-hidden="true"
+            >
+              <span>Σ</span>
+              <span className="hub-server-capability-value">0/0</span>
+            </span>
+          )}
 
           {/* Toggle switch (hidden for builtin servers - they have no on/off) */}
           {!isBuiltin && (

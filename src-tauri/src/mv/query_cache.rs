@@ -28,6 +28,9 @@ struct Inner {
     /// LRU order: front = least recently used.
     order: Vec<String>,
     in_flight: HashMap<String, Arc<AsyncMutex<()>>>,
+    /// Bumped by `clear()`: an embed that completes after an invalidation
+    /// belongs to the previous model and must not be stored.
+    generation: u64,
 }
 
 static INNER: OnceLock<Mutex<Inner>> = OnceLock::new();
@@ -38,6 +41,7 @@ fn inner() -> &'static Mutex<Inner> {
             entries: HashMap::new(),
             order: Vec::new(),
             in_flight: HashMap::new(),
+            generation: 0,
         })
     })
 }
@@ -97,8 +101,20 @@ where
     let Some(ttl_secs) = config().await else {
         return embed(text.to_string()).await;
     };
-    let key = text.to_string();
+    embed_with_cache(text.to_string(), Duration::from_secs(ttl_secs), embed).await
+}
 
+/// The cached path proper — split out so tests can exercise it without
+/// toggling the global config row (shared across parallel tests).
+async fn embed_with_cache<F, Fut>(
+    key: String,
+    ttl: Duration,
+    embed: F,
+) -> anyhow::Result<Vec<f32>>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<Vec<f32>>>,
+{
     // Fast path: fresh cached vector (Arc clone — no copy).
     {
         let mut g = inner().lock().unwrap_or_else(|p| p.into_inner());
@@ -132,13 +148,27 @@ where
         }
     }
 
-    let vector = embed(key.clone()).await?;
+    let gen = {
+        let g = inner().lock().unwrap_or_else(|p| p.into_inner());
+        g.generation
+    };
+    let result = embed(key.clone()).await;
     {
         let mut g = inner().lock().unwrap_or_else(|p| p.into_inner());
-        store(&mut g, key.clone(), vector.clone(), Duration::from_secs(ttl_secs));
+        // ALWAYS release the in-flight slot. The old early-return-on-error
+        // leaked the entry forever — under persistent embed failures the map
+        // grew without bound (and each leaked mutex pinned a lock).
         g.in_flight.remove(&key);
+        // A clear() landing DURING the embed (model switch / reindex) means
+        // this vector belongs to the PREVIOUS model — storing it would poison
+        // the fresh cache for its whole TTL. Drop it; the next query re-embeds.
+        if let Ok(vector) = &result {
+            if g.generation == gen {
+                store(&mut g, key.clone(), vector.clone(), ttl);
+            }
+        }
     }
-    Ok(vector)
+    result
 }
 
 /// Drop all cached entries (model switch / reindex / settings change).
@@ -147,6 +177,7 @@ pub fn clear() {
     g.entries.clear();
     g.order.clear();
     g.in_flight.clear();
+    g.generation = g.generation.wrapping_add(1);
 }
 
 #[cfg(test)]
@@ -181,6 +212,56 @@ mod tests {
         }
         clear();
         let g = inner().lock().unwrap_or_else(|p| p.into_inner());
-        assert!(g.entries.is_empty());
+        // Per-key: sibling tests share the static cache and may hold entries.
+        assert!(g.entries.get("k").is_none());
+    }
+
+    /// Embed failure must release the in-flight slot: the old early-return
+    /// leaked it forever (unbounded map growth under persistent failures).
+    /// Per-key assertions — the static cache is shared across parallel tests.
+    #[tokio::test]
+    async fn embed_error_releases_in_flight_slot() {
+        let key = "err-key".to_string();
+        let err = embed_with_cache(key.clone(), Duration::from_secs(60), |_t| async {
+            anyhow::bail!("boom")
+        })
+        .await;
+        assert!(err.is_err());
+        let g = inner().lock().unwrap_or_else(|p| p.into_inner());
+        assert!(g.in_flight.get(&key).is_none(), "in_flight slot must be released on error");
+        assert!(g.entries.get(&key).is_none());
+        drop(g);
+        // The slot is reusable: a later successful embed for the same key works.
+        let v = embed_with_cache(key.clone(), Duration::from_secs(60), |_t| async {
+            Ok(vec![3.0])
+        })
+        .await
+        .unwrap();
+        assert_eq!(v, vec![3.0]);
+        clear();
+    }
+
+    /// A clear() during an in-flight embed (model switch / reindex) invalidates
+    /// that vector — it belongs to the old model and must not be stored.
+    #[tokio::test]
+    async fn clear_during_embed_drops_stale_vector() {
+        let key = "clear-race-key".to_string();
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let k = key.clone();
+        let handle = tokio::spawn(embed_with_cache(k, Duration::from_secs(60), move |_t| async move {
+            let _ = rx.await;
+            Ok(vec![1.0])
+        }));
+        // Let the embed start, then invalidate (model switch) mid-flight.
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        clear();
+        tx.send(()).unwrap();
+        let v = handle.await.unwrap().unwrap();
+        assert_eq!(v, vec![1.0]);
+        let g = inner().lock().unwrap_or_else(|p| p.into_inner());
+        assert!(
+            g.entries.get(&key).is_none(),
+            "stale vector must not be stored after clear()"
+        );
     }
 }

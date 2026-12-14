@@ -159,9 +159,14 @@ pub async fn import_skills(session: State<'_, SessionState>, app: AppHandle, ite
     if !principal.is_admin && !user_can_import(&principal.username).await {
         return Err("Skill import is not allowed for this account".to_string());
     }
-    skill_service::import_skills(&app, items, &principal.username)
+    let result = skill_service::import_skills_for_principal(&app, items, &principal.username, Some(&principal))
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string());
+    if result.is_ok() {
+        // 目录缓存（能力宣告）随技能增删刷新
+        crate::services::skill_mcp_tools::refresh_delivery_cache();
+    }
+    result
 }
 
 /// Scan a manually-selected folder for skills (max 2-layer nesting: the folder
@@ -186,6 +191,19 @@ pub async fn export_skills_to_agents(
     method: String,
 ) -> Result<Vec<ExportResultItem>, String> {
     crate::commands::config::require_access(&session, "skills.manage").await?;
+    let principal = skill_principal(&session).await?.ok_or("Not authenticated")?;
+    // 归属守卫：非 admin 不得导出他人 private 技能（会带出技能全文）。
+    if !principal.is_admin {
+        for sid in &skill_ids {
+            let skill = skill_service::get_skill(&app, sid)
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("skill '{sid}' not found"))?;
+            if !crate::services::data_scope::can_edit_skill(&principal, &skill.owner) {
+                return Err("Permission denied: not the skill owner".to_string());
+            }
+        }
+    }
     skill_service::export_to_agents(&app, skill_ids, agent_ids, method)
         .await
         .map_err(|e| e.to_string())
@@ -193,8 +211,19 @@ pub async fn export_skills_to_agents(
 
 /// Uninstall a skill from a single agent (removes the install + export row).
 #[tauri::command]
-pub async fn uninstall_skill(session: State<'_, SessionState>, skill_id: String, agent_id: String) -> Result<bool, String> {
+pub async fn uninstall_skill(session: State<'_, SessionState>, app: AppHandle, skill_id: String, agent_id: String) -> Result<bool, String> {
     crate::commands::config::require_access(&session, "skills.manage").await?;
+    // 归属守卫：同 export（非 admin 仅限本人技能）。
+    let principal = skill_principal(&session).await?.ok_or("Not authenticated")?;
+    if !principal.is_admin {
+        let skill = skill_service::get_skill(&app, &skill_id)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("skill '{skill_id}' not found"))?;
+        if !crate::services::data_scope::can_edit_skill(&principal, &skill.owner) {
+            return Err("Permission denied: not the skill owner".to_string());
+        }
+    }
     skill_service::uninstall_skill(&skill_id, &agent_id)
         .await
         .map_err(|e| e.to_string())
@@ -222,12 +251,19 @@ pub async fn delete_skill(
             return Err("Permission denied: not the skill owner".to_string());
         }
     }
-    skill_service::delete_skill(&app, &id, cleanup_agent_ids)
+    let result = skill_service::delete_skill(&app, &id, cleanup_agent_ids)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string());
+    if result.is_ok() {
+        // 目录缓存（能力宣告）随技能增删刷新
+        crate::services::skill_mcp_tools::refresh_delivery_cache();
+    }
+    result
 }
 
 /// P6: update a skill's visibility/sharing (owner or admin only).
+/// 上游 publishHostedSkill 同步：enabled（暂停/恢复发布）+ global（全局端点，
+/// 仅 admin 可改）。
 #[tauri::command]
 pub async fn update_skill_sharing(
     session: State<'_, SessionState>,
@@ -237,27 +273,83 @@ pub async fn update_skill_sharing(
     shared_with_users: Option<Vec<String>>,
     shared_with_user_groups: Option<Vec<String>>,
     group_ids: Option<Vec<String>>,
-) -> Result<(), String> {
+    enabled: Option<bool>,
+    global: Option<bool>,
+) -> Result<crate::models::skill::Skill, String> {
     crate::commands::config::require_access(&session, "skills.manage").await?;
     let principal = skill_principal(&session).await?.ok_or("Not authenticated")?;
     skill_service::update_skill_sharing(
-        &app,
+        Some(&app),
         &id,
         &principal,
         &visibility,
         shared_with_users,
         shared_with_user_groups,
         group_ids,
+        enabled,
+        global,
     )
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    // 上游 PUT /skills/:id 语义：返回更新后的技能
+    skill_service::get_skill(&app, &id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "skill not found after update".to_string())
+}
+
+/// 技能文件清单（仅路径，不读内容）。
+#[tauri::command]
+pub async fn list_skill_files(
+    session: State<'_, SessionState>,
+    app: AppHandle,
+    id: String,
+) -> Result<Vec<String>, String> {
+    crate::commands::config::require_access(&session, "skills.view").await?;
+    // P6 归属守卫（与 get_skill 同口径）：不可见 = 404 语义，不泄露
+    // 私有技能的存在性与目录结构。
+    let principal = skill_principal(&session).await?.ok_or("Not authenticated")?;
+    let skill = skill_service::get_skill(&app, &id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("skill '{}' not found", id))?;
+    if !crate::services::data_scope::skill_visible(
+        &principal,
+        &skill.owner,
+        &skill.visibility,
+        &skill.shared_with_users,
+        &skill.shared_with_user_groups,
+    ) {
+        return Err(format!("skill '{}' not found", id));
+    }
+    skill_service::list_skill_files(&app, &id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 上游 GET /skills/:id/share-candidates：可共享候选（用户 + 用户组）。
+#[tauri::command]
+pub async fn get_skill_share_candidates(
+    session: State<'_, SessionState>,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    crate::commands::config::require_access(&session, "skills.view").await?;
+    let principal = skill_principal(&session).await?.ok_or("Not authenticated")?;
+    let (users, user_groups) = skill_service::skill_share_candidates(&id, &principal)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "data": users, "userGroups": user_groups }))
 }
 
 /// Reveal a path in the OS file manager (expands ~; errors if missing).
 #[tauri::command]
-pub async fn open_path_in_explorer(session: State<'_, SessionState>, path: String) -> Result<(), String> {
-    // Arbitrary-path open — gated.
+pub async fn open_path_in_explorer(session: State<'_, SessionState>, app: AppHandle, path: String) -> Result<(), String> {
     crate::commands::config::require_access(&session, "skills.manage").await?;
+    // 路径白名单：仅技能库目录与 agent skills 目录可打开（最小权限——
+    // 任意绝对路径打开会让标准权限用户在文件管理器中浏览 ~/.ssh 等）。
+    if !skill_service::is_openable_path(&app, &path).await {
+        return Err("Path is outside the skills library / agent directories".to_string());
+    }
     skill_service::open_path_in_explorer(&path)
         .await
         .map_err(|e| e.to_string())
@@ -297,15 +389,40 @@ pub async fn discover_skills(session: State<'_, SessionState>, query: String) ->
     crate::services::skill_discover::search_catalog(&query).await
 }
 
+/// 技能详情（发现卡片点击）：抓取 skills.sh 详情页，返回摘要 + SKILL.md 正文。
+#[tauri::command]
+pub async fn skill_detail(session: State<'_, SessionState>, source: String, skill_id: String) -> Result<crate::services::skill_discover::SkillDetail, String> {
+    crate::commands::config::require_access(&session, "skills.view").await?;
+    crate::services::skill_discover::skill_detail(&source, &skill_id).await
+}
+
 /// Download a remote skill (GitHub tree URL or skills.sh URL) into a temp dir
 /// and scan it for import. Returns scanned skills the frontend can pass to
 /// import_skills.
 #[tauri::command]
 pub async fn install_remote_skill(session: State<'_, SessionState>, app: AppHandle, url: String) -> Result<Vec<crate::models::skill::ScannedSkill>, String> {
     crate::commands::config::require_access(&session, "skills.manage").await?;
-    let tmp = std::env::temp_dir().join(format!("mcphub-remote-skill-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    let skill_dir = crate::services::skill_discover::download_remote_skill(&url, &tmp).await?;
+    // 共享 /tmp 下不可预测 + 独占创建：pid 命名可被同机用户抢占/symlink
+    // 替换（下载内容落入攻击者目录后被导入 = 技能供应链篡改）。
+    let tmp = std::env::temp_dir().join(format!(
+        "mcphub-remote-skill-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::create_dir(&tmp).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700));
+    }
+    let skill_dir = match crate::services::skill_discover::download_remote_skill(&url, &tmp).await {
+        Ok(d) => d,
+        Err(e) => {
+            // 错误路径不依赖前端 cleanup：立即清掉本次临时目录。
+            let _ = std::fs::remove_dir_all(&tmp);
+            return Err(e);
+        }
+    };
     let scanned = skill_service::scan_folder_for_skills(&app, &skill_dir.to_string_lossy())
         .await
         .map_err(|e| e.to_string());
@@ -317,7 +434,15 @@ pub async fn install_remote_skill(session: State<'_, SessionState>, app: AppHand
 #[tauri::command]
 pub async fn cleanup_remote_skill(session: State<'_, SessionState>) -> Result<(), String> {
     crate::commands::config::require_access(&session, "skills.manage").await?;
-    let tmp = std::env::temp_dir().join(format!("mcphub-remote-skill-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
+    // cleanup 只删本进程命名空间内、UUID 后缀形态的目录（防御性 glob）。
+    let prefix = format!("mcphub-remote-skill-{}-", std::process::id());
+    if let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) {
+        for e in entries.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n.starts_with(&prefix) && n.len() > prefix.len() {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
     Ok(())
 }

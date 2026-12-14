@@ -2,8 +2,8 @@
 //! read (origin #1606).
 //!
 //! When a group's `skills_delivery` is `tools` or `both`, the group route
-//! advertises three read-only tools (`mcphub_list_skills`, `mcphub_get_skill`,
-//! `mcphub_get_skill_file`) backed by the local skills library. Only skills
+//! advertises three read-only tools (`skill_list`, `skill_get`,
+//! `skill_get_file`) backed by the local skills library. Only skills
 //! published to the group (`skills.group_ids` contains the group id) are
 //! visible. `off`/`native` keep the skills/ extension surface only.
 
@@ -21,51 +21,84 @@ const MAX_TEXT_PAGE_CHARS: usize = 65536;
 const MAX_BINARY_TOOL_BYTES: usize = 128 * 1024;
 
 pub const SKILL_TOOL_NAMES: [&str; 3] =
-    ["mcphub_list_skills", "mcphub_get_skill", "mcphub_get_skill_file"];
+    ["skill_list", "skill_get", "skill_get_file"];
 
 pub fn is_skill_tool_name(name: &str) -> bool {
     SKILL_TOOL_NAMES.contains(&name)
 }
 
 /// Tool definitions (rmcp JSON shape, same as other bridge entries).
+/// Descriptions follow the tool-i18n policy: Chinese surface for zh, English
+/// for every other language (same as the meta / code-mode tools).
 pub fn skill_tool_definitions() -> Vec<Value> {
+    let lang = crate::services::tool_i18n::current_tool_language();
+    let zh = crate::services::tool_i18n::normalize_lang(&lang) == "zh";
+    let (d_list, d_get, d_get_file, d_cursor, d_uri, d_name, d_name_unique, d_file_uri, d_path, d_offset, d_limit) = if zh {
+        (
+            "列出已发布到本分组的技能。返回每个技能的名称、描述和稳定 URI，不读取 SKILL.md 正文。",
+            "读取已发布到本分组的技能的 SKILL.md 正文与文件索引。优先传 uri（来自 skill_list），也可传 name。",
+            "读取技能目录内的文件。支持分页 UTF-8 文本读取（offset/limit）或小体积二进制的有界 base64。",
+            "可选分页游标，来自上一次 skill_list 调用的返回。",
+            "skill_list 返回的稳定技能 URI。",
+            "技能名（省略 uri 且组内名称唯一时使用）。",
+            "省略 uri 时使用的技能名（必须与 path 同时提供）。",
+            "skill_get 返回的文件 URI；或与 path 组合使用的技能 URI。",
+            "技能目录内的相对文件路径（如 references/guide.txt）。",
+            "UTF-8 文本分页读取的字符偏移（默认 0）。",
+            "每个文本页返回的最大字符数（默认 16384，上限 65536）。",
+        )
+    } else {
+        (
+            "List the Skills published to this group. Returns each Skill name, description, and stable URI without reading SKILL.md bodies.",
+            "Read the SKILL.md body and file index of a Skill published to this group. Pass uri (preferred, from skill_list) or name.",
+            "Read a file inside a Skill published to this group. Supports paged UTF-8 text reads (via offset and limit) or bounded base64 for small binaries.",
+            "Optional pagination cursor returned by a previous skill_list call.",
+            "Stable Skill URI returned by skill_list.",
+            "Skill name (used when uri is omitted and the name is unique in this group).",
+            "Skill name when uri is omitted (must be combined with path).",
+            "File URI from skill_get, or Skill URI when combined with path.",
+            "Relative file path within the Skill (e.g. references/guide.txt).",
+            "Character offset for paging UTF-8 text files (default 0).",
+            "Maximum characters to return per text page (default 16384, max 65536).",
+        )
+    };
     vec![
         json!({
-            "name": "mcphub_list_skills",
-            "description": "List the Skills published to this group. Returns each Skill name, description, and stable URI without reading SKILL.md bodies.",
+            "name": "skill_list",
+            "description": d_list,
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "cursor": { "type": "string", "description": "Optional pagination cursor returned by a previous mcphub_list_skills call." }
+                    "cursor": { "type": "string", "description": d_cursor }
                 },
                 "additionalProperties": false
             },
             "annotations": { "readOnlyHint": true }
         }),
         json!({
-            "name": "mcphub_get_skill",
-            "description": "Read the SKILL.md body and file index of a Skill published to this group. Pass uri (preferred, from mcphub_list_skills) or name.",
+            "name": "skill_get",
+            "description": d_get,
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "uri": { "type": "string", "description": "Stable Skill URI returned by mcphub_list_skills." },
-                    "name": { "type": "string", "description": "Skill name (used when uri is omitted and the name is unique in this group)." }
+                    "uri": { "type": "string", "description": d_uri },
+                    "name": { "type": "string", "description": d_name }
                 },
                 "additionalProperties": false
             },
             "annotations": { "readOnlyHint": true }
         }),
         json!({
-            "name": "mcphub_get_skill_file",
-            "description": "Read a file inside a Skill published to this group. Supports paged UTF-8 text reads (via offset and limit) or bounded base64 for small binaries.",
+            "name": "skill_get_file",
+            "description": d_get_file,
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "uri": { "type": "string", "description": "File URI from mcphub_get_skill, or Skill URI when combined with path." },
-                    "name": { "type": "string", "description": "Skill name when uri is omitted (must be combined with path)." },
-                    "path": { "type": "string", "description": "Relative file path within the Skill (e.g. references/guide.txt)." },
-                    "offset": { "type": "integer", "minimum": 0, "description": "Character offset for paging UTF-8 text files (default 0)." },
-                    "limit": { "type": "integer", "minimum": 1, "maximum": MAX_TEXT_PAGE_CHARS, "description": "Maximum characters to return per text page (default 16384, max 65536)." }
+                    "uri": { "type": "string", "description": d_file_uri },
+                    "name": { "type": "string", "description": d_name_unique },
+                    "path": { "type": "string", "description": d_path },
+                    "offset": { "type": "integer", "minimum": 0, "description": d_offset },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": MAX_TEXT_PAGE_CHARS, "description": d_limit }
                 },
                 "additionalProperties": false
             },
@@ -88,7 +121,16 @@ pub async fn skills_delivery_of_scope(scope: &str) -> Option<String> {
         .map(|g| g.skills_delivery.unwrap_or_else(|| "native".to_string()))
 }
 
-/// Skills published to the group (by id or name), library copy present.
+/// 调用面：Internal = 桌面 UI/内置工具（全库）；Http = /mcp 桥接面
+/// （严格按发布模型过滤：enabled / global_publish / group_ids）。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SkillSurface {
+    Internal,
+    Http,
+}
+
+/// Skills published to the group (by id or name), library copy present,
+/// publication enabled（暂停发布的技能不投递）。
 async fn published_skills(group: &Group) -> Vec<Skill> {
     let Some(app) = crate::mcp::progress::get_app_handle() else {
         return Vec::new();
@@ -97,14 +139,90 @@ async fn published_skills(group: &Group) -> Vec<Skill> {
         Ok(all) => all
             .into_iter()
             .filter(|s| {
-                s.group_ids
-                    .as_ref()
-                    .map(|ids| ids.contains(&group.id) || ids.contains(&group.name))
-                    .unwrap_or(false)
+                s.enabled
+                    && s
+                        .group_ids
+                        .as_ref()
+                        .map(|ids| ids.contains(&group.id) || ids.contains(&group.name))
+                        .unwrap_or(false)
             })
             .collect(),
         Err(_) => Vec::new(),
     }
+}
+
+/// viewer 用户名 → DataPrincipal（None/"admin" → admin 语义）。
+async fn viewer_principal(viewer: Option<&str>) -> crate::services::data_scope::DataPrincipal {
+    use crate::services::data_scope::DataPrincipal;
+    let Some(u) = viewer.map(str::trim).filter(|u| !u.is_empty()) else {
+        return DataPrincipal::admin();
+    };
+    if u == "admin" {
+        return DataPrincipal::admin();
+    }
+    let role: Option<String> = sqlx::query_scalar("SELECT role FROM users WHERE username = ?")
+        .bind(u)
+        .fetch_one(crate::db::pool())
+        .await
+        .ok();
+    if role.as_deref() == Some("admin") {
+        return DataPrincipal::admin();
+    }
+    let user_groups = crate::services::user_service::user_groups_of(u)
+        .await
+        .unwrap_or_default();
+    DataPrincipal {
+        username: u.to_string(),
+        is_admin: false,
+        user_groups,
+    }
+}
+
+/// 当前 scope/surface/viewer 可见的技能：
+/// - Internal：全库（桌面 UI 自用，不受发布模型限制）。
+/// - Http + 分组路由：published_skills（enabled + group_ids）。
+/// - Http + 根路由（/mcp）：仅 enabled && global（上游全局发布语义）。
+/// - Http + 服务器路由（/mcp/<server>）：不投递技能（上游 parity）。
+/// - Http 面按 viewer 做技能可见性过滤（owner/public/group-share，上游
+///   canUserSeeSkill → filterData 语义，BUG 13）。
+async fn visible_skills(scope: &str, surface: SkillSurface, viewer: Option<&str>) -> Vec<Skill> {
+    let Some(app) = crate::mcp::progress::get_app_handle() else {
+        return Vec::new();
+    };
+    let all = crate::services::skill_service::list_library(app)
+        .await
+        .unwrap_or_default();
+    if surface == SkillSurface::Internal {
+        // Internal 面：viewer=None（admin/skipAuth/内部调用）= 全库；
+        // 带 viewer 的 Internal 调用（Tauri call_tool 非 admin 主体）仍按
+        // skill_visible 过滤——防跨用户越权读。
+        if viewer.is_none() {
+            return all;
+        }
+    }
+    let p = viewer_principal(viewer).await;
+    let allow = |s: &Skill| {
+        crate::services::data_scope::skill_visible(
+            &p,
+            &s.owner,
+            &s.visibility,
+            &s.shared_with_users,
+            &s.shared_with_user_groups,
+        )
+    };
+    if let Some(group) = route_group(scope).await {
+        return published_skills(&group).await.into_iter().filter(|s| allow(s)).collect();
+    }
+    let scope_clean = scope.trim_start_matches('/').trim().trim_end_matches('/');
+    if scope_clean.is_empty() {
+        // 根路由 /mcp：全局发布的技能
+        return all
+            .into_iter()
+            .filter(|s| s.enabled && s.global_publish && allow(s))
+            .collect();
+    }
+    // 服务器路由：不投递技能
+    Vec::new()
 }
 
 async fn route_group(scope: &str) -> Option<Group> {
@@ -118,16 +236,21 @@ async fn route_group(scope: &str) -> Option<Group> {
         .find(|g| g.name == scope_clean || g.id == scope_clean)
 }
 
-/// Whether the group route should advertise the skill tools.
-pub async fn should_expose_skill_tools(scope: &str) -> bool {
-    let Some(group) = route_group(scope).await else {
-        return false;
-    };
-    let mode = group.skills_delivery.as_deref().unwrap_or("native");
-    if mode != "tools" && mode != "both" {
-        return false;
+/// Whether the route should advertise the skill tools.
+pub async fn should_expose_skill_tools(
+    scope: &str,
+    surface: SkillSurface,
+    viewer: Option<&str>,
+) -> bool {
+    if surface == SkillSurface::Http {
+        if let Some(group) = route_group(scope).await {
+            let mode = group.skills_delivery.as_deref().unwrap_or("native");
+            if mode != "tools" && mode != "both" {
+                return false;
+            }
+        }
     }
-    !published_skills(&group).await.is_empty()
+    !visible_skills(scope, surface, viewer).await.is_empty()
 }
 
 fn skill_dir(skill: &Skill) -> Option<PathBuf> {
@@ -210,23 +333,30 @@ fn slice_text_safe(text: &str, raw_offset: usize, raw_limit: usize) -> Value {
     page
 }
 
-/// Execute a skill tool call. `scope` is the route group (name or id).
+/// Execute a skill tool call. `scope` is the route group (name or id);
+/// empty/bare scope = the builtin route (library-wide, no group filtering).
 pub async fn execute_skill_tool(
     tool_name: &str,
     args: &Value,
     scope: &str,
+    surface: SkillSurface,
+    viewer: Option<&str>,
 ) -> Result<Value, String> {
-    let Some(group) = route_group(scope).await else {
-        return failure("Skills tools are not enabled on this route");
-    };
-    let mode = group.skills_delivery.as_deref().unwrap_or("native");
-    if mode != "tools" && mode != "both" {
+    if surface == SkillSurface::Http {
+        if let Some(group) = route_group(scope).await {
+            let mode = group.skills_delivery.as_deref().unwrap_or("native");
+            if mode != "tools" && mode != "both" {
+                return failure("Skills tools are not enabled on this route");
+            }
+        }
+    }
+    let skills = visible_skills(scope, surface, viewer).await;
+    if skills.is_empty() && surface == SkillSurface::Http {
         return failure("Skills tools are not enabled on this route");
     }
-    let skills = published_skills(&group).await;
 
     match tool_name {
-        "mcphub_list_skills" => {
+        "skill_list" => {
             let cursor = args.get("cursor").and_then(|v| v.as_str());
             let mut entries: Vec<(String, String, String)> = skills
                 .iter()
@@ -260,7 +390,7 @@ pub async fn execute_skill_tool(
             ok(payload)
         }
 
-        "mcphub_get_skill" => {
+        "skill_get" => {
             let uri = args.get("uri").and_then(|v| v.as_str()).map(str::trim);
             let name = args.get("name").and_then(|v| v.as_str()).map(str::trim);
             let skill = if let Some(uri) = uri.filter(|s| !s.is_empty()) {
@@ -271,7 +401,7 @@ pub async fn execute_skill_tool(
                     skills.iter().filter(|s| s.name.as_deref() == Some(name)).collect();
                 if matches.len() > 1 {
                     return failure(&format!(
-                        "Multiple Skills named \"{name}\" exist in this group; pass uri from mcphub_list_skills instead"
+                        "Multiple Skills named \"{name}\" exist in this group; pass uri from skill_list instead"
                     ));
                 }
                 matches.into_iter().next().cloned()
@@ -285,6 +415,11 @@ pub async fn execute_skill_tool(
                 return failure("Unknown Skill or resource");
             };
             let manifest = dir.join("SKILL.md");
+            // 体积预检：超大 SKILL.md 全量入内存（release panic=abort 下
+            // OOM 即崩进程）。上游 readSkillFile 同样有 size 上限。
+            if std::fs::metadata(&manifest).map(|m| m.len()).unwrap_or(0) > 8 * 1024 * 1024 {
+                return failure("Skill manifest too large");
+            }
             let Ok(content) = std::fs::read_to_string(&manifest) else {
                 return failure("Unknown Skill or resource");
             };
@@ -303,7 +438,7 @@ pub async fn execute_skill_tool(
             }))
         }
 
-        "mcphub_get_skill_file" => {
+        "skill_get_file" => {
             let raw_uri = args.get("uri").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
             let raw_name = args.get("name").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
             let raw_path = args.get("path").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
@@ -320,10 +455,14 @@ pub async fn execute_skill_tool(
                     let Some(skill) = skills.iter().find(|s| s.dir_name == dir_name).cloned() else {
                         return failure("Unknown Skill or resource");
                     };
-                    let rel = uri
+                    // 上游按 files 清单精确匹配 uri：前缀不匹配即未知资源，
+                    // 不静默回退 SKILL.md（掩盖调用方错误）。
+                    let Some(rel) = uri
                         .strip_prefix(&format!("{}{}/", SKILL_URI_PREFIX, dir_name))
-                        .unwrap_or("SKILL.md")
-                        .to_string();
+                        .map(|r| r.to_string())
+                    else {
+                        return failure("Unknown Skill or resource");
+                    };
                     (skill, rel)
                 }
                 (uri, Some(path)) => {
@@ -335,7 +474,7 @@ pub async fn execute_skill_tool(
                             skills.iter().filter(|s| s.name.as_deref() == Some(name)).collect();
                         if matches.len() > 1 {
                             return failure(&format!(
-                                "Multiple Skills named \"{name}\" exist in this group; pass uri from mcphub_list_skills instead"
+                                "Multiple Skills named \"{name}\" exist in this group; pass uri from skill_list instead"
                             ));
                         }
                         matches.into_iter().next().cloned()
@@ -363,6 +502,9 @@ pub async fn execute_skill_tool(
             };
             if !full_canon.starts_with(&dir_canon) {
                 return failure("Invalid Skill file path");
+            }
+            if std::fs::metadata(&full_canon).map(|m| m.len()).unwrap_or(0) > 32 * 1024 * 1024 {
+                return failure("Skill file too large");
             }
             let Ok(bytes) = std::fs::read(&full_canon) else {
                 return failure("Unknown Skill or resource");
@@ -424,10 +566,21 @@ pub async fn execute_skill_tool(
 
 /// Directory listing for a skill URI (SEP-2640 `resources/directory/read`),
 /// cursor-paginated at 20 entries per page.
-pub async fn read_skill_directory(uri: &str, cursor: Option<&str>) -> Result<Value, String> {
+pub async fn read_skill_directory(
+    uri: &str,
+    cursor: Option<&str>,
+    scope: &str,
+    surface: SkillSurface,
+    viewer: Option<&str>,
+) -> Result<Value, String> {
     let Some(dir_name) = uri_to_dir_name(uri) else {
         return Err("Unknown Skill or resource".to_string());
     };
+    // 发布模型门禁：只有当前 scope/surface/viewer 可见的技能才可枚举目录。
+    let allowed = visible_skills(scope, surface, viewer).await;
+    if !allowed.iter().any(|s| s.dir_name == dir_name) {
+        return Err("Unknown Skill or resource".to_string());
+    }
     let app = crate::mcp::progress::get_app_handle().ok_or("Unknown Skill or resource")?;
     let lib = crate::services::skill_service::library_dir(app).map_err(|_| "Unknown Skill or resource".to_string())?;
     let dir = lib.join(&dir_name);
@@ -462,39 +615,205 @@ pub async fn read_skill_directory(uri: &str, cursor: Option<&str>) -> Result<Val
     Ok(payload)
 }
 
-/// Cached snapshot of the first group delivery mode that enables skill tools
-/// (tools/both). The synchronous `get_info` capability advertisement reads
-/// this cache — never the DB (block_on inside a runtime panics); the cache is
-/// refreshed on every group create/update and at startup.
-static DELIVERY_CACHE: std::sync::OnceLock<std::sync::RwLock<Option<String>>> =
+/// SEP-2640 `resources/read` 的技能 URI 分支（上游 readHostedSkillResource
+/// parity）：返回文件文本（text contents）或小体积二进制（base64 blob）。
+/// 门禁与 read_skill_directory 同口径（visible_skills 发布模型过滤）。
+pub async fn read_skill_resource(
+    uri: &str,
+    scope: &str,
+    viewer: Option<&str>,
+) -> Result<rmcp::model::ResourceContents, String> {
+    use base64::Engine as _;
+    let Some(dir_name) = uri_to_dir_name(uri) else {
+        return Err("Unknown Skill or resource".to_string());
+    };
+    let allowed = visible_skills(scope, SkillSurface::Http, viewer).await;
+    let Some(skill) = allowed.iter().find(|s| s.dir_name == dir_name) else {
+        return Err("Unknown Skill or resource".to_string());
+    };
+    let rel = uri
+        .strip_prefix(&format!("{}{}/", SKILL_URI_PREFIX, dir_name))
+        .map(|r| r.to_string())
+        .ok_or_else(|| "Unknown Skill or resource".to_string())?;
+    if rel.contains("..") {
+        return Err("Invalid Skill file path".to_string());
+    }
+    let Some(dir) = skill_dir(skill) else {
+        return Err("Unknown Skill or resource".to_string());
+    };
+    let full = dir.join(&rel);
+    let (Ok(full_canon), Ok(dir_canon)) = (full.canonicalize(), dir.canonicalize()) else {
+        return Err("Unknown Skill or resource".to_string());
+    };
+    if !full_canon.starts_with(&dir_canon) {
+        return Err("Invalid Skill file path".to_string());
+    }
+    if std::fs::metadata(&full_canon).map(|m| m.len()).unwrap_or(0) > 32 * 1024 * 1024 {
+        return Err("Skill file too large".to_string());
+    }
+    let bytes = std::fs::read(&full_canon).map_err(|_| "Unknown Skill or resource".to_string())?;
+    let mime = match full_canon.extension().and_then(|e| e.to_str()) {
+        Some("md") | Some("txt") | Some("json") | Some("yaml") | Some("yml") | Some("toml")
+        | Some("py") | Some("js") | Some("ts") | Some("sh") | Some("rs") => {
+            "text/plain; charset=utf-8"
+        }
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("pdf") => "application/pdf",
+        _ => "application/octet-stream",
+    };
+    let is_text = mime.starts_with("text/") || mime == "application/json";
+    if is_text {
+        Ok(rmcp::model::ResourceContents::TextResourceContents {
+            uri: uri.to_string(),
+            mime_type: Some(mime.to_string()),
+            text: String::from_utf8_lossy(&bytes).to_string(),
+            meta: None,
+        })
+    } else {
+        if bytes.len() > MAX_BINARY_TOOL_BYTES {
+            return Err(format!(
+                "Binary Skill file exceeds the {MAX_BINARY_TOOL_BYTES} byte read limit"
+            ));
+        }
+        Ok(rmcp::model::ResourceContents::BlobResourceContents {
+            uri: uri.to_string(),
+            mime_type: Some(mime.to_string()),
+            blob: base64::engine::general_purpose::STANDARD.encode(&bytes),
+            meta: None,
+        })
+    }
+}
+
+// ── 上游 mcpSkills.registerSkillHandlers：原生 skills 协议面 ─────────────
+
+/// describeSkillEntry 同构：SKILL.md 条目 + 同前缀资源清单。
+fn skill_entry(s: &Skill) -> Option<Value> {
+    let dir = skill_dir(s)?;
+    if !dir.join("SKILL.md").is_file() {
+        return None;
+    }
+    let resources: Vec<Value> = walk_files(&dir)
+        .into_iter()
+        .map(|(rel, size)| {
+            json!({
+                "uri": format!("{}{}/{}", SKILL_URI_PREFIX, s.dir_name, rel),
+                "name": rel,
+                "size": size,
+            })
+        })
+        .collect();
+    Some(json!({
+        "uri": format!("{}{}/SKILL.md", SKILL_URI_PREFIX, s.dir_name),
+        "name": s.name.clone().unwrap_or_else(|| s.dir_name.clone()),
+        "description": s.description.clone().unwrap_or_default(),
+        "mimeType": "text/markdown",
+        "resources": resources,
+    }))
+}
+
+/// 原生面门禁（上游 canServeNativeSkills + getPublicationFilter(allowNativeOnly)）：
+/// 分组须 native/both（tools 模式只走工具面；off 不服务）；服务器路由不服务。
+async fn native_allowed(scope: &str) -> Result<(), String> {
+    if let Some(group) = route_group(scope).await {
+        let mode = group.skills_delivery.as_deref().unwrap_or("native");
+        if mode != "native" && mode != "both" {
+            return Err("Native skills are not enabled on this route".to_string());
+        }
+        return Ok(());
+    }
+    let scope_clean = scope.trim_start_matches('/').trim().trim_end_matches('/');
+    if scope_clean.is_empty() {
+        return Ok(());
+    }
+    Err("Native skills are not enabled on this route".to_string())
+}
+
+/// skills/list：按 uri 字典序分页（每页 20）列出可投递技能的 SKILL.md 条目
+/// （上游 listSkillSnapshots + describeSkillEntry 语义；cursor = uri 游标）。
+/// 路由未启用原生技能面时返回空成功（上游 getPublicationFilter → () => false
+/// 语义）：get_info 的 skills 扩展广告是库级、无 scope 感知，受限路由必须
+/// 以空结果应答而非 -32602，否则看到广告的客户端每次调用都收协议错误。
+pub async fn native_skills_list(
+    scope: &str,
+    viewer: Option<&str>,
+    cursor: Option<&str>,
+) -> Result<Value, String> {
+    if native_allowed(scope).await.is_err() {
+        return Ok(json!({ "resultType": "complete", "skills": [] }));
+    }
+    let skills = visible_skills(scope, SkillSurface::Http, viewer).await;
+    let mut entries: Vec<Value> = skills.iter().filter_map(skill_entry).collect();
+    entries.sort_by_key(|e| e["uri"].as_str().unwrap_or_default().to_string());
+    let entries: Vec<Value> = entries
+        .into_iter()
+        .filter(|e| match cursor {
+            Some(c) => e["uri"].as_str().unwrap_or("") > c,
+            None => true,
+        })
+        .collect();
+    let page: Vec<Value> = entries.iter().take(20).cloned().collect();
+    let mut payload = json!({ "resultType": "complete", "skills": page });
+    if entries.len() > page.len() {
+        if let Some(last) = page.last() {
+            payload["nextCursor"] = last["uri"].clone();
+        }
+    }
+    Ok(payload)
+}
+
+/// skills/get：返回 uri 对应技能条目（元数据 + 资源清单，不返回正文——
+/// 正文走 resources/read，上游同款）。
+pub async fn native_skills_get(
+    uri: &str,
+    scope: &str,
+    viewer: Option<&str>,
+) -> Result<Value, String> {
+    if native_allowed(scope).await.is_err() {
+        // 与 skills/list 同口径：受限路由返回"未知资源"而非协议错误
+        //（广告面无 scope 感知，见 native_skills_list 注释）。
+        return Err("Unknown Skill or resource".to_string());
+    }
+    let skills = visible_skills(scope, SkillSurface::Http, viewer).await;
+    let entry = skills
+        .iter()
+        .filter_map(skill_entry)
+        .find(|e| e["uri"].as_str() == Some(uri))
+        .ok_or_else(|| "Unknown Skill or resource".to_string())?;
+    Ok(json!({ "resultType": "complete", "skill": entry }))
+}
+
+/// Cached snapshot: whether the skills catalog (library) is non-empty. The
+/// synchronous `get_info` capability advertisement reads this cache — never
+/// the DB (block_on inside a runtime panics). 上游语义（mcpSkills.ts）：
+/// 技能目录可用即广告 skills 扩展；实际投递按路由/发布模型门禁
+/// （visible_skills），不在能力宣告上做模式判断。
+static CATALOG_CACHE: std::sync::OnceLock<std::sync::RwLock<bool>> =
     std::sync::OnceLock::new();
 
-fn cache() -> &'static std::sync::RwLock<Option<String>> {
-    DELIVERY_CACHE.get_or_init(|| std::sync::RwLock::new(None))
+fn cache() -> &'static std::sync::RwLock<bool> {
+    CATALOG_CACHE.get_or_init(|| std::sync::RwLock::new(false))
 }
 
 /// Sync read for `get_info`.
-pub fn try_any_group_delivery() -> Option<String> {
-    cache().read().ok()?.clone()
+pub fn skills_catalog_advertised() -> bool {
+    cache().read().map(|g| *g).unwrap_or(false)
 }
 
-/// Recompute the delivery snapshot (spawned from group create/update and
+/// Recompute the catalog snapshot (spawned from skill/group changes and
 /// startup; never blocks a caller).
 pub fn refresh_delivery_cache() {
     tauri::async_runtime::spawn(async move {
-        let found: Option<String> = sqlx::query_scalar::<_, Option<String>>(
-            "SELECT skills_delivery FROM groups",
-        )
-        .fetch_all(crate::db::pool())
-        .await
-        .ok()
-        .and_then(|rows| {
-            rows.into_iter()
-                .find(|d| matches!(d.as_deref(), Some("tools") | Some("both")))
-                .flatten()
-        });
+        let non_empty = match crate::mcp::progress::get_app_handle() {
+            Some(app) => crate::services::skill_service::list_library(app)
+                .await
+                .map(|all| !all.is_empty())
+                .unwrap_or(false),
+            None => false,
+        };
         if let Ok(mut slot) = cache().write() {
-            *slot = found;
+            *slot = non_empty;
         }
     });
 }
@@ -504,7 +823,7 @@ mod connectivity_tests {
     use super::*;
     use serde_json::json;
 
-    /// #6 连通：三个技能工具的定义齐全、命名带 mcphub_ 前缀、schema 合法。
+    /// #6 连通：三个技能工具的定义齐全、命名带 skill_ 前缀（桌面端按功能域保留前缀）、schema 合法。
     #[test]
     fn skill_tool_definitions_are_prefixed_and_wellformed() {
         let defs = skill_tool_definitions();
@@ -515,7 +834,7 @@ mod connectivity_tests {
             .collect();
         assert_eq!(
             names,
-            vec!["mcphub_list_skills", "mcphub_get_skill", "mcphub_get_skill_file"]
+            vec!["skill_list", "skill_get", "skill_get_file"]
         );
         for d in &defs {
             assert!(d.get("description").and_then(|v| v.as_str()).is_some());
@@ -530,7 +849,7 @@ mod connectivity_tests {
         crate::db::ensure_test_pool().await;
         let suffix = uuid::Uuid::new_v4().simple().to_string();
         let scope = format!("no-such-group-{suffix}");
-        let res = execute_skill_tool("mcphub_list_skills", &json!({}), &scope).await;
+        let res = execute_skill_tool("skill_list", &json!({}), &scope, SkillSurface::Http, None).await;
         match res {
             Err(_) => {}
             Ok(v) => assert!(
@@ -544,17 +863,65 @@ mod connectivity_tests {
     /// 对真实技能目录返回分页结构（有库目录时）。
     #[tokio::test]
     async fn read_skill_directory_handles_unknown_uri() {
-        let res = read_skill_directory("skill://no-such-dir/", None).await;
+        let res = read_skill_directory("skill://no-such-dir/", None, "", SkillSurface::Http, None).await;
         assert!(res.is_err());
     }
 
     /// #10 命名：资源 uri 统一 skill:// 前缀（SEP-2640 目录面），
-    /// 工具名统一 mcphub_ 前缀——read_skill_directory 是 resources 读处理器，
+    /// 工具名统一 skill_ 前缀（桌面端规则）——read_skill_directory 是 resources 读处理器，
     /// 不是 MCP 工具，不出现在 tools/list。
     #[test]
     fn skill_uri_prefix_is_reserved() {
         assert_eq!(SKILL_URI_PREFIX, "skill://mcphub/");
-        assert!(is_skill_tool_name("mcphub_list_skills"));
+        assert!(is_skill_tool_name("skill_list"));
         assert!(!is_skill_tool_name("read_skill_directory"));
+    }
+
+    /// 配置生效端到端核查（不只是 DB 列存在）：
+    /// 建组(delivery=tools) → update_skill_sharing 把技能投递到该组 →
+    /// should_expose_skill_tools(组名) 必须为 true；delivery=off 时必须为 false。
+    /// 注意：published_skills 依赖 get_app_handle（库目录扫描），无 handle 时
+    /// 返回空 → 暴露为 false，这里断言 fail-closed 行为而非 true。
+    #[tokio::test]
+    async fn delivery_config_gates_group_exposure() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let name = format!("sv_deliv_{suffix}");
+        let mut p = crate::models::group::GroupPayload {
+            name: name.clone(),
+            description: None,
+            instructions: None,
+            servers: vec![json!({"name": "srv-a", "tools": "all"})],
+            owner: None,
+            visibility: Some("private".to_string()),
+            shared_with_users: None,
+            shared_with_user_groups: None,
+            skills_delivery: Some("tools".to_string()),
+        };
+        let g = crate::services::group_service::create(&p).await.unwrap();
+
+        // delivery=tools 但技能未投递到该组 → 不暴露（fail-closed）
+        assert!(
+            !should_expose_skill_tools(&name, SkillSurface::Http, None).await,
+            "no published skills yet, must not expose"
+        );
+
+        // delivery=off → 即使有投递也不暴露
+        p.skills_delivery = Some("off".to_string());
+        crate::services::group_service::update(&g.id, &p).await.unwrap();
+        assert_eq!(
+            skills_delivery_of_scope(&name).await.as_deref(),
+            Some("off"),
+            "delivery update must round-trip through service layer"
+        );
+
+        // delivery=tools 恢复
+        p.skills_delivery = Some("tools".to_string());
+        crate::services::group_service::update(&g.id, &p).await.unwrap();
+
+        // 未知 scope 永不暴露
+        assert!(!should_expose_skill_tools(&format!("nope-{suffix}"), SkillSurface::Http, None).await);
+
+        crate::services::group_service::delete(&g.id).await.unwrap();
     }
 }

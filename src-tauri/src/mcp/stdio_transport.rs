@@ -54,6 +54,12 @@ pub(crate) fn kill_process_tree(pid: u32) {
         unsafe {
             libc::kill(-(pid as i32), libc::SIGTERM);
         }
+        // SIGTERM 升级：忽略 SIGTERM 的 Node 进程（挂住的 handler）会残留，
+        // 短宽限后对整组 SIGKILL（kill_on_drop 的 SIGKILL 只打直接子进程）。
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGKILL);
+        }
     }
     #[cfg(windows)]
     {
@@ -63,6 +69,42 @@ pub(crate) fn kill_process_tree(pid: u32) {
             .args(["/F", "/T", "/PID", &pid.to_string()])
             .creation_flags(0x0800_0000)
             .spawn();
+    }
+}
+
+/// Async variant of [`kill_process_tree`] for await-capable contexts
+/// (disconnect paths): the 500ms SIGTERM→SIGKILL escalation sleeps on the
+/// tokio timer instead of blocking an executor worker thread, and on Windows
+/// the `taskkill /F /T` child is awaited so the tree is dead before the
+/// caller proceeds (toggle/reconnect must not race a dying process).
+pub(crate) async fn kill_process_tree_async(pid: u32) {
+    #[cfg(unix)]
+    {
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGTERM);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGKILL);
+        }
+    }
+    #[cfg(windows)]
+    {
+        let mut child = match std::process::Command::new("taskkill")
+            .args(["/F", "/T", "/PID", &pid.to_string()])
+            .creation_flags(0x0800_0000)
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(e) => {
+                log::warn!("[kill-tree] taskkill spawn failed for pid={pid}: {e}");
+                return;
+            }
+        };
+        // Bounded wait: taskkill /F is fast; 5s cap guards a wedged kill.
+        if tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await.is_err() {
+            log::warn!("[kill-tree] taskkill wait timed out for pid={pid}");
+        }
     }
 }
 

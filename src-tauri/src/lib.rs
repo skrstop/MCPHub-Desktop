@@ -184,9 +184,7 @@ pub fn run() {
         // (_malloc_fork_child -> pc=0). External links go through the
         // `open_external_url` command (posix_spawn, no fork) + a frontend
         // click interceptor instead.
-        .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         // Autostart: default off — the plugin only registers/unregisters the
@@ -325,6 +323,73 @@ pub fn run() {
             // Start MCP servers and HTTP server in background after DB is ready
             let app_handle2 = app.handle().clone();
             tauri::async_runtime::spawn(async move {
+                // Periodic log cleanup: run every 6 hours, first run after 5
+                // minutes. Spawned FIRST in this startup chain — before the
+                // possibly-slow MCP startup awaits — so a hang/starvation
+                // there can never delay or preclude the cleanup schedule
+                // (the previous placement starved the schedule whenever the
+                // chain above stalled). Each run executes in a child task so
+                // a panicking cleanup is contained and the loop survives.
+                tokio::spawn(async {
+                    // Wait 5 minutes before first cleanup to avoid startup contention
+                    tokio::time::sleep(std::time::Duration::from_secs(5 * 60)).await;
+                    loop {
+                        let run = tokio::spawn(async {
+                            // run_cleanup_with_summary already logs to both stderr and database
+                            let summary = services::log_service::run_cleanup_with_summary().await;
+                            // OAuth provider: drop expired codes/tokens opportunistically.
+                            services::oauth_provider::cleanup_expired().await;
+                            // Decision-support request history: retention days
+                            // configurable via dataCleanup.decisionHistoryRetentionDays
+                            // (Data Cleanup settings; default 15). A failure must be
+                            // visible — a silently dropped prune means rows pile
+                            // up forever with no signal.
+                            let decision_days = crate::services::config_service::get()
+                                .await
+                                .ok()
+                                .and_then(|c| {
+                                    c.get("dataCleanup")
+                                        .and_then(|d| d.get("decisionHistoryRetentionDays"))
+                                        .and_then(|v| v.as_i64())
+                                })
+                                .map(|d| d.clamp(1, 3650))
+                                .unwrap_or(15);
+                            if let Err(e) = services::decision_service::cleanup_history(decision_days).await {
+                                services::app_logger::log_to_db(
+                                    "warn",
+                                    &format!("decision history cleanup failed: {e}"),
+                                );
+                            }
+                            services::log_service::record_cleanup_run("periodic", &summary).await;
+                        });
+                        if let Err(e) = run.await {
+                            // Contained: record honestly and keep looping.
+                            let msg = format!("periodic cleanup task panicked: {e}");
+                            log::warn!("[log_cleanup] {}", msg);
+                            services::app_logger::log_to_db("warn", &format!("[log_cleanup] {}", msg));
+                        }
+                        // Cleanup interval is also configurable
+                        // (dataCleanup.cleanupIntervalHours, Data Cleanup
+                        // settings; default 6h). Re-read each cycle so a
+                        // changed value applies on the next sleep without
+                        // restarting the app; clamped to [1h, 7d].
+                        let interval_hours = crate::services::config_service::get()
+                            .await
+                            .ok()
+                            .and_then(|c| {
+                                c.get("dataCleanup")
+                                    .and_then(|d| d.get("cleanupIntervalHours"))
+                                    .and_then(|v| v.as_i64())
+                            })
+                            .map(|h| h.clamp(1, 168))
+                            .unwrap_or(6);
+                        tokio::time::sleep(std::time::Duration::from_secs(
+                            (interval_hours as u64) * 60 * 60,
+                        ))
+                        .await;
+                    }
+                });
+
                 // Ensure default admin user exists
                 if let Err(e) = services::user_service::ensure_default_admin().await {
                     log::error!("Failed to create default admin user: {}", e);
@@ -356,6 +421,9 @@ pub fn run() {
                 if let Err(e) = services::skill_service::reconcile_pending(&app_handle2).await {
                     log::warn!("[skills] reconcile_pending failed: {}", e);
                 }
+                // 启动即刷新交付缓存：OnceLock 默认 false，若库非空而不刷新，
+                // get_info 在用户做第一次技能操作前永不宣告 skills 扩展。
+                services::skill_mcp_tools::refresh_delivery_cache();
                 if let Err(e) = services::mcp_manager::start_all(&app_handle2).await {
                     log::error!("Failed to start MCP servers: {}", e);
                 }
@@ -423,59 +491,6 @@ pub fn run() {
                         }
                     });
                 }
-
-                // Periodic log cleanup: run every 6 hours, first run after 5 minutes
-                tokio::spawn(async {
-                    // Wait 5 minutes before first cleanup to avoid startup contention
-                    tokio::time::sleep(std::time::Duration::from_secs(5 * 60)).await;
-                    loop {
-                        // run_cleanup_with_summary already logs to both stderr and database
-                        let summary = services::log_service::run_cleanup_with_summary().await;
-                        // OAuth provider: drop expired codes/tokens opportunistically.
-                        services::oauth_provider::cleanup_expired().await;
-                        // Decision-support request history: retention days
-                        // configurable via dataCleanup.decisionHistoryRetentionDays
-                        // (Data Cleanup settings; default 15). A failure must be
-                        // visible — a silently dropped prune means rows pile
-                        // up forever with no signal.
-                        let decision_days = crate::services::config_service::get()
-                            .await
-                            .ok()
-                            .and_then(|c| {
-                                c.get("dataCleanup")
-                                    .and_then(|d| d.get("decisionHistoryRetentionDays"))
-                                    .and_then(|v| v.as_i64())
-                            })
-                            .map(|d| d.clamp(1, 3650))
-                            .unwrap_or(15);
-                        if let Err(e) = services::decision_service::cleanup_history(decision_days).await {
-                            services::app_logger::log_to_db(
-                                "warn",
-                                &format!("decision history cleanup failed: {e}"),
-                            );
-                        }
-                        services::log_service::record_cleanup_run("periodic", &summary).await;
-                        // Cleanup interval is also configurable
-                        // (dataCleanup.cleanupIntervalHours, Data Cleanup
-                        // settings; default 6h). Re-read each cycle so a
-                        // changed value applies on the next sleep without
-                        // restarting the app; clamped to [1h, 7d].
-                        let interval_hours = crate::services::config_service::get()
-                            .await
-                            .ok()
-                            .and_then(|c| {
-                                c.get("dataCleanup")
-                                    .and_then(|d| d.get("cleanupIntervalHours"))
-                                    .and_then(|v| v.as_i64())
-                            })
-                            .map(|h| h.clamp(1, 168))
-                            .unwrap_or(6);
-                        tokio::time::sleep(std::time::Duration::from_secs(
-                            (interval_hours as u64) * 60 * 60,
-                        ))
-                        .await;
-                    }
-                });
             });
 
             // Set up the system tray icon + native app menu (localized,
@@ -526,6 +541,8 @@ pub fn run() {
             commands::servers::reinstall_server,
             commands::servers::check_stdio_updates,
             commands::servers::check_server_update,
+            commands::servers::list_update_states,
+            commands::servers::dismiss_update_states,
             commands::servers::clear_cache,
             // OAuth upstream commands (v1.1.1004)
             commands::oauth::oauth_connect,
@@ -548,6 +565,7 @@ pub fn run() {
             commands::mcpb::upload_mcpb,
             // Group commands
             commands::groups::list_groups,
+            commands::groups::update_group_skills,
             commands::groups::group_tools,
             commands::groups::search_groups,
             commands::groups::add_group,
@@ -662,7 +680,10 @@ pub fn run() {
             commands::skills::import_skills,
             commands::skills::scan_folder_for_skills,
             commands::skills::update_skill_sharing,
+            commands::skills::get_skill_share_candidates,
+            commands::skills::list_skill_files,
             commands::skills::discover_skills,
+            commands::skills::skill_detail,
             commands::skills::install_remote_skill,
             commands::skills::cleanup_remote_skill,
             commands::skills::export_skills_to_agents,

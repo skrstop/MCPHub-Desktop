@@ -27,7 +27,7 @@ export default defineConfig({
     'import.meta.env.PACKAGE_VERSION': JSON.stringify(tauriConf.version),
   },
   build: {
-    sourcemap: true, // Enable source maps for production build
+    sourcemap: false, // Enable source maps for production build
     rollupOptions: {
       output: {
         manualChunks(id) {

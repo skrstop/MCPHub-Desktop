@@ -616,6 +616,30 @@ pub fn schema_note_full_schema_top_n(n: u32, lang: &str) -> String {
     text.replace("{n}", &n.to_string())
 }
 
+/// Code Mode entry-point descriptions (origin #1572). Only Chinese ships a
+/// translated surface; every other language resolves to the English text
+/// (same policy as the meta tools).
+pub fn code_mode_execute_desc(lang: &str) -> &'static str {
+    match normalize_lang(lang) {
+        "zh" => "执行一段 JavaScript 代码片段，可通过 tools.search / tools.call 搜索并调用 MCP 工具，并返回合并后的结果。当需要组合多个工具的结果时，用它替代多次连续的 smart_route_call 往返。",
+        _ => "Execute a JavaScript snippet that can search and call MCP tools via tools.search/tools.call and return a combined result. Use instead of many sequential smart_route_call round-trips when several tool results must be combined.",
+    }
+}
+
+pub fn code_mode_execute_read_desc(lang: &str) -> &'static str {
+    match normalize_lang(lang) {
+        "zh" => "smart_code_execute 的只读变体：脚本只能调用 MCP 注解声明为 readOnlyHint（非破坏性）的工具。任务仅读取数据时优先使用本工具。",
+        _ => "Read-only variant of smart_code_execute: the script may only call tools whose MCP annotations declare readOnlyHint (non-destructive). Prefer this when the task only inspects data.",
+    }
+}
+
+pub fn code_mode_code_param_desc(lang: &str) -> &'static str {
+    match normalize_lang(lang) {
+        "zh" => "JavaScript 源码（async 函数体）。用 `return` 返回结果，用 `await tools.call(toolName, args)` / `tools.search(query, limit?)` 调用 MCP 工具。不可用网络、文件系统或定时器 API。",
+        _ => "JavaScript source (async function body). Use `return` for the result and `await tools.call(toolName, args)` / `tools.search(query, limit?)` to invoke MCP tools. No network, filesystem, or timer APIs are available.",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

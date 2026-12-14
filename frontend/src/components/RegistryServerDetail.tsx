@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import { safeExternalUrl } from '@/utils/externalLink';
 import {
   RegistryServerEntry,
   RegistryPackage,
@@ -131,7 +132,6 @@ const RegistryServerDetail: React.FC<RegistryServerDetailProps> = ({
   // Build initial data for ServerForm
   const getInitialFormData = () => {
     if (!selectedOption || !selectedInstallType) return null;
-    console.log('Building initial form data for:', selectedOption);
 
     if (selectedInstallType === 'package' && 'identifier' in selectedOption) {
       const pkg = selectedOption as RegistryPackage;
@@ -490,7 +490,7 @@ const RegistryServerDetail: React.FC<RegistryServerDetailProps> = ({
         <div className="mb-6">
           <h2 className="text-xl font-semibold text-gray-900 mb-3">{t('registry.website')}</h2>
           <a
-            href={server.websiteUrl}
+            href={safeExternalUrl(server.websiteUrl) ?? undefined}
             target="_blank"
             rel="noopener noreferrer"
             className="text-blue-600 hover:text-blue-800 hover:underline"
@@ -588,7 +588,7 @@ const RegistryServerDetail: React.FC<RegistryServerDetailProps> = ({
                 <div className="mb-2">
                   <span className="font-medium text-gray-700">URL:</span>{' '}
                   <a
-                    href={server.repository.url}
+                    href={safeExternalUrl(server.repository.url) ?? undefined}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-blue-600 hover:text-blue-800 hover:underline break-all"

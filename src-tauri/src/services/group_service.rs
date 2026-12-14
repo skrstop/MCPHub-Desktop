@@ -4,6 +4,41 @@ use serde_json::Value as JsonValue;
 use sqlx::Row;
 use uuid::Uuid;
 
+/// 校验投递方式（上游语义：native/tools/both/off，缺省= native）。
+fn validated_skills_delivery(v: Option<&str>) -> Result<Option<String>> {
+    match v.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(m @ ("native" | "tools" | "both" | "off")) => Ok(Some(m.to_string())),
+        Some(other) => Err(anyhow!("invalid skillsDelivery '{other}'")),
+    }
+}
+
+/// 共享名单归一化（上游 groupAccess 语义）：trim/去重/丢空；仅
+/// visibility='group' 时保留，否则清空。
+fn normalized_shares(list: &Option<Vec<String>>, visibility: &str) -> Result<String> {
+    let mut out: Vec<String> = list
+        .clone()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .collect();
+    if visibility != "group" {
+        out.clear();
+    }
+    out.sort();
+    out.dedup();
+    Ok(serde_json::to_string(&out)?)
+}
+
+fn validated_visibility(v: Option<&str>) -> Result<String> {
+    match v.map(str::trim) {
+        None | Some("") => Ok("private".to_string()),
+        Some(v @ ("private" | "group" | "public")) => Ok(v.to_string()),
+        Some(other) => Err(anyhow!("invalid visibility '{other}'")),
+    }
+}
+
 fn row_to_group(r: &sqlx::sqlite::SqliteRow) -> Result<Group> {
     let servers_str: String = r.try_get("servers")?;
     let servers: Vec<JsonValue> = serde_json::from_str(&servers_str).unwrap_or_default();
@@ -18,7 +53,7 @@ fn row_to_group(r: &sqlx::sqlite::SqliteRow) -> Result<Group> {
         visibility: r
             .try_get::<Option<String>, _>("visibility")
             .unwrap_or(None)
-            .unwrap_or_else(|| "public".to_string()),
+            .unwrap_or_else(|| "private".to_string()),
         shared_with_users: r
             .try_get::<Option<String>, _>("shared_with_users")
             .ok()
@@ -171,11 +206,143 @@ pub async fn find_by_name_or_id(name_or_id: &str) -> Result<Option<Group>> {    
     }
 }
 
+
+/// Origin parity (groupService.ts hasDuplicateExposedServerName +
+/// mergeVisibleServers): reject duplicate exposed names (alias ?? name) and
+/// drop members that reference non-existent servers, instead of letting the
+/// conflict surface later as a tools/list -32603 or a silently empty tool set.
+async fn validate_group_servers(servers: &[serde_json::Value]) -> Result<Vec<serde_json::Value>> {
+    let exposed = |s: &serde_json::Value| -> Option<String> {
+        if let Some(name) = s.as_str() {
+            return Some(name.to_string());
+        }
+        s.as_object().and_then(|o| {
+            o.get("alias")
+                .and_then(|v| v.as_str())
+                .map(|a| a.trim().to_string())
+                .filter(|a| !a.is_empty())
+                .or_else(|| o.get("name").and_then(|v| v.as_str()).map(|n| n.to_string()))
+        })
+    };
+    let mut seen = std::collections::HashSet::new();
+    for e in servers.iter().filter_map(exposed) {
+        if !seen.insert(e) {
+            anyhow::bail!("duplicate exposed server name in group members");
+        }
+    }
+    let existing: std::collections::HashSet<String> = super::server_service::list_all()
+        .await?
+        .into_iter()
+        .map(|srv| srv.name)
+        .collect();
+    // The RAG builtin server is a legitimate group member (rides group
+    // exclusion semantics) but has no servers-table row — never filter it.
+    let builtin = crate::rag::service::BUILTIN_SERVER_NAME;
+    let filtered: Vec<serde_json::Value> = servers
+        .iter()
+        .filter(|s| {
+            let name = s
+                .as_str()
+                .or_else(|| {
+                    s.as_object()
+                        .and_then(|o| o.get("name"))
+                        .and_then(|v| v.as_str())
+                });
+            match name {
+                Some(n) => n == builtin || existing.contains(n),
+                None => false,
+            }
+        })
+        .cloned()
+        .collect();
+    Ok(filtered)
+}
+
+/// Origin parity (groupService.ts mergeVisibleServers): principal-aware
+/// member resolution for group writes. Non-admin owners may only reference
+/// servers visible to them; invisible existing members are preserved on
+/// update (the owner cannot see, and therefore cannot accidentally drop,
+/// members an admin attached). Duplicate exposed names (alias ?? name) are
+/// rejected here rather than surfacing later as tools/list -32603.
+pub async fn merge_servers_for_principal(
+    requested: &[serde_json::Value],
+    existing_members: &[serde_json::Value],
+    principal: &crate::services::data_scope::DataPrincipal,
+) -> Result<Vec<serde_json::Value>> {
+    let member_name = |s: &serde_json::Value| -> Option<String> {
+        s.as_str()
+            .map(|n| n.to_string())
+            .or_else(|| {
+                s.as_object()
+                    .and_then(|o| o.get("name"))
+                    .and_then(|v| v.as_str())
+                    .map(|n| n.to_string())
+            })
+    };
+    let all = super::server_service::list_all().await?;
+    let builtin = crate::rag::service::BUILTIN_SERVER_NAME;
+    let visible = |name: &str| -> bool {
+        name == builtin
+            || all
+                .iter()
+                .filter(|cfg| cfg.name == name)
+                .any(|cfg| crate::services::data_scope::server_visible(principal, cfg))
+    };
+    let exists = |name: &str| -> bool { name == builtin || all.iter().any(|cfg| cfg.name == name) };
+
+    let mut combined: Vec<serde_json::Value> = Vec::new();
+    if !principal.is_admin {
+        // Preserve invisible existing members first (upstream merge order).
+        for m in existing_members {
+            if let Some(n) = member_name(m) {
+                if exists(&n) && !visible(&n) && !combined.contains(m) {
+                    combined.push(m.clone());
+                }
+            }
+        }
+    }
+    for r in requested {
+        if let Some(n) = member_name(r) {
+            if exists(&n) && visible(&n) && !combined.contains(r) {
+                combined.push(r.clone());
+            }
+        }
+    }
+    // Duplicate exposed-name rejection on the merged list.
+    let exposed = |s: &serde_json::Value| -> Option<String> {
+        if let Some(name) = s.as_str() {
+            return Some(name.to_string());
+        }
+        s.as_object().and_then(|o| {
+            o.get("alias")
+                .and_then(|v| v.as_str())
+                .map(|a| a.trim().to_string())
+                .filter(|a| !a.is_empty())
+                .or_else(|| o.get("name").and_then(|v| v.as_str()).map(|n| n.to_string()))
+        })
+    };
+    let mut seen = std::collections::HashSet::new();
+    for e in combined.iter().filter_map(exposed) {
+        if !seen.insert(e) {
+            anyhow::bail!("duplicate exposed server name in group members");
+        }
+    }
+    Ok(combined)
+}
+
 pub async fn create(payload: &GroupPayload) -> Result<Group> {
+    // 名称 trim 后入库：消费端（scope 解析、bearer allowed_groups、$smart）
+    // 全部按 trim 后匹配，存储端不 trim 会造成 scope 不可达与同名歧义。
+    let name = payload.name.trim().to_string();
+    let visibility = validated_visibility(payload.visibility.as_deref())?;
+    let skills_delivery = validated_skills_delivery(payload.skills_delivery.as_deref())?;
+    let swu = normalized_shares(&payload.shared_with_users, &visibility)?;
+    let swg = normalized_shares(&payload.shared_with_user_groups, &visibility)?;
     let id = Uuid::new_v4().to_string();
-    let servers_json = serde_json::to_string(&payload.servers)?;
+    let valid_servers = validate_group_servers(&payload.servers).await?;
+    let servers_json = serde_json::to_string(&valid_servers)?;
     let fts_text = group_fts_text(
-        &payload.name,
+        &name,
         payload.description.as_deref(),
         payload.instructions.as_deref(),
     );
@@ -186,20 +353,20 @@ pub async fn create(payload: &GroupPayload) -> Result<Group> {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
-    .bind(&payload.name)
+    .bind(&name)
     .bind(&payload.description)
     .bind(&payload.instructions)
     .bind(&servers_json)
     .bind(payload.owner.clone().unwrap_or_else(|| "admin".to_string()))
-    .bind(payload.visibility.clone().unwrap_or_else(|| "private".to_string()))
-    .bind(payload.shared_with_users.as_ref().map(serde_json::to_string).transpose()?.as_deref().unwrap_or("[]"))
-    .bind(payload.shared_with_user_groups.as_ref().map(serde_json::to_string).transpose()?.as_deref().unwrap_or("[]"))
-    .bind(payload.skills_delivery.as_deref())
+    .bind(&visibility)
+    .bind(&swu)
+    .bind(&swg)
+    .bind(skills_delivery.as_deref())
     .execute(&mut *tx)
     .await
     .map_err(|e| {
         if e.to_string().contains("UNIQUE constraint failed") {
-            anyhow!("Group name '{}' is already in use", payload.name)
+            anyhow!("Group name '{}' is already in use", name)
         } else {
             e.into()
         }
@@ -227,9 +394,16 @@ pub async fn create(payload: &GroupPayload) -> Result<Group> {
 }
 
 pub async fn update(id: &str, payload: &GroupPayload) -> Result<Group> {
-    let servers_json = serde_json::to_string(&payload.servers)?;
+    // 同 create：trim 后入库，避免 scope 不可达/歧义。
+    let name = payload.name.trim().to_string();
+    let visibility = validated_visibility(payload.visibility.as_deref())?;
+    let skills_delivery = validated_skills_delivery(payload.skills_delivery.as_deref())?;
+    let swu = normalized_shares(&payload.shared_with_users, &visibility)?;
+    let swg = normalized_shares(&payload.shared_with_user_groups, &visibility)?;
+    let valid_servers = validate_group_servers(&payload.servers).await?;
+    let servers_json = serde_json::to_string(&valid_servers)?;
     let fts_text = group_fts_text(
-        &payload.name,
+        &name,
         payload.description.as_deref(),
         payload.instructions.as_deref(),
     );
@@ -247,21 +421,21 @@ pub async fn update(id: &str, payload: &GroupPayload) -> Result<Group> {
     let result = sqlx::query(
         "UPDATE groups SET name=?, description=?, instructions=?, servers=?, owner=?, visibility=?, shared_with_users=?, shared_with_user_groups=?, skills_delivery=? WHERE id=?",
     )
-    .bind(&payload.name)
+    .bind(&name)
     .bind(&payload.description)
     .bind(&payload.instructions)
     .bind(&servers_json)
     .bind(payload.owner.clone().unwrap_or_else(|| "admin".to_string()))
-    .bind(payload.visibility.clone().unwrap_or_else(|| "private".to_string()))
-    .bind(payload.shared_with_users.as_ref().map(serde_json::to_string).transpose()?.as_deref().unwrap_or("[]"))
-    .bind(payload.shared_with_user_groups.as_ref().map(serde_json::to_string).transpose()?.as_deref().unwrap_or("[]"))
-    .bind(payload.skills_delivery.as_deref())
+    .bind(&visibility)
+    .bind(&swu)
+    .bind(&swg)
+    .bind(skills_delivery.as_deref())
     .bind(id)
     .execute(&mut *tx)
     .await
     .map_err(|e| {
         if e.to_string().contains("UNIQUE constraint failed") {
-            anyhow!("Group name '{}' is already in use", payload.name)
+            anyhow!("Group name '{}' is already in use", name)
         } else {
             e.into()
         }
@@ -269,8 +443,12 @@ pub async fn update(id: &str, payload: &GroupPayload) -> Result<Group> {
     if result.rows_affected() == 0 {
         return Err(anyhow!("Group not found"));
     }
-    if let Some(old) = old_name.filter(|o| o != &payload.name) {
-        cascade_bearer_groups_rename_tx(&mut tx, &old, &payload.name).await?;
+    if let Some(old) = old_name.filter(|o| o != &name) {
+        cascade_bearer_groups_rename_tx(&mut tx, &old, &name).await?;
+        // skills.group_ids 允许存分组 NAME（update_skill_sharing/published
+        // 过滤均按 id||name 命中）——改名不迁移则按旧名链接的技能静默停止
+        // 发布到该分组。
+        rewrite_skill_group_links_rename_tx(&mut tx, &old, &name).await?;
     }
     // ref_id=id，改名不影响 ref_id
     crate::services::fts_service::sync_upsert_tx(
@@ -308,8 +486,38 @@ pub async fn delete(id: &str) -> Result<()> {
         .fetch_optional(&mut *tx)
         .await?
         .and_then(|r| r.try_get("name").ok());
-    if let Some(name) = name {
-        cascade_bearer_groups_remove_tx(&mut tx, &name).await?;
+    if let Some(ref name) = name {
+        cascade_bearer_groups_remove_tx(&mut tx, name).await?;
+    }
+    // 级联清理 skills.group_ids 中的本分组（id 与 name 两种形态都清）：
+    // ① name 形态残留会被同名新分组静默继承发布（跨属主数据泄露）；
+    // ② id 形态残留会让 update_skill_sharing 的存在性校验硬失败
+    //（前端回传 group_ids 时报 "group not found"）。
+    let skills: Vec<(String, String)> = sqlx::query("SELECT id, group_ids FROM skills")
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .filter_map(|r| {
+            let id: String = r.try_get("id").ok()?;
+            let raw: String = r.try_get("group_ids").ok()?;
+            Some((id, raw))
+        })
+        .collect();
+    for (skill_id, raw) in skills {
+        let Ok(mut ids) = serde_json::from_str::<Vec<String>>(&raw) else {
+            continue;
+        };
+        let before = ids.len();
+        // id 与 name 两种形态都清
+        ids.retain(|g| g != id && Some(g.as_str()) != name.as_deref());
+        if ids.len() == before {
+            continue;
+        }
+        sqlx::query("UPDATE skills SET group_ids=? WHERE id=?")
+            .bind(serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_string()))
+            .bind(&skill_id)
+            .execute(&mut *tx)
+            .await?;
     }
     sqlx::query("DELETE FROM groups WHERE id=?")
         .bind(id)
@@ -343,12 +551,42 @@ fn group_fts_text(name: &str, description: Option<&str>, instructions: Option<&s
 /// AND `excluded_groups` (#1413: exclude keys reference groups by name too).
 /// Mirrors server_service's allowed_servers cascade. Must run inside the
 /// caller's transaction.
-async fn cascade_bearer_groups_rename_tx(
+/// skills.group_ids 中 name 形态链接的改名迁移（id 形态不受分组改名影响）。
+/// 必须在调用方事务内执行。
+async fn rewrite_skill_group_links_rename_tx(
     tx: &mut sqlx::SqliteConnection,
     old_name: &str,
     new_name: &str,
 ) -> Result<()> {
-    let rows = sqlx::query("SELECT id, allowed_groups, excluded_groups FROM bearer_keys")
+    let rows = sqlx::query("SELECT id, group_ids FROM skills")
+        .fetch_all(&mut *tx)
+        .await?;
+    for row in rows {
+        let skill_id: String = row.try_get("id")?;
+        let raw: String = row.try_get("group_ids")?;
+        let mut ids: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
+        if !ids.iter().any(|g| g == old_name) {
+            continue;
+        }
+        for g in ids.iter_mut() {
+            if g == old_name {
+                *g = new_name.to_string();
+            }
+        }
+        sqlx::query("UPDATE skills SET group_ids=? WHERE id=?")
+            .bind(serde_json::to_string(&ids).unwrap_or_else(|_| "[]".to_string()))
+            .bind(&skill_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
+}
+
+async fn cascade_bearer_groups_rename_tx(
+    tx: &mut sqlx::SqliteConnection,
+    old_name: &str,
+    new_name: &str,
+) -> Result<()> {    let rows = sqlx::query("SELECT id, allowed_groups, excluded_groups FROM bearer_keys")
         .fetch_all(&mut *tx)
         .await?;
     for row in rows {
@@ -534,5 +772,37 @@ mod tests {
 
         crate::services::bearer_key_service::delete(&key.id).await.unwrap();
         crate::services::bearer_key_service::delete(&untouched.id).await.unwrap();
+    }
+
+    /// 配置生效端到端核查：visibility + skills_delivery 经 create/update
+    /// 真实持久化并回读（不只是 DB 列存在——走完整 service 层）。
+    #[tokio::test]
+    async fn visibility_and_delivery_round_trip() {
+        crate::db::ensure_test_pool().await;
+        let name = format!("sv_grp_{}", uuid::Uuid::new_v4().simple());
+        let mut p = payload(&name, None);
+        p.visibility = Some("public".to_string());
+        p.skills_delivery = Some("tools".to_string());
+        let created = create(&p).await.unwrap();
+        assert_eq!(created.visibility, "public", "create visibility lost");
+        assert_eq!(created.skills_delivery.as_deref(), Some("tools"), "create delivery lost");
+
+        // update flips both
+        let mut p2 = payload(&name, None);
+        p2.visibility = Some("group".to_string());
+        p2.skills_delivery = Some("both".to_string());
+        p2.shared_with_users = Some(vec!["alice".to_string()]);
+        let updated = update(&created.id, &p2).await.unwrap();
+        assert_eq!(updated.visibility, "group", "update visibility lost");
+        assert_eq!(updated.skills_delivery.as_deref(), Some("both"), "update delivery lost");
+        assert_eq!(updated.shared_with_users.as_deref(), Some(&["alice".to_string()][..]));
+
+        // list_all reflects the same (what the UI actually reads)
+        let all = list_all().await.unwrap();
+        let hit = all.iter().find(|g| g.id == created.id).unwrap();
+        assert_eq!(hit.visibility, "group");
+        assert_eq!(hit.skills_delivery.as_deref(), Some("both"));
+
+        delete(&created.id).await.unwrap();
     }
 }

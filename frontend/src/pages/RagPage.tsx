@@ -3800,7 +3800,9 @@ const ScanDirCheckbox: React.FC<{
   checked: boolean;
   indeterminate: boolean;
   onChange: () => void;
-}> = ({ checked, indeterminate, onChange }) => (
+}> = ({ checked, indeterminate, onChange }) => {
+  const { t } = useTranslation();
+  return (
   <input
     type="checkbox"
     className="hub-checkbox flex-shrink-0"
@@ -3808,9 +3810,10 @@ const ScanDirCheckbox: React.FC<{
     ref={(el) => { if (el) el.indeterminate = indeterminate; }}
     onChange={onChange}
     onClick={(e) => e.stopPropagation()}
-    title={indeterminate ? '部分选中' : undefined}
+    title={indeterminate ? t('pages.rag.partialSelected') : undefined}
   />
-);
+  );
+};
 
 /** 导入弹框的扫描结果目录节点：按 relPath 目录链递归渲染；文件行内联
  *  （整行点击 = 勾选/取消，选中态左侧 accent 竖条 + CheckCircle；行尾
@@ -4283,6 +4286,8 @@ const WeightSlider: React.FC<{ label: string; value: number; onChange: (v: numbe
   value,
   onChange,
 }) => {
+  // 编辑期草稿：受控 toFixed 回写会吞掉正在键入的小数点（"0." → "0.00"）。
+  const [draft, setDraft] = useState<string | null>(null);
   return (
     <div>
       <div className="flex items-center justify-between mb-1 gap-2">
@@ -4296,12 +4301,13 @@ const WeightSlider: React.FC<{ label: string; value: number; onChange: (v: numbe
           min={0}
           max={1}
           step={0.01}
-          value={value.toFixed(2)}
+          value={draft ?? value.toFixed(2)}
           onChange={(e) => {
+            setDraft(e.target.value);
             const v = parseFloat(e.target.value);
-            if (Number.isNaN(v)) return;
-            onChange(Math.max(0, Math.min(1, v)));
+            if (!Number.isNaN(v)) onChange(Math.max(0, Math.min(1, v)));
           }}
+          onBlur={() => setDraft(null)}
           className="hub-mono text-[12px] text-right"
           style={{ width: 56, background: 'var(--hub-bg-2)', color: 'var(--hub-ink)' }}
         />

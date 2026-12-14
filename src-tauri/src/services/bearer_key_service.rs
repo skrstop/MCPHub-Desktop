@@ -3,6 +3,20 @@ use anyhow::Result;
 use sqlx::Row;
 use uuid::Uuid;
 
+/// 单键 owner 查询（activity 写入热路径，避免全表扫描）。
+pub async fn get_owner_by_id(id: &str) -> Result<Option<String>> {
+    let row = sqlx::query("SELECT owner FROM bearer_keys WHERE id = ?")
+        .bind(id)
+        .fetch_optional(db::pool())
+        .await?;
+    Ok(row.and_then(|r| {
+        r.try_get::<Option<String>, _>("owner")
+            .ok()
+            .flatten()
+            .or_else(|| Some("admin".into()))
+    }))
+}
+
 pub async fn list_all() -> Result<Vec<BearerKey>> {
     let rows = sqlx::query(
         "SELECT k.id, k.name, k.token, k.enabled, k.kind, k.owner, k.access_type, k.allowed_groups, k.allowed_servers, \
@@ -96,8 +110,15 @@ fn validate_excluded_scope(
 pub async fn create(payload: &BearerKeyPayload) -> Result<BearerKey> {
     validate_excluded_scope(&payload.access_type, &payload.excluded_groups, &payload.excluded_servers)?;
     let id = Uuid::new_v4().to_string();
-    // Generate a random 32-byte bearer token
-    let token = format!("mcphub_{}", Uuid::new_v4().simple());
+    // Generate a random 32-byte bearer token (origin parity: 256-bit hex
+    // suffix; uuid v4 is only ~122 bit with fixed version/variant nibbles).
+    use rand::RngExt as _;
+    let mut buf = [0u8; 32];
+    rand::rng().fill(&mut buf);
+    let token = format!(
+        "mcphub_{}",
+        buf.iter().map(|b| format!("{b:02x}")).collect::<String>()
+    );
     let groups_json = serde_json::to_string(&payload.allowed_groups)?;
     let servers_json = serde_json::to_string(&payload.allowed_servers)?;
     let ex_groups_json = serde_json::to_string(&payload.excluded_groups)?;

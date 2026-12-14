@@ -126,7 +126,8 @@ fn to_result(h: &SmartHit, score: f32) -> SmartSearchResult {
 
 /// Full hybrid search. `allowed_servers` = None → all servers (global `$smart`
 /// scope); Some(list) → group/server scope filter. `limit_override` = the
-/// meta-tool's `limit` argument (clamped to [1, max_results]).
+/// meta-tool's `limit` argument (clamped to [1, 100], origin parity —
+/// does NOT shrink with the server's max_results window).
 pub async fn search(
     query: &str,
     limit_override: Option<u32>,
@@ -146,8 +147,12 @@ pub async fn search(
     // $smart meta tool keeps the configured threshold (routing decisions
     // should stay conservative).
     let score_threshold = threshold_override.unwrap_or(settings.score_threshold);
+    // 显式客户端 limit 钳 [1,100]（origin smartRoutingService.ts:975 parity，
+    // 与 meta 层注释一致）：不随服务端 max_results 窗口收缩——此前无过滤
+    // 路径被静默截到 max_results，与 filtered 分支（merge_limit=MAX +
+    // take(limit_n)）行为不一致。None 仍用配置窗口。
     let limit = match limit_override {
-        Some(n) => n.clamp(1, settings.max_results) as usize,
+        Some(n) => n.clamp(1, 100) as usize,
         None => settings.max_results as usize,
     };
     // Fetch more candidates than the limit so the Rust-side merge + threshold

@@ -45,8 +45,12 @@ const PRE: React.FC<{ node?: unknown; children?: React.ReactNode } & React.HTMLA
   }
   return (
     <pre
-      className="hub-mono text-[12px] p-3 rounded overflow-x-auto"
-      style={{ background: 'var(--hub-bg-2)' }}
+      className="hub-mono text-[12px] p-3 rounded overflow-x-auto leading-relaxed"
+      style={{
+        background: 'var(--hub-code-bg, var(--hub-bg-2))',
+        border: '1px solid var(--hub-line)',
+        color: 'var(--hub-ink)',
+      }}
       {...props}
     >
       {children}

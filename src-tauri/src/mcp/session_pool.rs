@@ -69,6 +69,7 @@ pub async fn call_tool_isolated(
     tool: &str,
     arguments: Value,
     elicitation: Option<crate::mcp::elicitation::ElicitationRelay>,
+    user: Option<&str>,
 ) -> Result<ToolCallResult> {
     // #1343: hidden parameters are dropped before the isolated client call
     // (the shared-pool path strips inside pool::call_tool_with_meta).
@@ -153,7 +154,7 @@ pub async fn call_tool_isolated(
             anyhow!("Server '{}' not found for isolated call", server_name)
         })?;
 
-    let client = match build_and_connect(&cfg, session_id).await {
+    let client = match build_and_connect(&cfg, session_id, user).await {
         Ok(c) => c,
         Err(e) => {
             let msg = format!(
@@ -215,12 +216,20 @@ pub async fn call_tool_isolated(
 async fn build_and_connect(
     cfg: &crate::models::server::ServerConfig,
     session_id: &str,
+    user: Option<&str>,
 ) -> Result<McpClient> {
     log::info!(
         "[session-pool] Building + connecting isolated client for session {} -> {} (type={:?})",
         session_id, cfg.name, cfg.server_type
     );
-    let mut client = pool::build_client(cfg).await?;
+    // 身份语义与共享/principal 路径一致：仅当该用户持有个人凭据/OAuth 时以
+    // 该用户构建（注入其绑定值），否则沿用共享 admin 身份——否则 per-session
+    // 隔离会把 admin 的绑定值注入到普通用户的连接里（身份错位）。
+    let identity = match user {
+        Some(u) if crate::mcp::principal_pool::needs_principal_client(u, &cfg.name).await => u,
+        _ => "admin",
+    };
+    let mut client = pool::build_client_for(cfg, identity).await?;
     match timeout(CONNECT_TIMEOUT, client.connect()).await {
         Ok(Ok(())) => Ok(client),
         Ok(Err(e)) => {
@@ -487,7 +496,22 @@ pub async fn cleanup_server(server_name: &str) {
     app_logger::log_to_db("info", &msg);
 
     for ((sid, sname), client_arc) in removed {
-        let mut client = client_arc.lock().await;
+        // 有界等待（pool::disconnect_server_inner 同模式）：慢工具调用持锁时
+        // 不阻塞禁用/删除/换凭据命令；超时转后台 disconnect。
+        const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+        let locked = tokio::time::timeout(LOCK_WAIT, client_arc.lock()).await;
+        let mut client = match locked {
+            Ok(c) => c,
+            Err(_) => {
+                drop(locked);
+                log::warn!("[session-pool] client busy; deferring disconnect to background for session {} -> {}", sid, sname);
+                tokio::spawn(async move {
+                    let mut c = client_arc.lock().await;
+                    let _ = c.disconnect().await;
+                });
+                continue;
+            }
+        };
         if let Err(e) = client.disconnect().await {
             log::warn!(
                 "[session-pool] Error disconnecting isolated client for session {} -> {}: {}",
@@ -552,8 +576,23 @@ pub async fn cleanup_all() {
     log::info!("{}", msg);
     app_logger::log_to_db("info", &msg);
 
+    let mut deferred: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     for ((sid, sname), client_arc) in removed {
-        let mut client = client_arc.lock().await;
+        // 有界等待（同上）：shutdown 路径也不被慢调用挂起。
+        const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+        let locked = tokio::time::timeout(LOCK_WAIT, client_arc.lock()).await;
+        let mut client = match locked {
+            Ok(c) => c,
+            Err(_) => {
+                drop(locked);
+                log::warn!("[session-pool] client busy; deferring disconnect to background for session {} -> {} (shutdown)", sid, sname);
+                deferred.push(tokio::spawn(async move {
+                    let mut c = client_arc.lock().await;
+                    let _ = c.disconnect().await;
+                }));
+                continue;
+            }
+        };
         if let Err(e) = client.disconnect().await {
             log::warn!(
                 "[session-pool] Error disconnecting isolated client for session {} -> {} (shutdown): {}",
@@ -567,6 +606,17 @@ pub async fn cleanup_all() {
                 sid,
                 sname
             );
+        }
+    }
+    // shutdown 时 runtime 即将 drop：后台 disconnect 任务若不收尾会被丢弃，
+    // kill_process_tree 永远不执行 → npx/uvx 孙进程孤儿。给每个延迟任务
+    // 一个有界宽限（锁等待 5s + disconnect 余量），超时则记录并放弃。
+    for handle in deferred {
+        if tokio::time::timeout(std::time::Duration::from_secs(8), handle)
+            .await
+            .is_err()
+        {
+            log::warn!("[session-pool] deferred disconnect did not finish within grace period (shutdown)");
         }
     }
 }

@@ -170,18 +170,28 @@ pub async fn update_system_config(session: State<'_, SessionState>, config: serd
         r.get("skipAuth").is_some() || r.get("multiUser").is_some()
     }) == Some(true)
     {
-        let token_str = {
-            let guard = session.0.lock().await;
-            guard.as_ref().map(|t| t.token.clone())
-        };
-        let is_admin = match token_str.as_deref() {
-            Some(t) => auth_util::verify_token_fresh(t).await.map(|c| c.role == "admin").unwrap_or(false),
-            None => false,
-        };
+        // 免登录模式没有会话 token，但其请求者就是 admin（与
+        // principal_from_session 同一语义）——必须走统一解析，否则免登录下
+        // 永远切不动这两个开关（误判为非 admin）。
+        let is_admin = crate::services::data_scope::principal_from_session(&session)
+            .await
+            .map(|p| p.map(|p| p.is_admin).unwrap_or(false))
+            .unwrap_or(false);
         if !is_admin {
             return Err("Admin access required to change authentication switches".to_string());
         }
     }
+    // 免登录模式与多用户体系互斥：开启 skipAuth 时同步关闭 multiUser
+    //（保存端清零 + is_multi_user_enabled 的行为短路双保险）。
+    let config = {
+        let mut config = config;
+        if config.pointer("/routing/skipAuth").and_then(|v| v.as_bool()) == Some(true) {
+            if let Some(r) = config.get_mut("routing").and_then(|v| v.as_object_mut()) {
+                r.insert("multiUser".to_string(), serde_json::Value::Bool(false));
+            }
+        }
+        config
+    };
     // #1399: validate toolPolicies before persisting (origin serverController
     // updateSystemConfig — invalid rules answer 400 with the message).
     if let Some(tp) = config.get("toolPolicies") {
@@ -201,6 +211,14 @@ pub async fn update_system_config(session: State<'_, SessionState>, config: serd
         Ok(None) => config,
         Err(e) => return Err(e),
     };
+    // httpPort 写入侧校验：非数字/越界值会被读取侧 as_u64() 静默回退默认
+    // 端口（UI 显示与实际绑定不一致），必须在保存时拒绝。
+    if let Some(p) = config.get("httpPort") {
+        let ok = p.as_u64().map(|v| (1..=65535).contains(&v)).unwrap_or(false);
+        if !ok {
+            return Err("httpPort must be an integer between 1 and 65535".to_string());
+        }
+    }
     // Capture the PREVIOUS smartRouting.enabled so a false→true transition can
     // pull the model + index up immediately (otherwise the user must restart
     // the app before Smart Routing works — the UI switch implies live effect).
@@ -311,8 +329,28 @@ pub async fn update_system_config(session: State<'_, SessionState>, config: serd
 #[tauri::command]
 pub async fn get_settings(session: State<'_, SessionState>) -> Result<serde_json::Value, String> {
     require_access(&session, "settings").await?;
+    // 机密裁剪：settings.* 子权限点（如 settings.routing）可授予非 admin，
+    // 但 bearer key 明文 token 与 LLM API key 只能 admin 读取——非 admin
+    // 拿到脱敏占位（前端仅 admin 渲染 bearerKeys 管理界面）。
+    let is_admin = crate::services::data_scope::principal_from_session(&session)
+        .await
+        .map_err(|e| e.to_string())?
+        .map(|p| p.is_admin)
+        .unwrap_or(false);
     let system_config = config_service::get().await.map_err(|e| e.to_string())?;
-    let bearer_keys = bearer_key_service::list_all().await.map_err(|e| e.to_string())?;
+    let mut system_config = system_config;
+    if !is_admin {
+        if let Some(sr) = system_config.get_mut("smartRouting").and_then(|v| v.as_object_mut()) {
+            if sr.contains_key("llmProviderApiKey") {
+                sr.insert("llmProviderApiKey".to_string(), serde_json::Value::String("***REDACTED***".to_string()));
+            }
+        }
+    }
+    let bearer_keys = if is_admin {
+        bearer_key_service::list_all().await.map_err(|e| e.to_string())?
+    } else {
+        Vec::new()
+    };
     Ok(serde_json::json!({
         "systemConfig": system_config,
         "bearerKeys": bearer_keys
@@ -329,7 +367,14 @@ pub async fn import_settings(
     json: String,
 ) -> Result<settings_import::ImportSummary, String> {
     require_access(&session, "settings").await?;
-    settings_import::import_from_json(&json)
+    // 上游 #1628 parity：导入是独立的特权动作——非 admin（无
+    // allow_stdio_install）不得经导入绕过 stdio 创建门控（否则可导入
+    // command/args 形配置在连接时以应用权限执行）。逐服务器在服务层校验。
+    let principal = crate::services::data_scope::principal_from_session(&session)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("Not authenticated")?;
+    settings_import::import_from_json_with_principal(&json, &principal)
         .await
         .map_err(|e| e.to_string())
 }
@@ -546,7 +591,8 @@ fn redact_secret_leaves(v: serde_json::Value) -> serde_json::Value {
 /// Requires admin access. Sensitive values (API keys, tokens) are redacted.
 #[tauri::command]
 pub async fn export_settings(session: State<'_, SessionState>) -> Result<String, String> {
-    require_access(&session, "settings").await?;
+    // 导出含他人 private 服务器的 command/args/url 与全量配置，仅 admin。
+    require_admin(&session).await?;
 
     use crate::services::{group_service, server_service};
     use std::collections::HashMap;
@@ -618,6 +664,9 @@ pub async fn export_settings(session: State<'_, SessionState>) -> Result<String,
                 // OAuth block redacted exactly like the copy path — export→
                 // import must not silently drop the oauth configuration.
                 "oauth": redact_oauth_for_export(s.oauth.as_ref()),
+                // credentialTemplate 声明（无秘密值）：export→import 必须
+                // round-trip，备份恢复不得静默丢失个人凭据槽位声明。
+                "credentialTemplate": s.credential_template,
             }),
         );
     }
@@ -669,7 +718,30 @@ pub async fn save_settings_json(
     };
 
     let path = file_path.into_path().map_err(|e| e.to_string())?;
-    std::fs::write(&path, content.as_bytes()).map_err(|e| e.to_string())?;
+    // 导出内容可含服务器 env 凭据/API key：同目录 tmp+rename 原子写
+    //（崩溃不留半截 JSON），unix 0600（默认 0644 全局可读）。
+    let tmp = path.with_extension(format!(
+        "{}tmp-{}",
+        path.extension()
+            .map(|e| format!("{}.", e.to_string_lossy()))
+            .unwrap_or_default(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|e| e.to_string())?;
+        f.write_all(content.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(unix))]
+    std::fs::write(&tmp, content.as_bytes()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().into_owned())
 }
 

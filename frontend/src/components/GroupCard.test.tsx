@@ -50,17 +50,17 @@ describe('GroupCard 查看工具（#5）', () => {
 
   it('卡片渲染查看工具按钮，点击打开弹窗并展示工具目录', async () => {
     h.getGroupTools.mockResolvedValue([
-      { name: 'mcphub_list_skills', description: 'list skills', inputSchema: { type: 'object', properties: { cursor: { type: 'string' } }, required: [] } },
+      { name: 'skill_list', description: 'list skills', inputSchema: { type: 'object', properties: { cursor: { type: 'string' } }, required: [] } },
       { name: 'srv-a_tool1', description: 'member tool' },
     ]);
     render(<GroupCard group={group} servers={[server]} />);
     const btn = screen.getByTitle('groups.viewTools');
     fireEvent.click(btn);
-    await waitFor(() => expect(screen.getByText('mcphub_list_skills')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('skill_list')).toBeTruthy());
     expect(screen.getByText('srv-a_tool1')).toBeTruthy();
     // 关闭
     fireEvent.click(screen.getAllByRole('button', { name: 'common.close' })[0]);
-    await waitFor(() => expect(screen.queryByText('mcphub_list_skills')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('skill_list')).toBeNull());
   });
 
   it('工具目录为空时显示空态，报错时显示错误', async () => {

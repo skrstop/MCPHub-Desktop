@@ -6,6 +6,7 @@ import { SimpleSelect } from '@/components/ui/SimpleSelect';
 import { AlertTriangle, Copy, Edit, Trash2, X } from 'lucide-react';
 import { useToast } from '@/contexts/ToastContext';
 import { copyText } from '@/components/ui/EndpointCopy';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import {
   BEARER_KEY_MAX_EXPIRES_IN_DAYS,
   BEARER_KEY_MIN_EXPIRES_IN_DAYS,
@@ -173,10 +174,9 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
     }
   };
 
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
   const handleDelete = async () => {
-    if (!window.confirm(t('settings.deleteBearerKeyConfirm') || 'Delete this key?')) {
-      return;
-    }
     setDeleting(true);
     try {
       await onDelete(keyData.id);
@@ -236,7 +236,7 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
           <div className="bg-gray-50 dark:bg-[var(--hub-item)] p-5">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 mb-4">
               <div className="md:col-span-3">
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label className="block text-sm font-medium text-[var(--hub-ink-2)] mb-1">
                   {t('settings.bearerKeyName') || 'Name'}
                 </label>
                 <input
@@ -248,7 +248,7 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
                 />
               </div>
               <div className="md:col-span-9">
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label className="block text-sm font-medium text-[var(--hub-ink-2)] mb-1">
                   {t('settings.bearerKeyToken') || 'Token'}
                 </label>
                 <div className="py-2 px-3 text-sm font-mono text-gray-500">{keyData.token}</div>
@@ -257,7 +257,7 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
 
             <div className="flex flex-wrap items-end gap-4">
               <div className="w-40">
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label className="block text-sm font-medium text-[var(--hub-ink-2)] mb-1">
                   {t('settings.bearerKeyEnabled') || 'Status'}
                 </label>
                 <div className="flex items-center h-[38px] px-3 bg-white dark:bg-[var(--hub-item)] border border-gray-300 rounded-md">
@@ -275,7 +275,7 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
               </div>
 
               {isAdmin && isSystemKey && <div className="w-48">
-                <label className="block text-sm font-medium text-gray-700 mb-1">
+                <label className="block text-sm font-medium text-[var(--hub-ink-2)] mb-1">
                   {t('settings.bearerKeyAccessType') || 'Access scope'}
                 </label>
                 <SimpleSelect
@@ -299,7 +299,7 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
               {isAdmin && isSystemKey && (
                 <>
                   <div className="w-44">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                    <label className="block text-sm font-medium text-[var(--hub-ink-2)] mb-1">
                       {t('settings.bearerKeyExpiration')}
                     </label>
                     <SimpleSelect
@@ -322,7 +322,7 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
                   </div>
                   {expiryMode === 'set' && (
                     <div className="w-32">
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                      <label className="block text-sm font-medium text-[var(--hub-ink-2)] mb-1">
                         {t('settings.bearerKeyExpirationDaysLabel')}
                       </label>
                       <input
@@ -344,7 +344,7 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
               {isAdmin && isSystemKey && !isCustomMode && !isExcludeMode && accessType !== 'all' && (
                 <div className="flex-1 min-w-[200px]">
                   <label
-                    className="block text-sm font-medium mb-1 text-gray-700"
+                    className="block text-sm font-medium mb-1 text-[var(--hub-ink-2)]"
                   >
                     {isGroupsMode
                       ? t('settings.bearerKeyAllowedGroups') || 'Allowed groups'
@@ -369,7 +369,7 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
               {isAdmin && isSystemKey && isCustomMode && (
                 <>
                   <div className="flex-1 min-w-[200px]">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                    <label className="block text-sm font-medium text-[var(--hub-ink-2)] mb-1">
                       {t('settings.bearerKeyAllowedGroups') || 'Allowed groups'}
                     </label>
                     <MultiSelect
@@ -382,7 +382,7 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
                     />
                   </div>
                   <div className="flex-1 min-w-[200px]">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                    <label className="block text-sm font-medium text-[var(--hub-ink-2)] mb-1">
                       {t('settings.bearerKeyAllowedServers') || 'Allowed servers'}
                     </label>
                     <MultiSelect
@@ -400,7 +400,7 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
               {isAdmin && isSystemKey && isExcludeMode && (
                 <>
                   <div className="flex-1 min-w-[200px]">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                    <label className="block text-sm font-medium text-[var(--hub-ink-2)] mb-1">
                       {t('settings.bearerKeyExcludedGroups') || 'Excluded groups'}
                     </label>
                     <MultiSelect
@@ -413,7 +413,7 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
                     />
                   </div>
                   <div className="flex-1 min-w-[200px]">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                    <label className="block text-sm font-medium text-[var(--hub-ink-2)] mb-1">
                       {t('settings.bearerKeyExcludedServers') || 'Excluded servers'}
                     </label>
                     <MultiSelect
@@ -453,7 +453,7 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
   return (
     <>
     <tr className="hover:bg-gray-50 dark:bg-[var(--hub-item)] dark:hover:bg-[var(--hub-item-hover)]">
-      <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
+      <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-[var(--hub-ink)]">
         {keyData.name}
         {keyData.kind === 'user' && (
           <span
@@ -531,7 +531,7 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
           {isEditing ? <X className="h-4 w-4" /> : <Edit className="h-4 w-4" />}
         </button>
         <button
-          onClick={handleDelete}
+          onClick={() => setConfirmDelete(true)}
           disabled={loading || saving || deleting}
           className="text-red-600 hover:text-red-900 inline-flex items-center"
           title={t('common.delete') || 'Delete'}
@@ -541,6 +541,17 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
       </td>
     </tr>
     {editForm}
+    <ConfirmDialog
+      isOpen={confirmDelete}
+      onClose={() => setConfirmDelete(false)}
+      onConfirm={() => {
+        setConfirmDelete(false);
+        void handleDelete();
+      }}
+      title={t('common.delete')}
+      message={t('settings.deleteBearerKeyConfirm') || 'Delete this key?'}
+      variant="danger"
+    />
     </>
   );
 };

@@ -70,6 +70,10 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
     const b = body as { servers?: Array<{ name: string; config?: Record<string, unknown> }> } | null;
     return { command: '__batch_servers__', args: { servers: b?.servers ?? [] } };
   }
+  // Persisted update-check states (badge replay on startup). Must precede the
+  // generic GET /servers/:name handler below or it resolves as a server name.
+  if (p === 'servers/update-states' && m === 'GET')
+    return { command: 'list_update_states', args: {} };
   if (segs[0] === 'servers' && segs.length === 2 && m === 'GET')
     return { command: 'get_server', args: { name: decodeURIComponent(segs[1]) } };
   if (segs[0] === 'servers' && segs.length === 2 && m === 'PUT') {
@@ -100,6 +104,11 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
   // Batch package-update check across all npx/uvx stdio servers.
   if (p === 'servers/check-stdio-updates' && m === 'POST')
     return { command: 'check_stdio_updates', args: {} };
+  // Dismiss update hints for the named servers (page-level "×" on the button).
+  if (p === 'servers/dismiss-update-states' && m === 'POST') {
+    const b = body as { names?: string[] } | null;
+    return { command: 'dismiss_update_states', args: { names: b?.names ?? [] } };
+  }
   // Paginated server search (dashboard list). Runtime status/tool-name
   // matching is merged in Rust; page is 1-based like the dashboard list.
   if (p === 'servers/search' && m === 'POST') {
@@ -347,7 +356,20 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
           visibility: b?.visibility,
           sharedWithUsers: b?.sharedWithUsers,
           sharedWithUserGroups: b?.sharedWithUserGroups,
+          skillsDelivery: b?.skillsDelivery,
         },
+      },
+    };
+  }
+  if (segs[0] === 'groups' && segs.length === 3 && segs[2] === 'skills' && m === 'PATCH') {
+    // 上游 PATCH /groups/:id/skills：分组管理权限门的技能关联/取消
+    const b = body as { add?: string[]; remove?: string[] } | null;
+    return {
+      command: 'update_group_skills',
+      args: {
+        id: segs[1],
+        add: b?.add ?? [],
+        remove: b?.remove ?? [],
       },
     };
   }
@@ -787,6 +809,19 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
       return { command: 'discover_skills', args: { query: url.searchParams.get('q') ?? '' } };
     }
 
+    // GET /skills/detail?source=&skillId= — skill detail page scrape
+    // (must match BEFORE the /skills/:id catch-all below).
+    if (segs[1] === 'detail' && m === 'GET') {
+      const url = new URL(fullUrl, 'http://local');
+      return {
+        command: 'skill_detail',
+        args: {
+          source: url.searchParams.get('source') ?? '',
+          skillId: url.searchParams.get('skillId') ?? '',
+        },
+      };
+    }
+
     // GET /skills/:id — single skill with exports (Phase 2.3: real command)
     if (m === 'GET' && segs.length === 2)
       return { command: 'get_skill', args: { id: decodeURIComponent(segs[1]) } };
@@ -868,13 +903,16 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
       return { command: 'uninstall_skill', args: { skillId: b?.skillId ?? '', agentId: b?.agentId ?? '' } };
     }
 
-    // PUT /skills/:id/sharing — update visibility + shares (P6, origin #1608)
+    // PUT /skills/:id/sharing — update visibility + shares + publication scope
+    // (P6, origin #1608 + upstream SkillPublication sync)
     if (segs.length === 3 && segs[2] === 'sharing' && m === 'PUT') {
       const b = body as {
         visibility?: string;
         sharedWithUsers?: string[];
         sharedWithUserGroups?: string[];
         groupIds?: string[];
+        enabled?: boolean;
+        global?: boolean;
       } | null;
       return {
         command: 'update_skill_sharing',
@@ -884,7 +922,25 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
           sharedWithUsers: b?.sharedWithUsers ?? [],
           sharedWithUserGroups: b?.sharedWithUserGroups ?? [],
           groupIds: b?.groupIds ?? [],
+          enabled: b?.enabled ?? null,
+          global: b?.global ?? null,
         },
+      };
+    }
+
+    // GET /skills/:id/share-candidates — share candidate users + user groups
+    if (segs.length === 3 && segs[2] === 'share-candidates' && m === 'GET') {
+      return {
+        command: 'get_skill_share_candidates',
+        args: { id: decodeURIComponent(segs[1]) },
+      };
+    }
+
+    // GET /skills/:id/files — file names inside the skill folder (no contents)
+    if (segs.length === 3 && segs[2] === 'files' && m === 'GET') {
+      return {
+        command: 'list_skill_files',
+        args: { id: decodeURIComponent(segs[1]) },
       };
     }
 
@@ -1541,7 +1597,12 @@ export function transformTauriResponse(command: string, result: unknown): unknow
       tools: si.tools ?? [],
       prompts: si.prompts ?? [],
       resources: si.resources ?? [],
-      config: cfg,
+      // Rust 把 hiddenValues 挂在 ServerInfo 顶层（models/server.rs），而
+      // ServerForm 按 config.hiddenValues 读取保留行——不合并会导致隐藏键
+      // 在编辑表单里无行可依、下一次保存被静默删除。
+      config: cfg && si.hiddenValues !== undefined
+        ? { ...cfg, hiddenValues: si.hiddenValues }
+        : cfg,
       enabled: cfg?.enabled ?? true,
     };
   };
@@ -1844,6 +1905,10 @@ export async function invokeMapped<T>(command: string, args: Record<string, unkn
             description: g.description,
             instructions: g.instructions,
             servers,
+            visibility: g.visibility,
+            sharedWithUsers: g.sharedWithUsers,
+            sharedWithUserGroups: g.sharedWithUserGroups,
+            skillsDelivery: g.skillsDelivery,
           },
         });
         results.push({ name, success: true });
@@ -1889,9 +1954,15 @@ export async function invokeMapped<T>(command: string, args: Record<string, unkn
       name: group.name,
       description: group.description,
       // R17: same serde-default wipe as PUT /groups/:id — membership edits
-      // must round-trip the stored instructions.
+      // must round-trip the stored instructions AND the access/publication
+      // fields (visibility/shares/skillsDelivery were added later).
       instructions: group.instructions,
       servers: nextServers,
+      visibility: group.visibility,
+      // 保留 undefined（serde None → 归一化为空名单），显式传值则完整 round-trip
+      sharedWithUsers: group.sharedWithUsers,
+      sharedWithUserGroups: group.sharedWithUserGroups,
+      skillsDelivery: group.skillsDelivery,
     };
     try {
       const updated = await invoke<Record<string, unknown>>('update_group', {

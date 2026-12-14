@@ -1,6 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import type { EnvVar, ServerFormData } from '@/types';
+import type { CredentialSlot, EnvVar, ServerFormData } from '@/types';
 import TagInput from '../ui/TagInput';
 import { SERVER_NAME_MAX_LENGTH, SERVER_NAME_PATTERN } from '../../utils/serverName';
 import type { ServerType } from '../../utils/serverFormUi';
@@ -14,6 +14,94 @@ import {
   ServerTypeSelector,
 } from './FormPrimitives';
 
+
+/// 槽位占位符提示条：显示当前服务器声明的 args/url 槽，点击插入占位符。
+/// 统一了"有的槽要写占位符、有的不用"的记忆负担——args/url 槽在这里一键插入，
+/// env/headers 槽不需要占位符（按名字自动注入），不显示。
+
+/// 最近聚焦的输入框上下文（点击标签按钮会先 blur 输入框，所以不能在
+/// click 时读 activeElement——改为在 focusout 时快照）。
+/// target 标识输入框归属：'args:<i>' | 'url' | 'env:<i>:key' 等。
+let lastFocusedInsert: {
+  target: string; value: string; start: number; end: number;
+} | null = null;
+
+const w = window as unknown as { __slotInsertTracker?: boolean };
+if (typeof document !== 'undefined' && !w.__slotInsertTracker) {
+  w.__slotInsertTracker = true;
+  document.addEventListener('focusout', (e) => {
+    const el = e.target;
+    if (!(el instanceof HTMLInputElement)) return;
+    const target = el.dataset.insertTarget;
+    if (!target) return;
+    lastFocusedInsert = {
+      target,
+      value: el.value,
+      start: el.selectionStart ?? el.value.length,
+      end: el.selectionEnd ?? el.selectionStart ?? el.value.length,
+    };
+  }, true);
+}
+
+const takeFocusedInsertContext = (target: string) => {
+  const ctx = lastFocusedInsert;
+  if (!ctx || ctx.target !== target) return null;
+  lastFocusedInsert = null;
+  return ctx;
+};
+
+const SlotPlaceholderChips: React.FC<{
+  slots: CredentialSlot[];
+  kind: 'args' | 'url' | 'env' | 'headers';
+  onInsert: (placeholder: string, slotName: string) => void;
+}> = ({ slots, kind, onInsert }) => {
+  const { t } = useTranslation();
+  const relevant = slots.filter((sl) => sl.target === kind);
+  if (relevant.length === 0) {
+    // 该类型没有任何槽位声明时，给一行引导提示（否则用户不知道要先去
+    // "访问与凭据"声明槽位，这里才会有提示）。
+    const anySlot = slots.length > 0;
+    return (
+      <p className="text-[11px] text-[var(--hub-ink-3)] mt-1.5">
+        {t(anySlot ? 'credentials.noSlotsForKind' : 'credentials.noSlotsAtAll')}
+      </p>
+    );
+  }
+  // args/url 槽：显示占位符（点击插入）；env/headers 槽：显示字段名（点击
+  // 追加一条 key 为空值的行，值由用户在"我的凭据"绑定，此处无需手填）。
+  const isPlaceholderKind = kind === 'args' || kind === 'url';
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+      <span className="text-[11px] text-[var(--hub-ink-3)]">
+        {isPlaceholderKind
+          ? t('credentials.placeholderHint')
+          : t('credentials.slotKeyHint')}
+      </span>
+      {relevant.map((sl) => {
+        const ph = {
+          args: `{{args.${sl.name}}}`,
+          url: `{{url.${sl.name}}}`,
+          env: `{{envs.${sl.name}}}`,
+          headers: `{{headers.${sl.name}}}`,
+        }[kind];
+        // 有中文备注时优先展示备注，字段名以小字附注
+        const labelText = sl.label ? `${sl.label} (${sl.name})` : ph;
+        return (
+          <button
+            key={sl.name}
+            type="button"
+            className="hub-tag text-[11px] cursor-pointer hover:border-[var(--hub-ink-3)]"
+            title={isPlaceholderKind ? ph : `${sl.label || sl.name} — ${t('credentials.slotKeyHint')}`}
+            onClick={() => onInsert(ph, sl.name)}
+          >
+            {labelText}
+          </button>
+        );
+      })}
+    </div>
+  );
+};
+
 interface ConnectionSectionProps {
   formData: ServerFormData;
   setFormData: React.Dispatch<React.SetStateAction<ServerFormData>>;
@@ -25,11 +113,13 @@ interface ConnectionSectionProps {
   tagSuggestions: string[];
   envVars: EnvVar[];
   onAddEnvVar: () => void;
+  onAddEnvVarWithKey: (key: string, value: string) => void;
   onEnvVarChange: (index: number, field: 'key' | 'value', value: string) => void;
   onRevealEnvVar?: (index: number) => void;
   onRemoveEnvVar: (index: number) => void;
   headerVars: EnvVar[];
   onAddHeaderVar: () => void;
+  onAddHeaderVarWithKey: (key: string, value: string) => void;
   onHeaderVarChange: (index: number, field: 'key' | 'value', value: string) => void;
   onRevealHeaderVar?: (index: number) => void;
   onRemoveHeaderVar: (index: number) => void;
@@ -47,11 +137,13 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
   tagSuggestions,
   envVars,
   onAddEnvVar,
+  onAddEnvVarWithKey,
   onEnvVarChange,
   onRevealEnvVar,
   onRemoveEnvVar,
   headerVars,
   onAddHeaderVar,
+  onAddHeaderVarWithKey,
   onHeaderVarChange,
   onRevealHeaderVar,
   onRemoveHeaderVar,
@@ -285,6 +377,7 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
                 addLabel={t('server.addHeader', 'Add header')}
                 savedValuePlaceholder={t('server.valueSaved')}
                 items={headerVars}
+                insertTargetPrefix="headers"
                 onAdd={() => {
                   onFieldMutated();
                   onAddHeaderVar();
@@ -315,6 +408,7 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
                   type="url"
                   name="url"
                   id="server-url"
+                  data-insert-target="url"
                   value={formData.url}
                   onChange={(e) => {
                     onFieldMutated();
@@ -329,6 +423,22 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
                   required
                   aria-required="true"
                 />
+                <SlotPlaceholderChips
+                  slots={formData.credentialTemplate || []}
+                  kind="url"
+                  onInsert={(ph) => {
+                    onFieldMutated();
+                    const ctx = takeFocusedInsertContext('url');
+                    if (ctx && ctx.value === formData.url) {
+                      setFormData((prev) => ({
+                        ...prev,
+                        url: ctx.value.slice(0, ctx.start) + ph + ctx.value.slice(ctx.end),
+                      }));
+                      return;
+                    }
+                    setFormData((prev) => ({ ...prev, url: (prev.url || '') + ph }));
+                  }}
+                />
               </div>
 
               <KeyValueListEditor
@@ -336,6 +446,7 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
                 addLabel={t('server.addHeader', 'Add header')}
                 savedValuePlaceholder={t('server.valueSaved')}
                 items={headerVars}
+                insertTargetPrefix="headers"
                 onAdd={() => {
                   onFieldMutated();
                   onAddHeaderVar();
@@ -355,12 +466,31 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
                   t('server.removeHeader', { index, defaultValue: `Remove header ${index}` })
                 }
               />
+              <SlotPlaceholderChips
+                slots={formData.credentialTemplate || []}
+                kind="headers"
+                onInsert={(ph, slotName) => {
+                  onFieldMutated();
+                  for (let i = 0; i < headerVars.length; i++) {
+                    for (const field of ['key', 'value'] as const) {
+                      const ctx = takeFocusedInsertContext(`headers:${i}:${field}`);
+                      if (ctx) {
+                        const inserted = ctx.value.slice(0, ctx.start) + ph + ctx.value.slice(ctx.end);
+                        onHeaderVarChange(i, field, inserted);
+                        return;
+                      }
+                    }
+                  }
+                  onAddHeaderVarWithKey('', ph);
+                }}
+              />
 
               <KeyValueListEditor
                 label={t('server.envVars')}
                 addLabel={t('server.addEnvVar', 'Add variable')}
                 savedValuePlaceholder={t('server.valueSaved')}
                 items={envVars}
+                insertTargetPrefix="env"
                 onAdd={() => {
                   onFieldMutated();
                   onAddEnvVar();
@@ -380,6 +510,26 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
                   t('server.removeEnvVar', { index, defaultValue: `Remove variable ${index}` })
                 }
                 separator="="
+              />
+              <SlotPlaceholderChips
+                slots={formData.credentialTemplate || []}
+                kind="env"
+                onInsert={(ph, slotName) => {
+                  onFieldMutated();
+                  // focusout 快照精确记录了 env:<i>:key|value，不再靠值猜字段
+                  for (let i = 0; i < envVars.length; i++) {
+                    for (const field of ['key', 'value'] as const) {
+                      const ctx = takeFocusedInsertContext(`env:${i}:${field}`);
+                      if (ctx) {
+                        const inserted = ctx.value.slice(0, ctx.start) + ph + ctx.value.slice(ctx.end);
+                        onEnvVarChange(i, field, inserted);
+                        return;
+                      }
+                    }
+                  }
+                  // 无光标：新增行，name 留空由用户填写，value=占位符
+                  onAddEnvVarWithKey('', ph);
+                }}
               />
             </>
           ) : (
@@ -409,6 +559,7 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
                 hint={t('server.argumentsHint')}
                 addLabel={t('server.addArgument')}
                 args={formData.args || []}
+                insertTargetPrefix="args"
                 onAdd={() => {
                   onFieldMutated();
                   setFormData((prev) => ({ ...prev, args: [...(prev.args || []), ''] }));
@@ -430,12 +581,34 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
                 getItemAriaLabel={(index) => t('server.argumentLabel', { index })}
                 getRemoveAriaLabel={(index) => t('server.removeArgument', { index })}
               />
+              <SlotPlaceholderChips
+                slots={formData.credentialTemplate || []}
+                kind="args"
+                onInsert={(ph) => {
+                  onFieldMutated();
+                  for (let i = 0; i < (formData.args || []).length; i++) {
+                    const ctx = takeFocusedInsertContext(`args:${i}`);
+                    if (ctx) {
+                      const inserted = ctx.value.slice(0, ctx.start) + ph + ctx.value.slice(ctx.end);
+                      const next = [...(formData.args || [])];
+                      next[i] = inserted;
+                      setFormData((prev) => ({ ...prev, args: next }));
+                      return;
+                    }
+                  }
+                  setFormData((prev) => ({
+                    ...prev,
+                    args: [...(prev.args || []), ph],
+                  }));
+                }}
+              />
 
               <KeyValueListEditor
                 label={t('server.envVars')}
                 addLabel={t('server.addEnvVar', 'Add variable')}
                 savedValuePlaceholder={t('server.valueSaved')}
                 items={envVars}
+                insertTargetPrefix="env"
                 onAdd={() => {
                   onFieldMutated();
                   onAddEnvVar();
@@ -455,6 +628,26 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
                   t('server.removeEnvVar', { index, defaultValue: `Remove variable ${index}` })
                 }
                 separator="="
+              />
+              <SlotPlaceholderChips
+                slots={formData.credentialTemplate || []}
+                kind="env"
+                onInsert={(ph, slotName) => {
+                  onFieldMutated();
+                  // focusout 快照精确记录了 env:<i>:key|value，不再靠值猜字段
+                  for (let i = 0; i < envVars.length; i++) {
+                    for (const field of ['key', 'value'] as const) {
+                      const ctx = takeFocusedInsertContext(`env:${i}:${field}`);
+                      if (ctx) {
+                        const inserted = ctx.value.slice(0, ctx.start) + ph + ctx.value.slice(ctx.end);
+                        onEnvVarChange(i, field, inserted);
+                        return;
+                      }
+                    }
+                  }
+                  // 无光标：新增行，name 留空由用户填写，value=占位符
+                  onAddEnvVarWithKey('', ph);
+                }}
               />
             </>
           )}

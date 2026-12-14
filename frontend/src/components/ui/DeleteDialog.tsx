@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 interface DeleteDialogProps {
@@ -11,12 +12,42 @@ interface DeleteDialogProps {
 
 const DeleteDialog = ({ isOpen, onClose, onConfirm, serverName, isGroup = false, isUser = false }: DeleteDialogProps) => {
   const { t } = useTranslation()
+  const [busy, setBusy] = useState(false)
+  const cancelRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!isOpen) return
+    // Esc 关闭 + 初始焦点（对齐 ConfirmDialog 的模态语义）
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    cancelRef.current?.focus()
+    return () => window.removeEventListener('keydown', onKey)
+  }, [isOpen, busy, onClose])
 
   if (!isOpen) return null
 
+  const handleConfirm = async () => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await onConfirm()
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
-    <div className="fixed inset-0 bg-black/50 bg-opacity-30 z-50 flex items-center justify-center p-4">
-      <div className="hub-card max-w-md w-full">
+    <div
+      className="fixed inset-0 bg-black/50 bg-opacity-30 z-50 flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      onClick={() => {
+        if (!busy) onClose()
+      }}
+    >
+      <div className="hub-card max-w-md w-full" onClick={(e) => e.stopPropagation()}>
         <div className="p-6">
           <h3 className="text-lg font-medium text-gray-900 mb-3">
             {isUser
@@ -34,16 +65,19 @@ const DeleteDialog = ({ isOpen, onClose, onConfirm, serverName, isGroup = false,
           </p>
           <div className="flex justify-end space-x-3">
             <button
+              ref={cancelRef}
               onClick={onClose}
+              disabled={busy}
               className="hub-btn"
             >
               {t('common.cancel')}
             </button>
             <button
-              onClick={onConfirm}
+              onClick={handleConfirm}
+              disabled={busy}
               className="hub-btn danger"
             >
-              {t('common.delete')}
+              {busy ? t('common.loading') : t('common.delete')}
             </button>
           </div>
         </div>

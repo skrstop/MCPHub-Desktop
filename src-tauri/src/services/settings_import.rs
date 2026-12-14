@@ -60,6 +60,9 @@ struct RawServerConfig {
     passthrough_headers: Option<Vec<String>>,
     #[serde(default)]
     oauth: Option<serde_json::Value>,
+    // credentialTemplate 声明（无秘密值）：export→import round-trip。
+    #[serde(rename = "credentialTemplate", alias = "credential_template")]
+    credential_template: Option<Vec<crate::models::server::CredentialSlot>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -102,6 +105,17 @@ fn parse_server_type(type_str: &str) -> ServerType {
 
 /// Import from a JSON string (contents of mcp_settings.json)
 pub async fn import_from_json(json: &str) -> Result<ImportSummary> {
+    import_from_json_with_principal(json, &crate::services::data_scope::DataPrincipal::admin())
+        .await
+}
+
+/// 同 import_from_json，但非 admin 主体逐服务器套用 #1628 特权门控
+///（stdio 形配置需 allow_stdio_install；调用方头转发/HTTP OAuth 例外
+/// admin 专属）。admin 主体不设限（与创建/编辑路径一致）。
+pub async fn import_from_json_with_principal(
+    json: &str,
+    principal: &crate::services::data_scope::DataPrincipal,
+) -> Result<ImportSummary> {
     // Origin #1400 parity: tolerate a UTF-8 BOM (Windows editors add one);
     // serde_json rejects it outright.
     let json = json.strip_prefix('\u{feff}').unwrap_or(json);
@@ -141,7 +155,7 @@ pub async fn import_from_json(json: &str) -> Result<ImportSummary> {
                 server_type
             };
 
-            let cfg = ServerConfig {
+            let mut cfg = ServerConfig {
                 id: String::new(), // assigned by DB
                 name: name.clone(),
                 server_type,
@@ -263,7 +277,38 @@ pub async fn import_from_json(json: &str) -> Result<ImportSummary> {
                 remove_values: None,
                 expected_visible_values: None,
                 hidden_values: None,
+                credential_template: raw.credential_template,
             };
+
+            // #1628 导入门控（与 commands/servers.rs 创建路径同口径）：
+            // 非 admin 导入 stdio 形配置需 allow_stdio_install；admin 专属
+            // 选项（调用方头转发/HTTP OAuth 例外）始终拒绝非 admin。
+            if !principal.is_admin {
+                if server_service::has_admin_only_options(&cfg) {
+                    log::warn!(
+                        "[import] server '{}': rejected — caller header forwarding / HTTP OAuth token exceptions are admin-only",
+                        name
+                    );
+                    summary.servers_skipped += 1;
+                    continue;
+                }
+                if server_service::is_stdio_shaped(&cfg) {
+                    let granted = crate::services::user_service::allow_stdio_install_of(
+                        &principal.username,
+                    )
+                    .await
+                    .unwrap_or(false);
+                    if !granted {
+                        log::warn!(
+                            "[import] server '{}': rejected — non-admin without allow_stdio_install cannot import stdio-based servers",
+                            name
+                        );
+                        summary.servers_skipped += 1;
+                        continue;
+                    }
+                    cfg.requires_stdio_owner_grant = Some(true);
+                }
+            }
 
             match server_service::create(&cfg).await {
                 Ok(_) => summary.servers_imported += 1,

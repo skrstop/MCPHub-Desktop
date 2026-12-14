@@ -9,7 +9,7 @@ use anyhow::{anyhow, Result};
 use sqlx::{Row, SqlitePool};
 
 /// Current target schema version — bump this when adding new migrations.
-pub const TARGET_VERSION: i64 = 56;
+pub const TARGET_VERSION: i64 = 58;
 
 /// Check whether any migration is pending (schema version below target).
 /// Used by the pre-migration backup step in `db::initialize`.
@@ -130,6 +130,46 @@ async fn set_version(pool: &SqlitePool, version: i64) -> Result<()> {
 /// at TARGET_VERSION by an intermediate build whose DDL was later amended.
 /// Runs on every startup; every statement is idempotent.
 pub async fn repair_schema(pool: &SqlitePool) -> Result<()> {
+    // 索引维护（幂等，每次启动执行）：
+    // ① v40 复合索引 (created_at DESC, id DESC) 取代了 v39 单列
+    //    idx_decision_history_created，但旧索引未随迁移删除——它是复合索引
+    //    的严格前缀，查询计划永不选中，只余高频写入表的写放大。
+    // ② activity_log 过滤+排序复合索引：单列索引下深分页为 O(N) 临时排序。
+    //    DROP+CREATE（同名 IF NOT EXISTS 是静默 no-op，必须先 DROP）。
+    {
+        // activity_log 三个单列索引是下方复合索引的严格前缀（查询计划
+        // 永不选中，只余高频写入表的写放大），与 decision_history 同标准清理。
+        for legacy in [
+            "idx_activity_log_server",
+            "idx_activity_log_group_name",
+            "idx_activity_log_key_name",
+        ] {
+            if let Err(e) = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DROP INDEX IF EXISTS {legacy}"
+            )))
+                .execute(pool)
+                .await
+            {
+                log::warn!("[db] repair_schema: drop {legacy} failed: {e}");
+            }
+        }
+        if let Err(e) = sqlx::query("DROP INDEX IF EXISTS idx_decision_history_created")
+            .execute(pool)
+            .await
+        {
+            log::warn!("[db] repair_schema: drop idx_decision_history_created failed: {e}");
+        }
+        for stmt in [
+            "CREATE INDEX IF NOT EXISTS idx_activity_log_server_created ON activity_log(server, created_at DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_activity_log_group_created ON activity_log(group_name, created_at DESC)",
+            "CREATE INDEX IF NOT EXISTS idx_activity_log_key_created ON activity_log(key_name, created_at DESC)",
+        ] {
+            if let Err(e) = sqlx::query(stmt).execute(pool).await {
+                log::warn!("[db] repair_schema: index maintenance failed: {e}");
+            }
+        }
+    }
+
     // Bearer-key hash-era residue cleanup (reverted 2026-10-28 mirror): an
     // intermediate build migrated bearer keys to SHA-256 hash storage and
     // emptied `token` to `hashed:{id}` sentinels. Detected by the residue
@@ -215,6 +255,23 @@ pub async fn repair_schema(pool: &SqlitePool) -> Result<()> {
         "TEXT NOT NULL DEFAULT ''",
     )
     .await?;
+    // v48 amendment: an intermediate build ran migrate_v48 BEFORE
+    // `users.user_groups` was appended to its DDL and stamped past v48 —
+    // the version-gated migration never re-enters on those DBs, and every
+    // user query fails with "no such column: user_groups". Idempotent re-add.
+    // Table-missing tolerant (partial backup restore / hand-edited stamps):
+    // add_column_if_missing aborts on "no such table" — only probe when the
+    // table exists.
+    let users_table_exists: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='users'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap_or(0);
+    if users_table_exists > 0 {
+        add_column_if_missing(pool, "users", "user_groups", "TEXT NOT NULL DEFAULT '[]'")
+            .await?;
+    }
     Ok(())
 }
 
@@ -299,6 +356,8 @@ async fn apply_migration(pool: &SqlitePool, version: i64) -> Result<()> {
         54 => migrate_v54(pool).await,
         55 => migrate_v55(pool).await,
         56 => migrate_v56(pool).await,
+        57 => migrate_v57(pool).await,
+        58 => migrate_v58(pool).await,
         _ => Err(anyhow!("Unknown migration version: {}", version)),
     }
 }
@@ -738,6 +797,9 @@ async fn migrate_v49(pool: &SqlitePool) -> Result<()> {
     add_column_if_missing(pool, "bearer_keys", "owner", "TEXT NOT NULL DEFAULT 'admin'").await?;
     // 活动日志操作者（D1）：免登录/无归属信息时记 admin。
     add_column_if_missing(pool, "activity_log", "username", "TEXT NOT NULL DEFAULT 'admin'").await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_activity_log_username ON activity_log(username)")
+        .execute(pool)
+        .await?;
     log::info!("[db] migration v49: added bearer_keys.kind/owner + activity_log.username");
     Ok(())
 }
@@ -1964,6 +2026,8 @@ async fn migrate_v21(pool: &SqlitePool) -> Result<()> {
         "CREATE INDEX IF NOT EXISTS idx_activity_log_server ON activity_log(server)",
         "CREATE INDEX IF NOT EXISTS idx_activity_log_tool ON activity_log(tool)",
         "CREATE INDEX IF NOT EXISTS idx_activity_log_status ON activity_log(status)",
+        "CREATE INDEX IF NOT EXISTS idx_activity_log_group_name ON activity_log(group_name)",
+        "CREATE INDEX IF NOT EXISTS idx_activity_log_key_name ON activity_log(key_name)",
         "CREATE INDEX IF NOT EXISTS idx_app_log_created_at ON app_log(created_at DESC)",
         "CREATE INDEX IF NOT EXISTS idx_builtin_prompts_name ON builtin_prompts(name)",
         "CREATE INDEX IF NOT EXISTS idx_builtin_resources_name ON builtin_resources(name)",
@@ -2237,9 +2301,74 @@ async fn create_index_if_column_exists(
     Ok(())
 }
 
+
+/// v56 -> v57 (上游 credentialTemplate parity): servers.credential_template —
+/// 个人凭据槽位声明（JSON array of {target,name,label,allowed}）。
+async fn migrate_v57(pool: &SqlitePool) -> Result<()> {
+    let cols = sqlx::query("PRAGMA table_info(servers)").fetch_all(pool).await?;
+    let names: Vec<String> = cols
+        .iter()
+        .filter_map(|r| r.try_get::<String, _>("name").ok())
+        .collect();
+    if !names.iter().any(|x| x == "credential_template") {
+        sqlx::query("ALTER TABLE servers ADD COLUMN credential_template TEXT")
+            .execute(pool)
+            .await?;
+    }
+    log::info!("[db] migration v57: servers.credential_template");
+    Ok(())
+}
+
+async fn migrate_v58(pool: &SqlitePool) -> Result<()> {
+    // 上游 SkillPublication 同步：enabled（暂停/恢复发布）+ global（发布到
+    // 全局端点，仅 admin 可改）。
+    let cols = sqlx::query("PRAGMA table_info(skills)").fetch_all(pool).await?;
+    let names: Vec<String> = cols
+        .iter()
+        .filter_map(|r| r.try_get::<String, _>("name").ok())
+        .collect();
+    if !names.iter().any(|x| x == "publication_enabled") {
+        sqlx::query("ALTER TABLE skills ADD COLUMN publication_enabled INTEGER NOT NULL DEFAULT 1")
+            .execute(pool)
+            .await?;
+    }
+    if !names.iter().any(|x| x == "global_publish") {
+        sqlx::query("ALTER TABLE skills ADD COLUMN global_publish INTEGER NOT NULL DEFAULT 0")
+            .execute(pool)
+            .await?;
+    }
+    log::info!("[db] migration v58: skills.publication_enabled + skills.global_publish");
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 回归（2026-12-11 线上事故）：v48 的 DDL 在已打过 v48+ 版本戳的库上
+    /// 永远不会重入，users.user_groups 缺失 → 所有用户查询报
+    /// "no such column: user_groups"。repair_schema 必须每次启动自愈。
+    #[tokio::test]
+    async fn repair_schema_restores_missing_user_groups_column() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect in-memory sqlite");
+        run_pending(&pool).await.expect("run migrations");
+        // 模拟「版本戳已超 v48 但列缺失」的库
+        sqlx::query("ALTER TABLE users DROP COLUMN user_groups")
+            .execute(&pool)
+            .await
+            .expect("drop column");
+        repair_schema(&pool).await.expect("repair");
+        let n: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pragma_table_info('users') WHERE name = 'user_groups'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(n, 1, "repair_schema must re-add users.user_groups");
+    }
 
     /// v39: decision_history 表 + created_at 索引存在，且 run_pending 幂等。
     #[tokio::test]

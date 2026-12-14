@@ -37,6 +37,10 @@ vi.mock('@/contexts/BuiltinDataContext', () => ({
 vi.mock('@/hooks/useGroupData', () => ({ useGroupData: () => ({ groups: listState.groups }) }));
 vi.mock('@/hooks/useSkillData', () => ({ useSkillData: () => ({ skills: listState.skills }) }));
 vi.mock('@/hooks/useRagData', () => ({ useRagData: () => ({ ragDocs: listState.ragDocs }) }));
+const settingsState = vi.hoisted(() => ({
+  routingConfig: { multiUser: true, skipAuth: false },
+}));
+vi.mock('@/hooks/useSettingsData', () => ({ useSettingsData: () => settingsState }));
 vi.mock('@/components/PermissionChecker', () => ({
   PermissionChecker: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   usePermissionCheck: () => true,
@@ -67,12 +71,32 @@ const adminUser = { id: 1, username: 'admin', isAdmin: true, permissions: ['*'] 
 
 beforeEach(() => {
   authState.auth.user = adminUser;
+  settingsState.routingConfig = { multiUser: true, skipAuth: false };
   serverState.allServers = [{ name: 'a' }, { name: 'b' }];
   tauriState.tauri = false;
   activityMocks.impl = () => Promise.resolve(true);
 });
 
 afterEach(() => cleanup());
+
+describe('Sidebar /users gating（多用户体系）', () => {
+  it('多用户开启：admin 渲染用户菜单', () => {
+    renderSidebar();
+    expect(screen.getByRole('link', { name: /nav\.users/ })).toBeInTheDocument();
+  });
+
+  it('多用户关闭：不渲染用户菜单', () => {
+    settingsState.routingConfig = { multiUser: false, skipAuth: false };
+    renderSidebar();
+    expect(screen.queryByRole('link', { name: /nav\.users/ })).not.toBeInTheDocument();
+  });
+
+  it('免登录（skipAuth）同步关闭多用户：不渲染用户菜单', () => {
+    settingsState.routingConfig = { multiUser: true, skipAuth: true };
+    renderSidebar();
+    expect(screen.queryByRole('link', { name: /nav\.users/ })).not.toBeInTheDocument();
+  });
+});
 
 describe('Sidebar /skills gating', () => {
   it('admin 渲染 skills 项', () => {

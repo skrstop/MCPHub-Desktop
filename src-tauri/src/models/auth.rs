@@ -25,6 +25,9 @@ pub struct LoginResponse {
     #[serde(flatten)]
     pub token: AuthToken,
     pub permissions: Option<Vec<String>>,
+    /// admin 仍在用默认密码 admin/admin（前端弹强制改密提醒）。
+    #[serde(default)]
+    pub is_using_default_password: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

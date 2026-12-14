@@ -53,7 +53,14 @@ pub async fn needs_principal_client(username: &str, server_name: &str) -> bool {
     if username == "admin" || username.is_empty() {
         return false;
     }
-    crate::services::oauth_upstream::has_credentials_for(server_name, username).await
+    if crate::services::oauth_upstream::has_credentials_for(server_name, username).await {
+        return true;
+    }
+    // 个人凭据绑定（credentialTemplate 槽位/自定义字段）也要按用户注入；
+    // 共享客户端是 admin 身份，装不下别的用户的值 → 需要独立客户端。
+    !crate::services::user_prefs::credentials_for_connection(username, server_name)
+        .await
+        .is_empty()
 }
 
 /// Routing entry: call a tool as the given principal. `principal` is the
@@ -71,7 +78,9 @@ pub async fn call_tool_for_principal(
             return call_tool_as_principal(user, server_name, tool, arguments, None).await;
         }
     }
-    pool::call_tool(server_name, tool, arguments).await
+    // 非 admin 主体把用户名透传给内置通道（技能工具按 skill_visible 过滤，
+    // 防跨用户越权读；admin/None 保持全库面）。
+    pool::call_tool_for_viewer(server_name, tool, arguments, principal).await
 }
 
 /// Get-or-create the principal client for (username, server_name) and call
@@ -233,7 +242,23 @@ pub async fn evict_principal(username: &str, server_name: &str) {
         map.remove(&key)
     };
     if let Some(client_arc) = client_arc {
-        let _ = client_arc.lock().await.disconnect().await;
+        // 有界等待（同 pool::disconnect_server_inner）：凭据轮换/驱逐命令
+        // 不应被在途慢调用挂起；超时转后台 disconnect。
+        const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+        let locked = tokio::time::timeout(LOCK_WAIT, client_arc.lock()).await;
+        match locked {
+            Ok(mut c) => {
+                let _ = c.disconnect().await;
+            }
+            Err(_) => {
+                drop(locked);
+                log::warn!("[principal-pool] client busy; deferring evict disconnect to background for {} -> {}", username, server_name);
+                tokio::spawn(async move {
+                    let mut c = client_arc.lock().await;
+                    let _ = c.disconnect().await;
+                });
+            }
+        }
         log::info!("[principal-pool] Evicted principal client for {} -> {}", username, server_name);
     }
 }

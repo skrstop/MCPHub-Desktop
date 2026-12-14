@@ -1,10 +1,13 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Skill, ScannedSkill, SkillAgent, ExportResultItem } from '@/types';
+import { Skill, ScannedSkill, SkillAgent, ExportResultItem, Group } from '@/types';
 import { useSkillData } from '@/hooks/useSkillData';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/contexts/ToastContext';
 import {
+  FolderOpen,
+  FileText,
+  Rocket,
   Plus,
   Search,
   X,
@@ -30,6 +33,7 @@ import { apiGet } from '@/utils/fetchInterceptor';
 import Pagination from '@/components/ui/Pagination';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import DiscoverDialog from '@/components/skills/DiscoverDialog';
+import SkillPublicationForm from '@/components/skills/SkillPublicationForm';
 import {
   scanSkillsForImport,
   scanFolderForSkills,
@@ -41,8 +45,17 @@ import {
   createSkillAgent,
   deleteSkillAgent,
   updateSkillSharing,
+  getSkillFiles,
+  type SkillPublicationUpdate,
+  importSkills,
+  installRemoteSkill,
+  cleanupRemoteSkill,
 } from '@/services/skillService';
 import { searchSkills } from '@/services/skillService';
+import { getGroupTools } from '@/services/groupService';
+import { useGroupData } from '@/hooks/useGroupData';
+import { useServerData } from '@/hooks/useServerData';
+import { usePermissionPoint } from '@/utils/domainAccess';
 
 // ───────────────────────────────────────────────────────────────────────────
 // Method help icon (?): click to toggle a popover explaining the difference
@@ -141,10 +154,11 @@ interface ImportDialogProps {
   onImport: (
     items: Array<{ agentId: string; dirName: string; path?: string }>,
   ) => Promise<{ success: boolean; message?: string }>;
+  onImported?: () => void;
   onClose: () => void;
 }
 
-const ImportDialog: React.FC<ImportDialogProps> = ({ onImport, onClose }) => {
+const ImportDialog: React.FC<ImportDialogProps> = ({ onImport, onImported, onClose }) => {
   const { t } = useTranslation();
   const { showToast } = useToast();
   const [scanning, setScanning] = useState(true);
@@ -165,8 +179,16 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ onImport, onClose }) => {
   // One-click filter: show only agents that have at least one scanned skill.
   // Default ON — empty agents are noise in the common import flow.
   const [hideEmptyAgents, setHideEmptyAgents] = useState(true);
+  // 镜像上游 SkillImportDialog：顶部来源选择表单。本地目录进入第二步
+  // （desktop 批量扫描+勾选优势保留）；URL 来源单输入框直接导入。
+  const [source, setSource] = useState<'directory' | 'github' | 'skills-sh'>('directory');
+  const [step, setStep] = useState<'form' | 'scan'>('form');
+  const [url, setUrl] = useState('');
+  const [remoteBusy, setRemoteBusy] = useState(false);
+  const [remoteError, setRemoteError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (step !== 'scan') return;
     let cancelled = false;
     (async () => {
       try {
@@ -187,7 +209,51 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ onImport, onClose }) => {
     return () => {
       cancelled = true;
     };
-  }, [t]);
+  }, [t, step]);
+
+  const handleRemoteImport = async () => {
+    const trimmed = url.trim();
+    if (!trimmed || remoteBusy) return;
+    setRemoteBusy(true);
+    setRemoteError(null);
+    try {
+      const scanned: ScannedSkill[] = await installRemoteSkill(trimmed);
+      const importable = scanned.filter((s) => !s.isSymlink && !s.alreadyImported);
+      if (importable.length === 0) {
+        setRemoteError(t('skills.discoverNothingToInstall'));
+        return;
+      }
+      const result = await importSkills(
+        importable.map((s) => ({ agentId: '__manual__', dirName: s.dirName, path: s.path })),
+      );
+      // 与 DiscoverDialog 同口径：全部失败时 import_skills 不抛错而是回
+      // failureCount/results——不能当成功关窗，要把逐条失败原因透出。
+      const count = result?.successCount ?? 0;
+      if (count > 0) {
+        showToast(t('skills.importSuccess', { count }), 'success');
+        // 部分失败：成功关窗前把失败条目数透出，不让失败原因静默丢失。
+        const failed = (result?.results ?? []).filter((r) => !r.success).length;
+        if (failed > 0) {
+          showToast(t('skills.importPartialFailure', { count: failed }), 'error');
+        }
+        // 远程导入走的是 skillService 直连（不经 useSkillData.importSkills），
+        // 必须显式刷新技能列表，否则对话框关闭后列表/计数停留在导入前。
+        onImported?.();
+        onClose();
+      } else {
+        const detail = (result?.results ?? [])
+          .filter((r) => !r.success && r.message)
+          .map((r) => r.message)
+          .join('; ');
+        setRemoteError(detail || t('skills.importError'));
+      }
+    } catch (err) {
+      setRemoteError(err instanceof Error ? err.message : t('skills.importError'));
+    } finally {
+      void cleanupRemoteSkill().catch(() => undefined);
+      setRemoteBusy(false);
+    }
+  };
 
   const handleSelectFolder = async () => {
     try {
@@ -206,12 +272,13 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ onImport, onClose }) => {
         return Array.from(byPath.values());
       });
       // Default-select the importable manual skills (ignore symlinks +
-      // already-imported). Keys: __manual__::<dirName>.
+      // already-imported). Keys: __manual__::<path>（path 唯一，避免不同
+      // 手选文件夹中同名 dirName 的技能共享 selection key 互相串选）。
       const importable = found.filter((s) => !s.isSymlink && !s.alreadyImported);
       if (importable.length > 0) {
         setSelected((prev) => {
           const next = new Set(prev);
-          for (const s of importable) next.add(`__manual__::${s.dirName}`);
+          for (const s of importable) next.add(`__manual__::${s.path}`);
           return next;
         });
       }
@@ -306,10 +373,14 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ onImport, onClose }) => {
   const handleSubmit = async () => {
     // Build a lookup key→skill so manual items can carry their `path`.
     const allSkills = [...scanned, ...manualSkills];
-    const byKey = new Map(allSkills.map((s) => [`${s.agentId}::${s.dirName}`, s]));
+    const skillKey = (sk: ScannedSkill) =>
+      sk.agentId === '__manual__' ? `__manual__::${sk.path}` : `${sk.agentId}::${sk.dirName}`;
+    const byKey = new Map(allSkills.map((s) => [skillKey(s), s]));
     const items: Array<{ agentId: string; dirName: string; path?: string }> = [];
     for (const key of selected) {
-      const [agentId, dirName] = key.split('::');
+      const sep = key.indexOf('::');
+      const agentId = key.slice(0, sep);
+      const dirName = key.slice(sep + 2);
       const skill = byKey.get(key);
       // Manual skills (agentId === '__manual__') send their `path` so the
       // backend imports from that folder with NO source-agent record.
@@ -328,7 +399,7 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ onImport, onClose }) => {
 
   return (
     <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-gray-800 rounded-xl shadow-2xl max-w-4xl w-full mx-4 border border-gray-100 dark:border-gray-700 max-h-[90vh] flex flex-col">
+      <div className="bg-white dark:bg-gray-800 rounded-xl shadow-2xl max-w-lg w-full mx-4 border border-gray-100 dark:border-gray-700 max-h-[90vh] flex flex-col">
         <div className="flex items-center justify-between p-5 border-b border-[var(--hub-line-2)]">
           <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100">
             {t('skills.importDialogTitle')}
@@ -339,7 +410,73 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ onImport, onClose }) => {
         </div>
 
         <div className="flex-1 overflow-y-auto p-5">
-          {scanning ? (
+          {step === 'form' ? (
+            /* 镜像上游 SkillImportDialog：来源选择表单（目录 / GitHub / skills.sh）。 */
+            <div className="space-y-4" style={{ paddingTop: 4 }}>
+              <label className="flex flex-col gap-1">
+                <span className="hub-sect">{t('skills.importSource')}</span>
+                <select
+                  className="hub-input"
+                  value={source}
+                  onChange={(e) => {
+                    setSource(e.target.value as 'directory' | 'github' | 'skills-sh');
+                    setUrl('');
+                    setRemoteError(null);
+                  }}
+                >
+                  <option value="directory">{t('skills.importSourceLocal')}</option>
+                  <option value="github">GitHub</option>
+                  <option value="skills-sh">skills.sh</option>
+                </select>
+              </label>
+              {source === 'directory' ? (
+                <div className="text-[12.5px]" style={{ color: 'var(--hub-ink-3)' }}>
+                  {t('skills.importSourceLocalHint')}
+                </div>
+              ) : (
+                <label className="flex flex-col gap-1">
+                  <span className="hub-sect">
+                    {source === 'github' ? t('skills.importSourceGithub') : t('skills.importSourceSkillsSh')}
+                  </span>
+                  <input
+                    className="hub-input w-full"
+                    type="url"
+                    autoFocus
+                    value={url}
+                    placeholder={
+                      source === 'github'
+                        ? 'https://github.com/owner/repo/tree/main/skill-name'
+                        : 'https://skills.sh/owner/repo/skill-name'
+                    }
+                    onChange={(e) => setUrl(e.target.value)}
+                  />
+                </label>
+              )}
+              {remoteError && (
+                <div className="bg-red-50 border-l-4 border-red-500 text-red-700 p-3 rounded-md text-sm">
+                  {remoteError}
+                </div>
+              )}
+              <div className="flex justify-end gap-2">
+                <button onClick={onClose} className="hub-btn" disabled={remoteBusy}>
+                  {t('common.cancel')}
+                </button>
+                {source === 'directory' ? (
+                  <button onClick={() => setStep('scan')} className="hub-btn primary">
+                    {t('skills.importScanButton')}
+                  </button>
+                ) : (
+                  <button
+                    onClick={handleRemoteImport}
+                    className="hub-btn primary"
+                    disabled={remoteBusy || !url.trim()}
+                  >
+                    {remoteBusy ? t('skills.importRemoteImporting') : t('skills.import')}
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : scanning ? (
             <div className="flex items-center justify-center gap-2 py-10 text-[var(--hub-ink-3)]">
               <Loader2 size={16} className="animate-spin" />
               <span className="text-[13px]">{t('skills.scanLoading')}</span>
@@ -487,7 +624,10 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ onImport, onClose }) => {
                           </div>
                         ) : (
                         g.skills.map((s) => {
-                          const key = `${s.agentId}::${s.dirName}`;
+                          const key =
+                            s.agentId === '__manual__'
+                              ? `__manual__::${s.path}`
+                              : `${s.agentId}::${s.dirName}`;
                           const alreadyImported = s.alreadyImported;
                           const disabled = alreadyImported || s.isSymlink;
                           const checked = selected.has(key);
@@ -562,8 +702,17 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ onImport, onClose }) => {
           )}
         </div>
 
+        {step === 'scan' && (
         <div className="flex items-center justify-between gap-2 p-5 border-t border-[var(--hub-line-2)]">
           <div className="flex items-center gap-3 min-w-0">
+            <button
+              onClick={() => setStep('form')}
+              disabled={importing}
+              className="hub-btn flex items-center gap-1.5"
+              title={t('skills.importBackToSource')}
+            >
+              {t('skills.importBackToSource')}
+            </button>
             <button
               onClick={handleSelectFolder}
               disabled={importing}
@@ -590,142 +739,160 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ onImport, onClose }) => {
             </button>
           </div>
         </div>
+        )}
       </div>
     </div>
   );
 };
 
 // ───────────────────────────────────────────────────────────────────────────
-// SharingEditor (P6, origin #1608): visibility selector + user/group share
-// editing inside the View dialog. Visible to admin or the skill owner only
-// (the backend rejects non-owner writes anyway).
+// PublicationEditor (上游 SkillPublicationForm 全量镜像)：可见性
+// (private|group|public) + 组共享候选 + 发布范围（全局端点/分组路由/投递
+// 方式/暂停恢复）。仅 admin 或技能所有者可见（后端也强校验）。
 // ───────────────────────────────────────────────────────────────────────────
-const SharingEditor: React.FC<{ skill: Skill; onSaved: (s: Skill) => void }> = ({ skill, onSaved }) => {
+const PublicationEditor: React.FC<{ skill: Skill; onSaved: (s: Skill) => void }> = ({ skill, onSaved }) => {
   const { t } = useTranslation();
   const { showToast } = useToast();
   const { auth } = useAuth();
-  const isAdmin = auth.user?.isAdmin;
+  const isAdmin = !!auth.user?.isAdmin;
   const isOwner = !!skill.owner && skill.owner === auth.user?.username;
-  const [visibility, setVisibility] = useState<'private' | 'public'>(skill.visibility === 'public' ? 'public' : 'private');
-  const [usersText, setUsersText] = useState((skill.sharedWithUsers ?? []).join(', '));
-  const [groupsText, setGroupsText] = useState((skill.sharedWithUserGroups ?? []).join(', '));
-  // 上游 #1587：技能发布到的分组（MCP 工具投递面）。
-  const [groupIds, setGroupIds] = useState<string[]>(skill.groupIds ?? []);
-  const [allGroups, setAllGroups] = useState<Array<{ id: string; name: string }>>([]);
-  const [saving, setSaving] = useState(false);
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [groupsLoading, setGroupsLoading] = useState(true);
+  const [groupsError, setGroupsError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     let alive = true;
-    apiGet<Array<{ id: string; name: string }>>('/groups')
-      .then((gs) => {
-        if (alive) setAllGroups((gs ?? []).map((g) => ({ id: g.id, name: g.name })));
+    setGroupsLoading(true);
+    apiGet<{ success: boolean; data?: Group[] } | Group[]>('/groups')
+      .then((res) => {
+        // tauri 模式下 apiGet 返回 {success, data} 包装；web 模式返回裸数组。
+        const gs = Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : [];
+        if (alive) setGroups(gs);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (alive) setGroupsError(t('skills.shareSaveError'));
+      })
+      .finally(() => {
+        if (alive) setGroupsLoading(false);
+      });
     return () => {
       alive = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (!isAdmin && !isOwner) return null;
 
-  const save = async () => {
-    setSaving(true);
+  const save = async (payload: SkillPublicationUpdate): Promise<boolean> => {
+    setBusy(true);
+    setError('');
     try {
-      const updated = await updateSkillSharing(skill.id, {
-        visibility,
-        sharedWithUsers: usersText.split(',').map((u) => u.trim()).filter(Boolean),
-        sharedWithUserGroups: groupsText.split(',').map((g) => g.trim()).filter(Boolean),
-        groupIds,
-      });
+      const updated = await updateSkillSharing(skill.id, payload);
       onSaved(updated);
       showToast(t('skills.shareSaved'), 'success');
+      return true;
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('skills.shareSaveError'), 'error');
+      setError(err instanceof Error ? err.message : t('skills.shareSaveError'));
+      return false;
     } finally {
-      setSaving(false);
+      setBusy(false);
     }
   };
 
   return (
-    <div className="hub-card" style={{ padding: 12, background: 'var(--hub-surface)' }}>
-      <div className="hub-sect" style={{ marginBottom: 8 }}>
-        {t('skills.sharing')}
-      </div>
-      <div className="flex items-center gap-4 flex-wrap" style={{ marginBottom: 8 }}>
-        <label className="flex items-center gap-1.5 text-[13px]" style={{ color: 'var(--hub-ink-2)' }}>
-          <input
-            type="radio"
-            name={`vis-${skill.id}`}
-            checked={visibility === 'private'}
-            onChange={() => setVisibility('private')}
-            className="hub-checkbox"
-          />
-          {t('skills.visibilityPrivate')}
-        </label>
-        <label className="flex items-center gap-1.5 text-[13px]" style={{ color: 'var(--hub-ink-2)' }}>
-          <input
-            type="radio"
-            name={`vis-${skill.id}`}
-            checked={visibility === 'public'}
-            onChange={() => setVisibility('public')}
-            className="hub-checkbox"
-          />
-          {t('skills.visibilityPublic')}
-        </label>
-      </div>
-      {visibility === 'private' && (
-        <div className="space-y-2">
-          <input
-            type="text"
-            value={usersText}
-            onChange={(e) => setUsersText(e.target.value)}
-            placeholder={t('skills.shareUsersPlaceholder')}
-            className="w-full px-3 py-1.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 form-input text-[13px]"
-          />
-          <input
-            type="text"
-            value={groupsText}
-            onChange={(e) => setGroupsText(e.target.value)}
-            placeholder={t('skills.shareGroupsPlaceholder')}
-            className="w-full px-3 py-1.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 form-input text-[13px]"
-          />
-        </div>
-      )}
-      {/* 上游 #1587：发布到分组（分组路由 skillsDelivery=tools/both 时经 MCP 工具暴露）。 */}
-      {allGroups.length > 0 && (
-        <div style={{ marginTop: 8 }}>
-          <div className="hub-sect" style={{ marginBottom: 4 }}>
-            {t('skills.publishToGroups')}
-          </div>
-          <div className="flex flex-wrap gap-3">
-            {allGroups.map((g) => (
-              <label key={g.id} className="flex items-center gap-1.5 text-[13px]" style={{ color: 'var(--hub-ink-2)' }}>
-                <input
-                  type="checkbox"
-                  className="hub-checkbox"
-                  checked={groupIds.includes(g.id)}
-                  onChange={(e) =>
-                    setGroupIds((prev) => (e.target.checked ? [...prev, g.id] : prev.filter((x) => x !== g.id)))
-                  }
-                />
-                {g.name}
-              </label>
-            ))}
-          </div>
-        </div>
-      )}
-      <div className="flex justify-end" style={{ marginTop: 8 }}>
-        <button onClick={save} className="hub-btn primary sm" disabled={saving}>
-          {saving ? t('common.saving') : t('common.save')}
-        </button>
-      </div>
+    <div className="hub-card" style={{ padding: 16, background: 'var(--hub-surface)' }}>
+      <SkillPublicationForm
+        skill={skill}
+        groups={groups}
+        groupsLoading={groupsLoading}
+        groupsError={groupsError}
+        globalRoute
+        isAdmin={isAdmin}
+        currentUsername={auth.user?.username}
+        busy={busy}
+        error={error}
+        onClose={() => undefined}
+        onSave={save}
+      />
     </div>
   );
 };
 
-// ───────────────────────────────────────────────────────────────────────────
 // View dialog: show a skill's detail and the agents it has been exported to.
 // ───────────────────────────────────────────────────────────────────────────
+// 文件树形结构（只列路径，不展示内容；文件夹可折叠）。
+type FileTreeNode = {
+  name: string;
+  path: string;
+  isDir: boolean;
+  children: Map<string, FileTreeNode>;
+};
+
+const FileTree: React.FC<{ files: string[] }> = ({ files }) => {
+  const root: FileTreeNode = { name: '', path: '', isDir: true, children: new Map() };
+  for (const f of files) {
+    const isDir = f.endsWith('/');
+    const parts = f.replace(/\/+$/, '').split('/').filter(Boolean);
+    let cur = root;
+    parts.forEach((part, i) => {
+      const leaf = i === parts.length - 1;
+      if (!cur.children.has(part)) {
+        cur.children.set(part, {
+          name: part,
+          path: parts.slice(0, i + 1).join('/') + (leaf && isDir ? '/' : ''),
+          isDir: leaf ? isDir : true,
+          children: new Map(),
+        });
+      }
+      cur = cur.children.get(part)!;
+    });
+  }
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const toggle = (path: string) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  const renderNodes = (nodes: Map<string, FileTreeNode>, depth: number): React.ReactNode =>
+    [...nodes.values()]
+      .sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1))
+      .map((n) => (
+        <React.Fragment key={n.path}>
+          <div
+            className="flex items-center gap-1.5 hub-mono truncate py-1 pr-2 hover:bg-[var(--hub-surface-hover)]"
+            style={{
+              paddingLeft: 8 + depth * 14,
+              fontSize: 12,
+              color: n.isDir ? 'var(--hub-ink)' : 'var(--hub-ink-2)',
+              cursor: n.isDir ? 'pointer' : 'default',
+            }}
+            title={n.path}
+            onClick={() => n.isDir && toggle(n.path)}
+          >
+            {n.isDir ? (
+              collapsed.has(n.path) ? <Folder size={13} /> : <FolderOpen size={13} />
+            ) : (
+              <FileText size={13} />
+            )}
+            <span className="truncate">{n.name}</span>
+          </div>
+          {n.isDir && !collapsed.has(n.path) && renderNodes(n.children, depth + 1)}
+        </React.Fragment>
+      ));
+  return (
+    <div
+      className="rounded border overflow-y-auto"
+      style={{ borderColor: 'var(--hub-line)', background: 'var(--hub-bg-2)', maxHeight: '60vh' }}
+    >
+      {renderNodes(root.children, 0)}
+    </div>
+  );
+};
+
 interface ViewDialogProps {
   skillId: string;
   onUninstall: (
@@ -742,6 +909,8 @@ const ViewDialog: React.FC<ViewDialogProps> = ({ skillId, onUninstall, onClose }
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [uninstallTarget, setUninstallTarget] = useState<{ agentId: string; agentName: string } | null>(null);
+  // 文件清单（仅路径，不读内容）
+  const [files, setFiles] = useState<string[]>([]);
 
   const refetch = async () => {
     try {
@@ -750,6 +919,7 @@ const ViewDialog: React.FC<ViewDialogProps> = ({ skillId, onUninstall, onClose }
     } catch {
       // keep existing
     }
+    void getSkillFiles(skillId).then(setFiles).catch(() => setFiles([]));
   };
 
   useEffect(() => {
@@ -760,6 +930,11 @@ const ViewDialog: React.FC<ViewDialogProps> = ({ skillId, onUninstall, onClose }
         const data = await getSkill(skillId);
         if (cancelled) return;
         setSkill(data);
+        void getSkillFiles(skillId)
+          .then((f) => {
+            if (!cancelled) setFiles(f);
+          })
+          .catch(() => undefined);
       } catch (err) {
         if (cancelled) return;
         setError(err instanceof Error ? err.message : t('skills.fetchError'));
@@ -805,7 +980,8 @@ const ViewDialog: React.FC<ViewDialogProps> = ({ skillId, onUninstall, onClose }
           ) : error ? (
             <div className="bg-red-50 border-l-4 border-red-500 text-red-700 p-4 rounded-md text-sm">{error}</div>
           ) : skill ? (
-            <div className="space-y-4">
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px] gap-5">
+              <div className="space-y-4 min-w-0">
               <div>
                 <div className="flex items-center gap-2 flex-wrap min-w-0">
                   <span className="font-medium text-[15px] truncate" style={{ color: 'var(--hub-ink)', maxWidth: 250 }} title={skill.name}>
@@ -822,7 +998,6 @@ const ViewDialog: React.FC<ViewDialogProps> = ({ skillId, onUninstall, onClose }
                 )}
               </div>
 
-              <SharingEditor skill={skill} onSaved={(s) => setSkill(s)} />
 
               <div>
                 {skill.exports.length === 0 ? (
@@ -879,6 +1054,21 @@ const ViewDialog: React.FC<ViewDialogProps> = ({ skillId, onUninstall, onClose }
                     ))}
                     </div>
                   </div>
+                )}
+              </div>
+              </div>
+
+              {/* 右列：文件树（仅路径，不展示内容） */}
+              <div className="min-w-0">
+                <div className="text-[13px] font-medium mb-1.5" style={{ color: 'var(--hub-ink-2)' }}>
+                  {t('skills.fileList')}
+                </div>
+                {files.length === 0 ? (
+                  <div className="text-[12.5px]" style={{ color: 'var(--hub-ink-3)' }}>
+                    {t('skills.noFiles')}
+                  </div>
+                ) : (
+                  <FileTree files={files} />
                 )}
               </div>
             </div>
@@ -2276,8 +2466,10 @@ const SkillsPage: React.FC = () => {
 
   const [showImport, setShowImport] = useState(false);
   const [showDiscover, setShowDiscover] = useState(false);
+  const [showTools, setShowTools] = useState(false);
   const [showAgentMgmt, setShowAgentMgmt] = useState(false);
   const [viewSkillId, setViewSkillId] = useState<string | null>(null);
+  const [publicationSkill, setPublicationSkill] = useState<Skill | null>(null);
   const [showExport, setShowExport] = useState(false);
   const [installSkill, setInstallSkill] = useState<Skill | null>(null);
   const [skillToDelete, setSkillToDelete] = useState<Skill | null>(null);
@@ -2289,6 +2481,7 @@ const SkillsPage: React.FC = () => {
   const [pageItems, setPageItems] = useState<Skill[]>([]);
   const [pageTotal, setPageTotal] = useState(0);
   const [pageLoading, setPageLoading] = useState(false);
+  const [pageError, setPageError] = useState<string | null>(null);
   const reqIdRef = useRef(0);
 
   useEffect(() => {
@@ -2301,10 +2494,13 @@ const SkillsPage: React.FC = () => {
         if (id !== reqIdRef.current) return;
         setPageItems(res.items);
         setPageTotal(res.total);
-      } catch {
+        setPageError(null);
+      } catch (e) {
         if (id !== reqIdRef.current) return;
+        // 失败不再静默吞掉：未认证/无权限时呈现空态会误导用户。
         setPageItems([]);
         setPageTotal(0);
+        setPageError(e instanceof Error ? e.message : String(e));
       } finally {
         if (id === reqIdRef.current) setPageLoading(false);
       }
@@ -2418,7 +2614,17 @@ const SkillsPage: React.FC = () => {
     <div>
       <div className="flex items-end justify-between gap-4 mb-6">
         <div>
-          <h1 className="hub-h1">{t('pages.skills.title')}</h1>
+          <div className="flex items-center gap-2">
+            <h1 className="hub-h1">{t('pages.skills.title')}</h1>
+            <button
+              type="button"
+              onClick={() => setShowTools(true)}
+              className="hub-btn sm"
+              title={t('groups.viewTools')}
+            >
+              {t('groups.viewTools')}
+            </button>
+          </div>
           <p className="hub-sub">
             <span className="hub-num">{skills.length}</span> {t('nav.skills').toLowerCase()}
           </p>
@@ -2451,7 +2657,7 @@ const SkillsPage: React.FC = () => {
             padding: '10px 14px',
             borderColor: 'oklch(0.85 0.1 25)',
             background: 'oklch(0.97 0.03 25)',
-            color: 'oklch(0.4 0.18 25)',
+            color: 'var(--hub-err)',
           }}
         >
           <div className="flex items-center gap-2 min-w-0">
@@ -2474,7 +2680,10 @@ const SkillsPage: React.FC = () => {
             <Search size={13} style={{ color: 'var(--hub-ink-3)' }} />
             <input
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1); // 搜索词变化回到第 1 页（钳制只防越界，不回首页）
+              }}
               className="flex-1 bg-transparent outline-none text-[13px]"
               style={{ color: 'var(--hub-ink)' }}
               placeholder={t('common.searchPlaceholder') || 'Search…'}
@@ -2534,6 +2743,11 @@ const SkillsPage: React.FC = () => {
         </div>
       ) : (
         <>
+          {pageError && (
+            <div className="hub-card p-3 mb-3 text-[13px]" style={{ color: 'var(--hub-err)' }} role="alert">
+              {pageError}
+            </div>
+          )}
           {visibleSkills.length === 0 ? (
             <div className="hub-card p-10 text-center" style={{ color: 'var(--hub-ink-3)' }}>
               {t('common.noResults')}
@@ -2612,6 +2826,15 @@ const SkillsPage: React.FC = () => {
                       </div>
                     </div>
                     <div className="flex items-center gap-1 ml-3">
+                      {(isAdmin || (skill.owner && skill.owner === auth.user?.username)) && (
+                        <button
+                          onClick={() => setPublicationSkill(skill)}
+                          className="hub-icon-btn sm"
+                          title={t('skills.publication')}
+                        >
+                          <Rocket size={13} />
+                        </button>
+                      )}
                       {isAdmin && (
                         <button
                           onClick={() => setInstallSkill(skill)}
@@ -2727,6 +2950,7 @@ const SkillsPage: React.FC = () => {
       {showImport && (
         <ImportDialog
           onImport={handleImport}
+          onImported={refreshSkills}
           onClose={() => setShowImport(false)}
         />
       )}
@@ -2738,6 +2962,45 @@ const SkillsPage: React.FC = () => {
           onUninstall={handleUninstall}
           onClose={() => setViewSkillId(null)}
         />
+      )}
+
+      {publicationSkill && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          style={{ background: 'rgba(0,0,0,0.45)' }}
+          onClick={() => setPublicationSkill(null)}
+        >
+          <div
+            className="hub-card"
+            style={{
+              width: 640,
+              maxWidth: '100%',
+              maxHeight: '85vh',
+              overflowY: 'auto',
+              padding: 16,
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <PublicationEditor
+              skill={publicationSkill}
+              onSaved={(updated) => {
+                setPublicationSkill(updated);
+                setPageItems((prev) =>
+                  prev.map((it) => (it.id === updated.id ? updated : it)),
+                );
+                // 发布状态改变 skills.group_ids——共享技能库（GroupCard
+                // 徽章/GroupsPage chips 的数据源）必须同步刷新，否则其他
+                // 页面停留在保存前的关联状态。
+                refreshSkills();
+              }}
+            />
+            <div className="flex justify-end" style={{ marginTop: 12 }}>
+              <button className="hub-btn sm" onClick={() => setPublicationSkill(null)}>
+                {t('common.close')}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Export dialog (bulk, multi-select) */}
@@ -2767,6 +3030,108 @@ const SkillsPage: React.FC = () => {
           onClose={() => setSkillToDelete(null)}
         />
       )}
+
+      {/* 查看工具（同服务器/RAG/决策）：展示技能 MCP 工具目录 */}
+      {showTools && <SkillToolsDialog onClose={() => setShowTools(false)} />}
+    </div>
+  );
+};
+
+/** 技能 MCP 工具（skill_list / skill_get / skill_get_file）
+ *  查看弹窗：镜像 RAG / 决策页的 ToolsDialog。数据来自开启了技能投递
+ *  （tools/both）的分组的 tools/list；未开启任何分组时给出提示。 */
+export const SkillToolsDialog: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const { t } = useTranslation();
+  const { allServers } = useServerData();
+  // 技能工具现挂在内置 mcphub-desktop 服务器（库非空即暴露），直接取其
+  // 实时目录中的 skill_list / skill_get / skill_get_file
+  // 三个工具——与服务器卡片所见一致（名称与 skill_mcp_tools.rs SKILL_TOOL_NAMES 对齐）。
+  const tools = useMemo(() => {
+    const builtin = allServers.find((s) => s.name === 'mcphub-desktop');
+    return (builtin?.tools ?? [])
+      .filter((tool) =>
+        ['skill_list', 'skill_get', 'skill_get_file'].includes(
+          String(tool.name ?? ''),
+        ),
+      )
+      .map((tool) => ({
+        name: tool.name,
+        description: tool.description ?? '',
+        inputSchema: tool.inputSchema as unknown as Record<string, unknown> | undefined,
+      }));
+  }, [allServers]);
+  const loading = false;
+  const error = '';
+  const noSource = tools.length === 0;
+
+  return (
+    <div
+      className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('groups.viewTools')}
+    >
+      <div className="bg-white dark:bg-gray-800 rounded-xl shadow-2xl max-w-2xl w-full mx-4 border border-gray-100 dark:border-gray-700 max-h-[90vh] flex flex-col">
+        <div className="flex items-center justify-between p-5 border-b border-[var(--hub-line-2)]">
+          <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100">
+            {t('groups.viewTools')} · {t('pages.skills.title')}
+          </h2>
+          <button onClick={onClose} className="hub-icon-btn sm" aria-label={t('common.close')}>
+            <X size={16} />
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto p-5 space-y-3">
+          {loading ? (
+            <div className="flex items-center gap-2 text-[13px]" style={{ color: 'var(--hub-ink-3)' }}>
+              <Loader2 size={14} className="animate-spin" /> {t('common.loading')}
+            </div>
+          ) : noSource ? (
+            <div className="text-[13px]" style={{ color: 'var(--hub-ink-3)' }}>
+              {t('groups.skillsDeliveryHint')}
+            </div>
+          ) : error ? (
+            <div className="text-[13px]" style={{ color: 'var(--hub-err)' }}>{error}</div>
+          ) : tools.length === 0 ? (
+            <div className="text-[13px]" style={{ color: 'var(--hub-ink-3)' }}>
+              {t('groups.toolsEmpty')}
+            </div>
+          ) : (
+            tools.map((tool, idx) => {
+              const name = String(tool.name ?? '');
+              const desc = String(tool.description ?? '');
+              const schema = tool.inputSchema as unknown as Record<string, unknown> | undefined;
+              const props = (schema?.properties ?? {}) as Record<string, Record<string, unknown>>;
+              const required = (schema?.required ?? []) as string[];
+              return (
+                <div
+                  key={`${name}-${idx}`}
+                  className="hub-card"
+                  style={{ padding: '12px 14px', background: 'var(--hub-surface)' }}
+                >
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <span className="hub-mono text-[13px] font-medium" style={{ color: 'var(--hub-ink)' }}>
+                      {name}
+                    </span>
+                  </div>
+                  <p className="text-[12.5px] mb-2" style={{ color: 'var(--hub-ink-2)' }}>{desc}</p>
+                  {Object.keys(props).length > 0 && (
+                    <div className="text-[12px]" style={{ color: 'var(--hub-ink-3)' }}>
+                      {Object.entries(props).map(([key, prop]) => (
+                        <div key={key} className="hub-mono">
+                          {key}
+                          {required.includes(key) && <span style={{ color: 'var(--hub-err)' }}> *</span>}
+                          {prop?.type ? ` (${String(prop.type)})` : ''}
+                          {prop?.description ? ` — ${String(prop.description)}` : ''}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
     </div>
   );
 };

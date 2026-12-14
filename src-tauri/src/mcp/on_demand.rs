@@ -25,6 +25,7 @@
 
 use super::client::McpClient;
 use super::pool;
+use super::progress;
 use crate::models::server::{Tool, ToolCallResult};
 use crate::services::{app_logger, server_service};
 use anyhow::{anyhow, Result};
@@ -258,6 +259,18 @@ async fn ensure_on_demand_client(
     // Fingerprint from the cfg actually spawned (R24): never re-read the DB,
     // or a mid-cold-start edit could pair a new fingerprint with old tools.
     let launch_fp = crate::services::capability_snapshot_service::launch_fingerprint(&cfg);
+    // Mirror the shared pool's post-connect update check (pool.rs): on-demand
+    // wake connects bypass `connect_server` entirely, so without this an
+    // npx/uvx server that is only ever woken on demand would never be checked
+    // for package updates. Fire-and-forget; independent of process state.
+    if progress::is_package_manager(&cfg.command) {
+        progress::spawn_update_check(
+            server_name.to_string(),
+            cfg.command.clone().unwrap_or_default(),
+            cfg.args.clone().unwrap_or_default(),
+            server_version.clone(),
+        );
+    }
     pool::mark_on_demand_awake(server_name, tools, server_version, protocol_version, launch_fp)
         .await;
 
@@ -820,7 +833,22 @@ pub async fn shutdown_on_demand_idle(server_name: &str, snapshot: Instant) {
 pub async fn shutdown_on_demand_lifecycle(server_name: &str) {
     let client_to_disconnect = tear_down_on_demand_client(server_name).await;
     if let Some(client_arc) = client_to_disconnect {
-        let mut client = client_arc.lock().await;
+        // 有界等待（pool::disconnect_server_inner 同模式）：慢工具调用持锁时
+        // 不阻塞禁用/删除/换凭据命令；超时转后台 disconnect。
+        const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+        let locked = tokio::time::timeout(LOCK_WAIT, client_arc.lock()).await;
+        let mut client = match locked {
+            Ok(c) => c,
+            Err(_) => {
+                drop(locked);
+                log::warn!("[on-demand] client busy; deferring disconnect to background for '{}'", server_name);
+                tokio::spawn(async move {
+                    let mut c = client_arc.lock().await;
+                    let _ = c.disconnect().await;
+                });
+                return;
+            }
+        };
         if let Err(e) = client.disconnect().await {
             log::warn!(
                 "[on-demand] Error disconnecting client for '{}' (lifecycle): {}",

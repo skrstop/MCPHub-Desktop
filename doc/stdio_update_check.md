@@ -1,5 +1,19 @@
 # 服务器页面新增「stdio 更新检测」按钮
 
+> **2026-12-11 修订**（实现后修四个检测链路 gap）：
+> 1. **on-demand 冷启动补检测**：`on_demand.rs` 唤醒连接成功后（`mark_on_demand_awake` 前）同样调 `spawn_update_check`——原先只有 `pool::connect_server` 触发，按需启动的服务器永远不检测。
+> 2. **registry 拉取失败不再静默**：`spawn_update_check` 拉取失败时发带 `error` 字段的 `server://update-available` 事件（不持久化）；前端 toast「{{name}} 更新检测失败」（每服务器 60s 冷却），且**保留**既有角标（error ≠ 已是最新）。
+> 3. **update 状态持久化 + 启动回放**：每次成功检测结果写 `config_json.packageUpdateStates`，新增 `list_update_states` 命令（`GET /servers/update-states`，须置于通用 `GET /servers/:name` 路由之前）；前端 `ServerInstallProgressContext` 挂载时回放，修复启动自动连接抢在 listener 前 emit 导致角标丢失的竞态。
+> 4. **command 匹配放宽**：`progress::package_manager_kind` 归一化（绝对路径、`.cmd/.exe/.ps1` shim、大小写、bunx→npx 族），`is_package_manager`/`extract_package_name`/`fetch_latest_version` 与 `reinstall_server` 的缓存清理判定、前端 `utils/packageManager.ts`（ServerCard/ServersPage）统一改用；原先字面 `npx`/`uvx` 比较会把 `/usr/local/bin/npx` 这类配置全部跳过。
+>
+> 首次检测静默记录版本（不提示）的行为**保留**——避免新装服务器首连即弹更新。
+>
+> **追加（同日）：「一键更新全部」——单按钮双状态**：不新增按钮。「stdio 更新检测」按钮在无待更新时点击跑批量检测；检测出 N 个 `hasUpdate`（且 `servers.manage`）后按钮原地变为「更新全部stdio(N)」（`updateAll` 文案，primary + Download 图标），点击 → `ConfirmDialog` 确认 → 逐个复用 `handleServerReinstall`（即单卡重装流程：清缓存 + 后台重连），各卡片经 `server://install-progress` 显示下载进度，`mark_reinstalled` 让重连后的检测自动清除角标、按钮自动翻回检测态；成功/失败分别 toast（`server.updateAllStarted`/`updateAllError`），单个失败不中断其余。只覆盖检测到新版本的服务器，不盲重装全部。文案 key：`updateAll`/`updateAllConfirm`/`updateAllStarted`/`updateAllError`/`updatingAll`（六语言）。注：有待更新时点击即进入更新流程，重新批量检测需先清掉待更新（更新完或改 DB 记录版本）。
+>
+> **恢复初始态的时机**：每个服务器角标清除 → N 递减 → N=0 按钮翻回「stdio 更新检测」。清除分两层：①点更新后**立即** `dismissUpdate` 乐观清除（同单卡「更新到 X」）；②后端重连成功后的检测消费 `mark_reinstalled` 记录新版本并发 `has_update=false` 兜底确认。**不会恢复**的情形：重连失败/registry 拉取失败时角标保留（error 事件不清角标），重启应用也保持（`packageUpdateStates` 回放）。为防重复触发，`updatingNames` 在途名单把按钮压在「更新中…（N）」禁用态，终态 = 重连检测 `hasUpdate=false` 事件、connect error 的 install-progress、或 3 分钟兜底 timer。
+>
+> **× 徽标（同日追加）**：「更新全部stdio(N)」态按钮右上角有红色 × —— 点击忽略这批更新提示：前端 `dismissUpdate` 即时清角标 + `POST /servers/dismiss-update-states`（`dismiss_update_states`，`servers.manage`）把 `packageUpdateStates.*.hasUpdate` 持久化为 false，**启动回放不会复活提示**。按钮随即翻回「stdio 更新检测」，可重新检测（重检若仍有新版本会再次进入更新态）；只清 `hasUpdate`，`current`/`latest` 保留。文案 key：`dismissUpdates`（六语言）。
+
 ## Context
 
 当前 stdio 服务器（npx/uvx）的更新检测**只在每次连接成功后被动触发一次**（`pool.rs` → `progress::spawn_update_check`），用户无法主动触发检测。本次需求两处主动入口：

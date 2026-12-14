@@ -202,7 +202,7 @@ export default function ReindexDialog({
       } else {
         s.chunking = { done: s.chunking.total!, total: s.chunking.total! };
       }
-      s.chunks = { done: p.chunksDone ?? 0, total: p.chunksTotal!, unit: '块' };
+      s.chunks = { done: p.chunksDone ?? 0, total: p.chunksTotal!, unit: t('pages.rag.chunksUnit') };
       s.embed = { done: p.chunksDone ?? 0, total: p.chunksTotal! };
     }
     const mk = (label: string, st: SubStat, tone: 'blue' | 'purple' | 'green', unit?: string) => ({

@@ -6,11 +6,33 @@ use crate::{
     services::{app_logger, log_service, server_tool_config_service},
 };
 use crate::commands::auth::SessionState;
+use crate::services::server_service;
 use std::collections::HashMap;
 use serde_json::Value;
 
 #[tauri::command]
-pub async fn list_tools(server_name: Option<String>) -> Result<Vec<Tool>, String> {
+pub async fn list_tools(
+    session: State<'_, SessionState>,
+    server_name: Option<String>,
+) -> Result<Vec<Tool>, String> {
+    // 与 list_servers 同级门控：工具面（名称/描述/inputSchema）属 servers.view
+    // 可见域，未授权会话不得枚举。
+    crate::commands::config::require_access(&session, "servers.view").await?;
+    // 归属过滤：非 admin 不得枚举他人 private 服务器的工具面（与 list_servers 同口径）
+    {
+        let principal = crate::services::data_scope::principal_from_session(&session)
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Some(name) = &server_name {
+            if let Some(p) = &principal {
+                if let Some(cfg) = server_service::get_by_name(name).await.map_err(|e| e.to_string())? {
+                    if !crate::services::data_scope::server_visible(p, &cfg) {
+                        return Err("Permission denied".to_string());
+                    }
+                }
+            }
+        }
+    }
     if let Some(name) = server_name {
         let tools = pool::list_tools_for(&name).await.map_err(|e| e.to_string())?;
         server_tool_config_service::apply_tool_filters(&name, tools)
@@ -18,9 +40,32 @@ pub async fn list_tools(server_name: Option<String>) -> Result<Vec<Tool>, String
             .map_err(|e| e.to_string())
     } else {
         let all_tools = pool::list_all_tools().await;
+        // 归属过滤（与 Some 分支同口径）：非 admin 不得枚举他人 private
+        // 服务器的工具面。
+        let principal = crate::services::data_scope::principal_from_session(&session)
+            .await
+            .map_err(|e| e.to_string())?;
+        let visible: std::collections::HashSet<String> = match &principal {
+            Some(p) if p.is_admin => all_tools.iter().map(|t| t.server_name.clone()).collect(),
+            Some(p) => {
+                let mut set = std::collections::HashSet::new();
+                for name in all_tools.iter().map(|t| t.server_name.clone()).collect::<std::collections::HashSet<_>>() {
+                    if let Ok(Some(cfg)) = server_service::get_by_name(&name).await {
+                        if crate::services::data_scope::server_visible(p, &cfg) {
+                            set.insert(name);
+                        }
+                    }
+                }
+                set
+            }
+            None => std::collections::HashSet::new(),
+        };
         // Group by server and apply per-server filters
         let mut by_server: HashMap<String, Vec<Tool>> = HashMap::new();
         for tool in all_tools {
+            if !visible.contains(&tool.server_name) {
+                continue;
+            }
             by_server.entry(tool.server_name.clone()).or_default().push(tool);
         }
         let mut filtered: Vec<Tool> = Vec::new();
@@ -44,6 +89,19 @@ pub async fn call_tool(
     // Executes arbitrary upstream tools; admin-gated in multi-user mode
     // (skipAuth short-circuits).
     crate::commands::config::require_access(&session, "servers.call").await?;
+    // 归属守卫：非 admin 不得以服务器 owner 配置的凭据调用他人 private 服务器
+    {
+        let principal = crate::services::data_scope::principal_from_session(&session)
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Some(p) = &principal {
+            if let Some(cfg) = server_service::get_by_name(&server_name).await.map_err(|e| e.to_string())? {
+                if !crate::services::data_scope::server_visible(p, &cfg) {
+                    return Err("Permission denied".to_string());
+                }
+            }
+        }
+    }
     // #1299 parity: opt-in pre-call guard for high-risk arguments.
     // Code Mode exemption (R23, bridge parity): the `code` field holds
     // sandboxed JS whose template literals false-positive the shell-injection
@@ -101,11 +159,21 @@ pub async fn call_tool(
     // 600s dead-transport guard (mcp::time): the rmcp HTTP upstream has no
     // internal call timeout; without this the UI tool-call command pends
     // forever on a hung upstream. Same budget as the HTTP /mcp bridge path.
-    let result = crate::mcp::time::timeout_tool_call(pool::call_tool(
-        &server_name,
-        &tool_name,
-        arguments.clone(),
-    ))
+    // 凭据按用户注入：非 admin 且持有个人凭据/OAuth 时走 principal 池
+    //（与 HTTP 桥接同一路由语义），否则共享池（admin 身份）。
+    let actor = crate::services::data_scope::principal_from_session(&session)
+        .await
+        .ok()
+        .flatten()
+        .map(|p| p.username);
+    let result = crate::mcp::time::timeout_tool_call(
+        crate::mcp::principal_pool::call_tool_for_principal(
+            actor.as_deref(),
+            &server_name,
+            &tool_name,
+            arguments.clone(),
+        ),
+    )
     .await;
     let duration_ms = start.elapsed().as_millis() as i64;
 

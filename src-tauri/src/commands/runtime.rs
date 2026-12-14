@@ -962,8 +962,15 @@ pub async fn install_python_version(
                 .flatten()
             {
                 let n = entry.file_name().to_string_lossy().into_owned();
-                if n.starts_with(&format!("cpython-{version}")) {
-                    let _ = std::fs::remove_dir_all(entry.path());
+                // 精确匹配目录名前缀段：`cpython-3` 不得命中 `cpython-3.9-*`
+                // 等其他已装版本（前缀 starts_with 会把同 major 全部清空）。
+                // uv 目录形如 `cpython-3.12.1-macos-aarch64-none`，取
+                // `cpython-<rest>` 后 rest 必须以 `<version>.` 或恰为
+                // `<version>` 开头（`-` 边界）。
+                if let Some(rest) = n.strip_prefix(&format!("cpython-{version}")) {
+                    if rest.is_empty() || rest.starts_with('.') || rest.starts_with('-') {
+                        let _ = std::fs::remove_dir_all(entry.path());
+                    }
                 }
             }
         }
@@ -1069,7 +1076,11 @@ pub async fn uninstall_node_version(
     // Reset to system if this was the active version
     if runtime_env::get_active_node() == version {
         runtime_env::set_active_node("system".to_string());
-        let _ = save_version_to_db("nodeVersion", "system").await;
+        if let Err(e) = save_version_to_db("nodeVersion", "system").await {
+            // 吞掉会让重启后 UI 把已卸载版本显示为活跃（resolve 有 bundled
+            // 回退，不产生坏 spawn，但状态不可见地漂移）。
+            log::warn!("[runtime] persist nodeVersion=system after uninstall failed: {e}");
+        }
     }
     Ok(())
 }
@@ -1109,7 +1120,9 @@ pub async fn uninstall_python_version(
     // Reset to system if this was the active version
     if runtime_env::get_active_python() == version {
         runtime_env::set_active_python("system".to_string());
-        let _ = save_version_to_db("pythonVersion", "system").await;
+        if let Err(e) = save_version_to_db("pythonVersion", "system").await {
+            log::warn!("[runtime] persist pythonVersion=system after uninstall failed: {e}");
+        }
     }
     Ok(())
 }

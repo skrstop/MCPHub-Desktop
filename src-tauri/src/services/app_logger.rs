@@ -54,17 +54,22 @@ pub fn init(app_data_dir: Option<PathBuf>) {
                 .expect("Failed to create logger runtime");
             rt.block_on(async move {
                 while let Some(entry) = rx.recv().await {
-                    if let Err(e) = crate::services::log_service::add_log(
-                        &entry.level,
-                        &entry.message,
-                        entry.server_name.as_deref(),
-                    )
-                    .await
-                    {
-                        eprintln!("[app_logger] Failed to write log to DB: {}", e);
-                    }
-                    // Mirror to the daily log file (independent of DB success).
-                    write_log_file(&entry);
+                    // panic 隔离：单条写入 panic 不杀死线程（线程死后
+                    // LOG_SENDER 仍在，所有后续 DB 日志会静默丢失）。
+                    let res = std::panic::AssertUnwindSafe(async {
+                        if let Err(e) = crate::services::log_service::add_log(
+                            &entry.level,
+                            &entry.message,
+                            entry.server_name.as_deref(),
+                        )
+                        .await
+                        {
+                            eprintln!("[app_logger] Failed to write log to DB: {}", e);
+                        }
+                        // Mirror to the daily log file (independent of DB success).
+                        write_log_file(&entry);
+                    });
+                    let _ = futures_util::FutureExt::catch_unwind(res).await;
                 }
             });
         })

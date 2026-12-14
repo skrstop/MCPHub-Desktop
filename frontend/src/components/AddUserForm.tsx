@@ -146,22 +146,29 @@ const AddUserForm = ({ onAdd, onCancel }: AddUserFormProps) => {
               </label>
             </div>
 
-            <div className="flex items-center pt-2">
+            <div className="flex items-start pt-2">
               <input
                 type="checkbox"
                 id="allowStdioInstall"
                 name="allowStdioInstall"
-                checked={formData.allowStdioInstall ?? false}
+                checked={formData.isAdmin || (formData.allowStdioInstall ?? false)}
                 onChange={handleInputChange}
-                className="h-5 w-5 text-blue-600 focus:ring-blue-500 border-gray-300 rounded transition-colors duration-200"
+                className="h-5 w-5 text-blue-600 focus:ring-blue-500 border-gray-300 rounded transition-colors duration-200 mt-0.5"
                 disabled={isSubmitting || formData.isAdmin}
               />
-              <label
-                htmlFor="allowStdioInstall"
-                className="ml-3 block text-sm font-medium text-gray-700 cursor-pointer select-none"
-              >
-                {t('users.allowStdioInstall')}
-              </label>
+              <div className="ml-3 min-w-0">
+                <label
+                  htmlFor="allowStdioInstall"
+                  className="block text-sm font-medium text-gray-700 cursor-pointer select-none"
+                >
+                  {t('users.allowStdioInstall')}
+                </label>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  {formData.isAdmin
+                    ? t('users.allowStdioInstallAdminNote')
+                    : t('users.allowStdioInstallHint')}
+                </p>
+              </div>
             </div>
           </div>
 

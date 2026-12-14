@@ -16,6 +16,19 @@ pub async fn toggle_server_item(
 ) -> Result<serde_json::Value, String> {
     // Write op: non-admin sessions must not re-enable admin-disabled tools.
     crate::commands::config::require_access(&session, "servers.tools").await?;
+    // 归属守卫：非 admin 不得修改不可见（他人 private）服务器的工具配置。
+    {
+        let principal = crate::services::data_scope::principal_from_session(&session)
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Some(p) = &principal {
+            if let Some(cfg) = crate::services::server_service::get_by_name(&server_name).await.map_err(|e| e.to_string())? {
+                if !crate::services::data_scope::can_edit_server(p, &cfg) {
+                    return Err("Permission denied".to_string());
+                }
+            }
+        }
+    }
     let payload = crate::models::server_tool_config::ServerToolConfigPayload {
         server_name,
         item_type,
@@ -42,6 +55,19 @@ pub async fn update_server_item_description(
 ) -> Result<serde_json::Value, String> {
     // Write op: non-admin sessions must not re-enable admin-disabled tools.
     crate::commands::config::require_access(&session, "servers.tools").await?;
+    // 归属守卫：非 admin 不得修改不可见（他人 private）服务器的工具配置。
+    {
+        let principal = crate::services::data_scope::principal_from_session(&session)
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Some(p) = &principal {
+            if let Some(cfg) = crate::services::server_service::get_by_name(&server_name).await.map_err(|e| e.to_string())? {
+                if !crate::services::data_scope::can_edit_server(p, &cfg) {
+                    return Err("Permission denied".to_string());
+                }
+            }
+        }
+    }
     server_tool_config_service::update_description(
         &server_name,
         &item_type,
@@ -65,6 +91,19 @@ pub async fn reset_server_item_description(
 ) -> Result<serde_json::Value, String> {
     // Write op: non-admin sessions must not re-enable admin-disabled tools.
     crate::commands::config::require_access(&session, "servers.tools").await?;
+    // 归属守卫：非 admin 不得修改不可见（他人 private）服务器的工具配置。
+    {
+        let principal = crate::services::data_scope::principal_from_session(&session)
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Some(p) = &principal {
+            if let Some(cfg) = crate::services::server_service::get_by_name(&server_name).await.map_err(|e| e.to_string())? {
+                if !crate::services::data_scope::can_edit_server(p, &cfg) {
+                    return Err("Permission denied".to_string());
+                }
+            }
+        }
+    }
     server_tool_config_service::reset_description(&server_name, &item_type, &item_name)
         .await
         .map_err(|e| e.to_string())?;
@@ -93,9 +132,12 @@ pub async fn reset_server_item_description(
 /// List all tool config overrides for a server.
 #[tauri::command]
 pub async fn list_server_item_configs(
+    session: tauri::State<'_, crate::commands::auth::SessionState>,
     server_name: String,
     item_type: Option<String>,
 ) -> Result<Vec<crate::models::server_tool_config::ServerToolConfig>, String> {
+    // 与同文件写命令同级门控：工具配置（禁用态/描述覆写）属 servers.view 可见域。
+    crate::commands::config::require_access(&session, "servers.view").await?;
     server_tool_config_service::list_for_server(&server_name, item_type.as_deref())
         .await
         .map_err(|e| e.to_string())
@@ -113,6 +155,19 @@ pub async fn set_server_tool_pinned(
 ) -> Result<serde_json::Value, String> {
     // Write op: same admin gate as toggle/description.
     crate::commands::config::require_access(&session, "servers.tools").await?;
+    // 归属守卫：非 admin 不得修改不可见（他人 private）服务器的工具配置。
+    {
+        let principal = crate::services::data_scope::principal_from_session(&session)
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Some(p) = &principal {
+            if let Some(cfg) = crate::services::server_service::get_by_name(&server_name).await.map_err(|e| e.to_string())? {
+                if !crate::services::data_scope::can_edit_server(p, &cfg) {
+                    return Err("Permission denied".to_string());
+                }
+            }
+        }
+    }
     // Pins are a tool-only concept (list_pinned_tools reads item_type='tool');
     // writing other types would create dead rows.
     if item_type != "tool" {
@@ -176,6 +231,19 @@ pub async fn update_server_tool_hidden_params(
 ) -> Result<serde_json::Value, String> {
     // Write op: same admin gate as toggle/description/pin.
     crate::commands::config::require_access(&session, "servers.tools").await?;
+    // 归属守卫：非 admin 不得修改不可见（他人 private）服务器的工具配置。
+    {
+        let principal = crate::services::data_scope::principal_from_session(&session)
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Some(p) = &principal {
+            if let Some(cfg) = crate::services::server_service::get_by_name(&server_name).await.map_err(|e| e.to_string())? {
+                if !crate::services::data_scope::can_edit_server(p, &cfg) {
+                    return Err("Permission denied".to_string());
+                }
+            }
+        }
+    }
     if server_name.is_empty() || tool_name.is_empty() {
         return Err("Server name and tool name are required".to_string());
     }
@@ -230,6 +298,19 @@ pub async fn set_tool_result_compression(
 ) -> Result<serde_json::Value, String> {
     // Write op: same admin gate as toggle/description/pin.
     crate::commands::config::require_access(&session, "servers.tools").await?;
+    // 归属守卫：非 admin 不得修改不可见（他人 private）服务器的工具配置。
+    {
+        let principal = crate::services::data_scope::principal_from_session(&session)
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Some(p) = &principal {
+            if let Some(cfg) = crate::services::server_service::get_by_name(&server_name).await.map_err(|e| e.to_string())? {
+                if !crate::services::data_scope::can_edit_server(p, &cfg) {
+                    return Err("Permission denied".to_string());
+                }
+            }
+        }
+    }
     if server_name.is_empty() || tool_name.is_empty() {
         return Err("Server name and tool name are required".to_string());
     }

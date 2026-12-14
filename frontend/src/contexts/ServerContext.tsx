@@ -268,19 +268,11 @@ export const ServerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const timeSinceLastFetch = now - lastFetchTimeRef.current;
 
     // Log who is calling this
-    console.log('[ServerContext] refreshIfNeeded called', { timeSinceLastFetch });
 
     // Only refresh if enough time has passed since last fetch
     if (timeSinceLastFetch >= MIN_REFRESH_INTERVAL) {
-      console.log('[ServerContext] Triggering refresh after minimum interval', {
-        minRefreshInterval: MIN_REFRESH_INTERVAL,
-      });
       triggerRefresh();
     } else {
-      console.log('[ServerContext] Skipping refresh because minimum interval not reached', {
-        minRefreshInterval: MIN_REFRESH_INTERVAL,
-        timeSinceLastFetch,
-      });
     }
   }, [triggerRefresh]);
 

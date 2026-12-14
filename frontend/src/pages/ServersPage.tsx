@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Plus, RefreshCw, Search, Upload, FileCode, AlertCircle, X, Loader2, Sparkles, SlidersHorizontal } from 'lucide-react';
+import { Plus, RefreshCw, Search, Upload, FileCode, AlertCircle, X, Loader2, Sparkles, SlidersHorizontal, Download } from 'lucide-react';
 import { Server } from '@/types';
 import ServerCard from '@/components/ServerCard';
 import AddServerForm from '@/components/AddServerForm';
@@ -9,7 +9,10 @@ import EditServerForm from '@/components/EditServerForm';
 import McpbUploadForm from '@/components/McpbUploadForm';
 import JSONImportForm from '@/components/JSONImportForm';
 import Pagination from '@/components/ui/Pagination';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { useToast } from '@/contexts/ToastContext';
+import { useServerInstallProgress } from '@/contexts/ServerInstallProgressContext';
+import { isPackageManagerCommand } from '@/utils/packageManager';
 import { apiPost } from '@/utils/fetchInterceptor';
 import { ApiResponse, ServerPage } from '@/types';
 import { useServerData } from '@/hooks/useServerData';
@@ -97,9 +100,16 @@ const ServersPage: React.FC = () => {
   const [duplicatingServer, setDuplicatingServer] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
+  const [isUpdatingAll, setIsUpdatingAll] = useState(false);
+  const [showUpdateAllConfirm, setShowUpdateAllConfirm] = useState(false);
+  // Servers with an update-all reinstall in flight. Keeps the button disabled
+  // until each reports a terminal state so a slow download cannot be
+  // re-triggered (apiPost returns immediately after spawning the reconnect).
+  const [updatingNames, setUpdatingNames] = useState<string[]>([]);
   const [showMcpbUpload, setShowMcpbUpload] = useState(false);
   const [showJsonImport, setShowJsonImport] = useState(false);
   const [showSmartSearch, setShowSmartSearch] = useState(false);
+  const [showSmartTools, setShowSmartTools] = useState(false);
   const [showSmartRoutingSettings, setShowSmartRoutingSettings] = useState(false);
   const [filter, setFilter] = useState<ServerFilter>('all');
   const [search, setSearch] = useState('');
@@ -152,14 +162,54 @@ const ServersPage: React.FC = () => {
     }
   }, [hasLoadedServers, allTagOptions, tagFilter, setTagFilter]);
 
-  // Whether any npx/uvx stdio server exists — gates the "stdio update check"
-  // button (only package-manager-backed stdio servers have a registry to check).
+  // Whether any package-manager-backed stdio server (npx/uvx/bunx — path
+  // prefixes and Windows shims tolerated) exists — gates the "stdio update
+  // check" button (only these have a registry to check).
   const hasStdioServer = useMemo(
-    () =>
-      allServers.some(
-        (s) => s.config?.command === 'npx' || s.config?.command === 'uvx',
-      ),
+    () => allServers.some((s) => isPackageManagerCommand(s.config?.command)),
     [allServers],
+  );
+
+  // Servers whose last update check reported a newer package version — the
+  // "update all" button only covers these (no blind reinstall of everything).
+  const { getUpdate, getProgress, dismissUpdate } = useServerInstallProgress();
+  const updatableServers = useMemo(
+    () => allServers.filter((s) => isPackageManagerCommand(s.config?.command) && getUpdate(s.name)?.hasUpdate),
+    [allServers, getUpdate],
+  );
+  // One-button dual state: only servers.manage users flip the check button
+  // into the "update all" state (read-only users keep the plain check button).
+  const updateAllCount = canWriteServers ? updatableServers.length : 0;
+
+  const updatingTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const finishUpdating = useCallback((name: string) => {
+    setUpdatingNames((prev) => prev.filter((n) => n !== name));
+    if (updatingTimers.current[name]) {
+      clearTimeout(updatingTimers.current[name]);
+      delete updatingTimers.current[name];
+    }
+  }, []);
+
+  // Terminal states for an in-flight update: the post-reconnect check reports
+  // hasUpdate=false (success — mark_reinstalled recorded the new version), or
+  // the connect errored out. A per-server timer below is the backstop when
+  // neither ever reports (e.g. the registry fetch failed on reconnect).
+  useEffect(() => {
+    for (const name of updatingNames) {
+      const info = getUpdate(name);
+      const phase = getProgress(name)?.phase;
+      if ((info && info.hasUpdate === false) || phase === 'error') {
+        finishUpdating(name);
+      }
+    }
+  }, [updatingNames, getUpdate, getProgress, finishUpdating]);
+
+  useEffect(
+    () => () => {
+      Object.values(updatingTimers.current).forEach(clearTimeout);
+      updatingTimers.current = {};
+    },
+    [],
   );
 
   // ── 搜索后端化（混合模式）──
@@ -313,12 +363,87 @@ const ServersPage: React.FC = () => {
     }
   };
 
+  // One-click update for every server the last check flagged: reuses the
+  // per-server reinstall flow (cache clear + reconnect), so each card shows
+  // its own download progress and the badge clears via mark_reinstalled.
+  const handleUpdateAll = async () => {
+    if (isUpdatingAll || updatableServers.length === 0) return;
+    setIsUpdatingAll(true);
+    // Snapshot the list: badges clear as servers start, shrinking the memo.
+    const targets = [...updatableServers];
+    setUpdatingNames((prev) => [...new Set([...prev, ...targets.map((s) => s.name)])]);
+    let started = 0;
+    let failed = 0;
+    for (const server of targets) {
+      const ok = await handleServerReinstall(server);
+      if (ok) {
+        started += 1;
+        // Optimistic badge clear, same as the single-card "update to X" flow:
+        // the count drops at once so the button flips back immediately; the
+        // backend post-reconnect check (mark_reinstalled) confirms it and the
+        // terminal event releases the in-flight guard above.
+        dismissUpdate(server.name);
+        // Backstop: never leave the button stuck when neither a success nor an
+        // error event arrives (registry fetch failed on reconnect, ...).
+        updatingTimers.current[server.name] = setTimeout(
+          () => finishUpdating(server.name),
+          180_000,
+        );
+      } else {
+        failed += 1;
+        setUpdatingNames((prev) => prev.filter((n) => n !== server.name));
+      }
+    }
+    setIsUpdatingAll(false);
+    if (started > 0) {
+      showToast(
+        t('server.updateAllStarted', { count: started }) || `Updating ${started} server(s)`,
+        'success',
+      );
+    }
+    if (failed > 0) {
+      showToast(
+        t('server.updateAllError', { count: failed }) || `Failed to update ${failed} server(s)`,
+        'error',
+      );
+    }
+  };
+
+  // The "×" on the update-all state: dismiss the pending update hints and
+  // flip the button back to the plain check state so the user can re-check.
+  // Persisted server-side so the startup replay does not resurrect the hints;
+  // a re-check re-flags anything still genuinely outdated.
+  const handleDismissAllUpdates = async () => {
+    const names = updatableServers.map((s) => s.name);
+    if (names.length === 0) return;
+    names.forEach((name) => dismissUpdate(name));
+    try {
+      await apiPost('/servers/dismiss-update-states', { names });
+    } catch (err) {
+      // Local dismissal already happened; the hint may reappear on restart if
+      // the persist failed, which is recoverable — just log.
+      console.error('Failed to persist update-state dismissal:', err);
+    }
+  };
+
   return (
     <div>
       {/* Header */}
       <div className="flex items-end justify-between gap-4 mb-6">
         <div>
-          <h1 className="hub-h1">{t('pages.servers.title')}</h1>
+          <div className="flex items-center gap-2">
+            <h1 className="hub-h1">{t('pages.servers.title')}</h1>
+            {smartRoutingConfig.enabled && (
+              <button
+                type="button"
+                onClick={() => setShowSmartTools(true)}
+                className="hub-btn sm"
+                title={t('server.smartMetaTooltip')}
+              >
+                {t('groups.viewTools')}
+              </button>
+            )}
+          </div>
           <p className="hub-sub">
             <span className="hub-num">{counts.all}</span> {t('nav.servers').toLowerCase()} ·{' '}
             <span className="hub-num">{counts.online}</span> {t('status.online')} ·{' '}
@@ -346,19 +471,63 @@ const ServersPage: React.FC = () => {
             </>
           )}
           {hasStdioServer && (
-            <button
-              className="hub-btn"
-              onClick={handleCheckStdioUpdates}
-              disabled={isCheckingUpdates}
-              aria-label={t('server.checkStdioUpdates') || 'stdio update check'}
-            >
-              {isCheckingUpdates ? (
-                <Loader2 size={13} className="animate-spin" />
-              ) : (
-                <RefreshCw size={13} />
-              )}
-              {t('server.checkStdioUpdates') || 'stdio update check'}
-            </button>
+            <div className="relative inline-flex">
+              <button
+                className={updateAllCount > 0 ? 'hub-btn primary' : 'hub-btn'}
+                onClick={
+                  updateAllCount > 0 ? () => setShowUpdateAllConfirm(true) : handleCheckStdioUpdates
+                }
+                disabled={isCheckingUpdates || isUpdatingAll || updatingNames.length > 0}
+                aria-label={
+                  updatingNames.length > 0
+                    ? t('server.updatingAll', { count: updatingNames.length })
+                    : updateAllCount > 0
+                      ? t('server.updateAll', { count: updateAllCount })
+                      : t('server.checkStdioUpdates') || 'stdio update check'
+                }
+              >
+                {isCheckingUpdates || isUpdatingAll || updatingNames.length > 0 ? (
+                  <Loader2 size={13} className="animate-spin" />
+                ) : updateAllCount > 0 ? (
+                  <Download size={13} />
+                ) : (
+                  <RefreshCw size={13} />
+                )}
+                {/* One button, two states: no pending updates → run the check;
+                    N servers flagged → relabel to "update all stdio (N)" and
+                    reinstall them after confirmation. Updating clears the
+                    badges (optimistic dismissUpdate + backend mark_reinstalled),
+                    flipping the button back to the check state; while a reinstall
+                    is still in flight the button shows a disabled "updating"
+                    state so the same batch cannot be re-triggered. */}
+                {updatingNames.length > 0
+                  ? t('server.updatingAll', { count: updatingNames.length }) ||
+                    `Updating… (${updatingNames.length})`
+                  : updateAllCount > 0
+                    ? t('server.updateAll', { count: updateAllCount }) ||
+                      `Update all stdio (${updateAllCount})`
+                    : t('server.checkStdioUpdates') || 'stdio update check'}
+              </button>
+              {/* "×" badge on the update-all state: dismiss the hints and
+                  return to the check state for a fresh detection round. */}
+              {updateAllCount > 0 &&
+                !isCheckingUpdates &&
+                !isUpdatingAll &&
+                updatingNames.length === 0 && (
+                  <button
+                    className="absolute -top-1.5 -right-1.5 z-10 flex h-4 w-4 items-center justify-center rounded-full text-white transition-opacity hover:opacity-85"
+                    style={{
+                      background: 'var(--hub-ok, oklch(0.66 0.15 145))',
+                      boxShadow: '0 0 0 2px var(--hub-bg)',
+                    }}
+                    onClick={handleDismissAllUpdates}
+                    title={t('server.dismissUpdates') || 'Dismiss update hints'}
+                    aria-label={t('server.dismissUpdates') || 'Dismiss update hints'}
+                  >
+                    <X size={10} />
+                  </button>
+                )}
+            </div>
           )}
           <button className="hub-btn" onClick={() => navigate('/market')}>
             <Plus size={13} /> {t('nav.market')}
@@ -508,7 +677,10 @@ const ServersPage: React.FC = () => {
           <Search size={13} style={{ color: 'var(--hub-ink-3)' }} />
           <input
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setCurrentPage(1); // 搜索词变化回到第 1 页
+            }}
             className="flex-1 bg-transparent outline-none text-[13px]"
             style={{ color: 'var(--hub-ink)' }}
             placeholder={t('server.searchPlaceholder') || 'Search…'}
@@ -635,6 +807,112 @@ const ServersPage: React.FC = () => {
           onClose={() => setShowSmartSearch(false)}
         />
       )}
+      {showSmartTools && (
+        <SmartToolsDialog
+          servers={allServers}
+          onClose={() => setShowSmartTools(false)}
+        />
+      )}
+      <ConfirmDialog
+        isOpen={showUpdateAllConfirm}
+        onClose={() => setShowUpdateAllConfirm(false)}
+        onConfirm={() => {
+          setShowUpdateAllConfirm(false);
+          handleUpdateAll();
+        }}
+        title={t('server.updateAll', { count: updatableServers.length })}
+        message={
+          t('server.updateAllConfirm', { count: updatableServers.length }) ||
+          `This will clear the package cache and re-download dependencies for ${updatableServers.length} server(s). They will restart. Continue?`
+        }
+        confirmText={t('server.updateAll', { count: updatableServers.length })}
+        variant="warning"
+      />
+    </div>
+  );
+};
+
+/** $smart 工具目录（smart_route_* 元工具 + smart_code_execute(_read) Code
+ *  Mode 入口）— mirrors the RAG / decision pages' "view tools" dialogs.
+ *  Read-only; tools come from the builtin mcphub-desktop server's live
+ *  catalog, so the dialog is empty when Smart Routing is off. */
+const SMART_DIALOG_TOOLS = [
+  'smart_route_search',
+  'smart_route_describe',
+  'smart_route_call',
+  'smart_code_execute',
+  'smart_code_execute_read',
+];
+
+export const SmartToolsDialog: React.FC<{ servers: Server[]; onClose: () => void }> = ({
+  servers,
+  onClose,
+}) => {
+  const { t } = useTranslation();
+  const tools = useMemo(() => {
+    const builtin = servers.find((s) => s.name === 'mcphub-desktop');
+    return (builtin?.tools || []).filter((tool) => SMART_DIALOG_TOOLS.includes(tool.name));
+  }, [servers]);
+
+  return (
+    <div
+      className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('groups.viewTools')}
+    >
+      <div className="bg-white dark:bg-gray-800 rounded-xl shadow-2xl max-w-2xl w-full mx-4 border border-gray-100 dark:border-gray-700 max-h-[90vh] flex flex-col">
+        <div className="flex items-center justify-between p-5 border-b border-[var(--hub-line-2)]">
+          <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100">
+            {t('groups.viewTools')} · $smart
+          </h2>
+          <button onClick={onClose} className="hub-icon-btn sm" aria-label={t('common.close')}>
+            <X size={16} />
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto p-5 space-y-3">
+          {tools.length === 0 ? (
+            <div className="text-[13px]" style={{ color: 'var(--hub-ink-3)' }}>
+              {t('groups.toolsEmpty')}
+            </div>
+          ) : (
+            tools.map((tool, idx) => {
+              const schema = tool.inputSchema as unknown as Record<string, unknown> | undefined;
+              const props = (schema?.properties ?? {}) as Record<string, Record<string, unknown>>;
+              const required = (schema?.required ?? []) as string[];
+              return (
+                <div
+                  key={`${tool.name}-${idx}`}
+                  className="hub-card"
+                  style={{ padding: '12px 14px', background: 'var(--hub-surface)' }}
+                >
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <Sparkles size={14} style={{ color: 'var(--hub-accent)' }} />
+                    <span className="hub-mono text-[13px] font-medium" style={{ color: 'var(--hub-ink)' }}>
+                      {tool.name}
+                    </span>
+                  </div>
+                  <p className="text-[12.5px] mb-2" style={{ color: 'var(--hub-ink-2)' }}>
+                    {tool.description}
+                  </p>
+                  {Object.keys(props).length > 0 && (
+                    <div className="text-[12px]" style={{ color: 'var(--hub-ink-3)' }}>
+                      {Object.entries(props).map(([key, prop]) => (
+                        <div key={key} className="hub-mono">
+                          {key}
+                          {required.includes(key) && <span style={{ color: 'var(--hub-err)' }}> *</span>}
+                          {prop?.type ? ` (${String(prop.type)})` : ''}
+                          {prop?.description ? ` — ${String(prop.description)}` : ''}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
     </div>
   );
 };

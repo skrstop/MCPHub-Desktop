@@ -63,6 +63,12 @@ pub trait McpTransport: Send + Sync {
         Err(anyhow::anyhow!("resources not supported on this transport"))
     }
 
+    /// 上游 resources/list（桥接聚合面用）。默认不支持（SSE/OpenAPI 无
+    /// resources 面）——返回空列表让聚合面跳过，不当作错误。
+    async fn list_resources(&self) -> Result<Vec<rmcp::model::Resource>> {
+        Ok(Vec::new())
+    }
+
     /// Per-connection elicitation relay slot (origin #1370 mirror). Only the
     /// rmcp stdio/HTTP transports implement this; SSE/OpenAPI transports have
     /// no elicitation support and return `None` (upstream elicitation there
@@ -139,6 +145,11 @@ impl McpClient {
         uri: &str,
     ) -> Result<Vec<rmcp::model::ResourceContents>> {
         self.transport.read_resource(uri).await
+    }
+
+    /// 上游 resources/list（见 [`McpTransport::list_resources`]）。
+    pub async fn list_resources(&self) -> Result<Vec<rmcp::model::Resource>> {
+        self.transport.list_resources().await
     }
 
     /// #1370: per-connection elicitation relay slot, if this transport

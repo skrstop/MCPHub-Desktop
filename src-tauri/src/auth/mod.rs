@@ -115,6 +115,17 @@ pub async fn verify_token_fresh(token: &str) -> Result<Claims> {
     if user.suspended {
         return Err(anyhow!("Account is suspended"));
     }
+    // Role re-check: a demoted admin's token (session_version unchanged —
+    // username/password untouched) must not keep passing require_admin for
+    // the remainder of its 24h expiry. Compare against the live DB role.
+    let live_role = match user.role {
+        crate::models::user::UserRole::Admin => "admin",
+        crate::models::user::UserRole::Guest => "guest",
+        crate::models::user::UserRole::User => "user",
+    };
+    if claims.role != live_role {
+        return Err(anyhow!("Token is not valid"));
+    }
     Ok(claims)
 }
 

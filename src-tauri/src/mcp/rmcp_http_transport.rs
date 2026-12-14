@@ -677,6 +677,19 @@ impl McpTransport for RmcpHttpTransport {
         Ok(result.contents)
     }
 
+    async fn list_resources(&self) -> Result<Vec<rmcp::model::Resource>> {
+        let service = self
+            .service
+            .as_ref()
+            .ok_or_else(|| anyhow!("[{}] not connected", self.server_name))?;
+        let result = service
+            .peer()
+            .list_resources(None)
+            .await
+            .map_err(|e| anyhow!("resources/list failed: {}", e))?;
+        Ok(result.resources)
+    }
+
     fn elicitation_slot(&self) -> Option<crate::mcp::elicitation::ElicitationSlot> {
         Some(self.elicitation_slot.clone())
     }

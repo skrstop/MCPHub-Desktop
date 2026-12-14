@@ -145,11 +145,22 @@ pub fn can_edit_skill(p: &DataPrincipal, owner: &str) -> bool {
 /// 删除用户时的级联清理（P1 范围）：从 servers/groups 的 shared_with_users
 /// 移除该用户。key/token 级联随 P2/P3 的用户级数据一起补。
 pub async fn cascade_remove_shared_user(pool: &SqlitePool, username: &str) -> Result<(), String> {
+    let mut conn = pool.acquire().await.map_err(|e| e.to_string())?;
+    cascade_remove_shared_user_conn(&mut conn, username).await
+}
+
+/// 事务内变体：调用方持有 BEGIN IMMEDIATE 时传入 `&mut *tx`，保证
+/// 「SELECT 快照 → UPDATE」读-改-写序列与并发分享编辑串行化（否则另一
+/// 请求写入的整个 JSON 数组会被旧快照整体覆盖）。
+pub async fn cascade_remove_shared_user_conn(
+    conn: &mut sqlx::SqliteConnection,
+    username: &str,
+) -> Result<(), String> {
     for table in ["servers", "groups"] {
         let rows: Vec<(String, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(&*format!(
             "SELECT id, shared_with_users FROM {table} WHERE shared_with_users IS NOT NULL"
         )))
-        .fetch_all(pool)
+        .fetch_all(&mut *conn)
         .await
         .map_err(|e| e.to_string())?;
         for (id, json) in rows {
@@ -168,7 +179,7 @@ pub async fn cascade_remove_shared_user(pool: &SqlitePool, username: &str) -> Re
             )))
                 .bind(&new_json)
                 .bind(&id)
-                .execute(pool)
+                .execute(&mut *conn)
                 .await
                 .map_err(|e| e.to_string())?;
         }

@@ -178,6 +178,14 @@ pub async fn create(payload: &BuiltinResourcePayload) -> Result<BuiltinResource>
     if payload.name.as_deref().map(str::trim).filter(|s| !s.is_empty()).is_none() {
         return Err(anyhow!("resource name is required"));
     }
+    // 上游 parity（builtinResourceController.ts:92）：uri/content 同为必填——
+    // 空 uri 的资源经 resources/read 的 uri 精确匹配永不可读（脏数据）。
+    if payload.uri.trim().is_empty() {
+        return Err(anyhow!("resource uri is required"));
+    }
+    if payload.content.trim().is_empty() {
+        return Err(anyhow!("resource content is required"));
+    }
     let created = create_inner(payload).await?;
     // A3: content changed → notify both list-changed and the specific URI.
     crate::services::subscription_hub::notify_resources_list_changed().await;

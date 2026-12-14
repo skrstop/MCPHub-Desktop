@@ -376,9 +376,13 @@ describe('search settings dialog gaps', () => {
     await openSettings();
     const weightInput = screen.getAllByDisplayValue('0.70')[0];
     fireEvent.change(weightInput, { target: { value: 'abc' } });
+    // 编辑期草稿保留原始输入（number 输入对非法值 DOM value 为空），
+    // blur 清草稿恢复格式化值。
+    fireEvent.blur(weightInput);
     expect(screen.getAllByDisplayValue('0.70').length).toBeGreaterThan(0);
     const maxResults = screen.getAllByDisplayValue('10')[0];
     fireEvent.change(maxResults, { target: { value: 'abc' } });
+    fireEvent.blur(maxResults);
     expect(screen.getAllByDisplayValue('10').length).toBeGreaterThan(0);
   });
 });

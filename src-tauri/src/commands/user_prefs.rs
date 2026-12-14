@@ -80,7 +80,11 @@ pub async fn set_user_credential(
     target_username: Option<String>,
 ) -> Result<(), String> {
     let target = resolve_target(&session, target_username).await?;
-    user_prefs::set_credential(&target, &server_name, &cred_name, &cred_value).await
+    user_prefs::set_credential(&target, &server_name, &cred_name, &cred_value).await?;
+    // 凭据轮换：principal 独立客户端在连接时把绑定值烘进 env/headers/args/url,
+    // 不驱逐则旧值一直被注入（已删除/已改的凭据继续对上游生效）。
+    crate::mcp::principal_pool::evict_principal(&target, &server_name).await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -91,7 +95,10 @@ pub async fn delete_user_credential(
     target_username: Option<String>,
 ) -> Result<bool, String> {
     let target = resolve_target(&session, target_username).await?;
-    user_prefs::delete_credential(&target, &server_name, &cred_name).await
+    let removed = user_prefs::delete_credential(&target, &server_name, &cred_name).await?;
+    // 删除后同样驱逐（旧值不得继续注入）。
+    crate::mcp::principal_pool::evict_principal(&target, &server_name).await;
+    Ok(removed)
 }
 
 #[tauri::command]
@@ -102,7 +109,11 @@ pub async fn copy_user_credentials(
     target_username: Option<String>,
 ) -> Result<usize, String> {
     let target = resolve_target(&session, target_username).await?;
-    user_prefs::copy_credentials_to_server(&target, &src_server, &dst_server).await
+    let copied = user_prefs::copy_credentials_to_server(&target, &src_server, &dst_server).await?;
+    if copied > 0 {
+        crate::mcp::principal_pool::evict_principal(&target, &dst_server).await;
+    }
+    Ok(copied)
 }
 
 /// 掩码预览不暴露完整值；「取用」路径（把凭据注入上游连接）由 admin/本人

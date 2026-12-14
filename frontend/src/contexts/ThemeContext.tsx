@@ -75,10 +75,8 @@ export const ThemeProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       
       // Apply or remove dark class based on theme
       if (themeToApply === 'dark') {
-        console.log('Applying dark mode to HTML root element'); // 添加日志
         root.classList.add('dark');
       } else {
-        console.log('Removing dark mode from HTML root element'); // 添加日志
         root.classList.remove('dark');
       }
     };

@@ -89,8 +89,8 @@ function App() {
         <UpdateCheckProvider>
         <ServerProvider>
           <GroupProvider>
-          <ServerInstallProgressProvider>
           <ToastProvider>
+          <ServerInstallProgressProvider>
             <HttpServerStatusProvider>
             <SettingsProvider>
             <BuiltinDataProvider>
@@ -162,8 +162,8 @@ function App() {
             </BuiltinDataProvider>
             </SettingsProvider>
             </HttpServerStatusProvider>
-          </ToastProvider>
           </ServerInstallProgressProvider>
+          </ToastProvider>
           </GroupProvider>
         </ServerProvider>
         </UpdateCheckProvider>

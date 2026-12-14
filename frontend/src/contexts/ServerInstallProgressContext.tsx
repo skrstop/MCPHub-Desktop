@@ -1,6 +1,9 @@
 import React, { createContext, useState, useEffect, useContext, useCallback, useRef } from 'react';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { useTranslation } from 'react-i18next';
 import { isTauri } from '@/utils/tauriClient';
+import { apiGet } from '@/utils/fetchInterceptor';
+import { useToast } from './ToastContext';
 
 /**
  * Download/install progress for a stdio (npx/uvx) MCP server, mirroring the
@@ -30,6 +33,9 @@ export interface ServerUpdateInfo {
   current: string | null;
   /** Latest version published on the registry. */
   latest: string | null;
+  /** Set when the check itself failed (e.g. registry fetch). `hasUpdate` is
+   *  meaningless then — do NOT clear an existing badge on this. */
+  error?: string | null;
 }
 
 interface ServerInstallProgressContextType {
@@ -51,6 +57,30 @@ export const ServerInstallProgressProvider: React.FC<{ children: React.ReactNode
   // Per-server timers to clear a terminal (done/error) progress entry after a
   // brief flash so the user sees the final state before it disappears.
   const clearTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const { showToast } = useToast();
+  const { t } = useTranslation();
+  const tRef = useRef(t);
+  tRef.current = t;
+  // Per-server timestamp of the last check-failure toast (cooldown so a
+  // reconnect loop does not spam).
+  const lastFailureToast = useRef<Record<string, number>>({});
+
+  // Replay persisted update-check state at startup: `server://update-available`
+  // events are fire-and-forget, so a connect that finishes before this
+  // listener mounts would otherwise lose its badge until the next check.
+  useEffect(() => {
+    if (!isTauri()) return;
+    apiGet<{ success?: boolean; data?: Record<string, ServerUpdateInfo> }>('/servers/update-states')
+      .then((res) => {
+        const states = res?.data;
+        if (!states) return;
+        // Live events already received win over the replayed snapshot.
+        setUpdates((prev) => ({ ...states, ...prev }));
+      })
+      .catch(() => {
+        // Best-effort: the badge still works via live events.
+      });
+  }, []);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -89,6 +119,21 @@ export const ServerInstallProgressProvider: React.FC<{ children: React.ReactNode
     listen<ServerUpdateInfo>('server://update-available', (event) => {
       const u = event.payload;
       if (!u || !u.server) return;
+      if (u.error) {
+        // The check itself failed (e.g. registry unreachable): surface it
+        // instead of going silent, but keep the existing badge state — an
+        // error must not read as "up to date".
+        const now = Date.now();
+        if (now - (lastFailureToast.current[u.server] ?? 0) > 60_000) {
+          lastFailureToast.current[u.server] = now;
+          showToast(
+            tRef.current('server.updateCheckFailed', { name: u.server }) ||
+              `Update check failed for ${u.server}`,
+            'error',
+          );
+        }
+        return;
+      }
       // Always trust the latest check result. We deliberately do NOT suppress
       // by a "dismissed" set here: the backend `mark_reinstalled` flag already
       // records the freshly-installed version after an update click (so the

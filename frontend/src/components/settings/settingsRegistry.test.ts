@@ -10,10 +10,10 @@ import {
 const translate = (_key: string, fallback?: string) => fallback ?? '';
 
 describe('settingsRegistry', () => {
-  it('注册表包含 13 个分区且 id 唯一', () => {
-    expect(SETTINGS_SECTIONS).toHaveLength(13);
+  it('注册表包含 16 个分区且 id 唯一', () => {
+    expect(SETTINGS_SECTIONS).toHaveLength(16);
     const ids = SETTINGS_SECTIONS.map((s) => s.id);
-    expect(new Set(ids).size).toBe(13);
+    expect(new Set(ids).size).toBe(16);
   });
 
   it('每个分区都有 titleKey/fallbackTitle/icon/keywords', () => {
@@ -75,10 +75,10 @@ describe('settingsRegistry', () => {
   });
 
   it('DESKTOP_ONLY_SECTIONS 仅含 web 不渲染的桌面分区', () => {
-    expect([...DESKTOP_ONLY_SECTIONS]).toEqual(['modelVector']);
+    expect([...DESKTOP_ONLY_SECTIONS]).toEqual(['localModelSettings', 'vectorModel', 'decisionModel']);
   });
 
-  it('中文关键词「决策」命中本地模型分区', () => {
-    expect(searchSettingsSections('决策', translate)).toContain('modelVector');
+  it('中文关键词「决策」命中决策模型分区', () => {
+    expect(searchSettingsSections('决策', translate)).toContain('decisionModel');
   });
 });

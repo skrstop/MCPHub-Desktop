@@ -99,7 +99,6 @@ class LogStreamManager {
         redactedUrl = url.split('?')[0] || url;
       }
 
-      console.log('[LogStreamManager] Opening EventSource:', redactedUrl);
       this.eventSource = new EventSource(url);
 
       this.eventSource.onmessage = (event) => {
@@ -113,7 +112,6 @@ class LogStreamManager {
       // retry loop whenever the stream kept dropping.
       this.eventSource.onopen = () => {
         this.openAttempts = 0;
-        console.log('[LogStreamManager] EventSource opened successfully');
       };
 
       this.eventSource.onerror = () => {
@@ -146,9 +144,6 @@ class LogStreamManager {
     const delayMs = Math.min(1000 * Math.pow(2, this.openAttempts), 8000);
     this.openAttempts++;
 
-    console.log(
-      `[LogStreamManager] Scheduling reconnect in ${delayMs}ms (attempt ${this.openAttempts})`,
-    );
 
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;

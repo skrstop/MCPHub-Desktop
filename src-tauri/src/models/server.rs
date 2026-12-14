@@ -319,6 +319,29 @@ pub struct ServerConfig {
     /// 客户端回显的隐藏键列表（未编辑的隐藏键）。
     #[serde(default, skip_serializing)]
     pub hidden_values: Option<ServerValueKeys>,
+    /// 上游 credentialTemplate（个人凭据槽位）：admin 在服务器上声明字段，
+    /// 用户在「我的凭据」绑定值，连接时按 target 注入。字段名完全自定义。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential_template: Option<Vec<CredentialSlot>>,
+}
+
+/// 上游 CredentialSlot parity（types/index.ts L581）：一个个人凭据槽位。
+/// target 决定注入位置；name 为自定义字段名（env 变量名/header 名/args
+/// 占位符名/url 段名）；label 为 UI 显示名；allowed 仅 url 槽使用（允许值
+/// 白名单，防 SSRF）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CredentialSlot {
+    pub target: String, // 'env' | 'headers' | 'args' | 'url'
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// 上游 credentialTemplate parity（types/index.ts:679）：注入值前缀，
+    /// 如 "Bearer "（header 槽使用）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed: Option<Vec<String>>,
 }
 
 /// 上游 #1646：env/headers 的键列表（值可见性控制域）。

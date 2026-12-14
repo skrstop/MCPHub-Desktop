@@ -818,6 +818,8 @@ describe('SearchSettingsDialog', () => {
     const num = nums()[0];
     fireEvent.change(num, { target: { value: 'abc' } });
     fireEvent.change(num, { target: { value: '5' } });
+    // 编辑期草稿保留原始输入，blur 后格式化回写。
+    fireEvent.blur(num);
     await waitFor(() => expect(num.value).toBe('1.00'));
   });
 

@@ -248,24 +248,21 @@ describe('BearerKeyRow', () => {
   });
 
   it('删除：确认后调用 onDelete', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
     renderRow();
     fireEvent.click(screen.getByRole('button', { name: 'common.delete' }));
+    // 应用内 ConfirmDialog（wry 不支持 window.confirm）
+    fireEvent.click(await screen.findByRole('button', { name: 'common.confirm' }));
     await waitFor(() => {
       expect(onDelete).toHaveBeenCalledWith('k1');
     });
-    confirmSpy.mockRestore();
   });
 
   it('删除：取消确认则不调用 onDelete', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
     renderRow();
     fireEvent.click(screen.getByRole('button', { name: 'common.delete' }));
-    await waitFor(() => {
-      expect(confirmSpy).toHaveBeenCalled();
-    });
+    await screen.findByRole('button', { name: 'common.confirm' });
+    fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
     expect(onDelete).not.toHaveBeenCalled();
-    confirmSpy.mockRestore();
   });
 });
 
@@ -402,14 +399,12 @@ describe('BearerKeyRow 补充分支（翻译缺失回退）', () => {
     await waitFor(() => {
       expect(toastMocks.showToast).toHaveBeenCalledWith('Copy failed', 'error');
     });
-    // 删除确认回退文案
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    // 删除确认（应用内 ConfirmDialog）
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-    await waitFor(() => {
-      expect(confirmSpy).toHaveBeenCalled();
-    });
+    // 翻译缺失时 i18next 回退为键名
+    const confirmBtn = await screen.findByRole('button', { name: 'common.confirm' });
+    fireEvent.click(confirmBtn.parentElement!.querySelector('button.hub-btn') ?? confirmBtn);
     expect(onDelete).not.toHaveBeenCalled();
-    confirmSpy.mockRestore();
     onSave.mockImplementation(async () => {});
   });
 });

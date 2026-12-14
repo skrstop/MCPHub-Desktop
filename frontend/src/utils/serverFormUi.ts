@@ -166,6 +166,26 @@ export const validateServerForm = ({
   // Auth & Security validations
 
   // Access & Credential Slots validations
+  for (let i = 0; i < (formData.credentialTemplate?.length || 0); i += 1) {
+    const slot = formData.credentialTemplate![i];
+    if (!slot.name?.trim()) {
+      return {
+        tab: 'access',
+        messageKey: 'server.validationCredentialSlotNameRequired',
+        focusId: `credential-slot-name-${i}`,
+      };
+    }
+    if (slot.target === 'url') {
+      const hasAllowed = (slot.allowed || []).some((entry) => entry.trim().length > 0);
+      if (!hasAllowed) {
+        return {
+          tab: 'access',
+          messageKey: 'server.validationCredentialSlotAllowedRequired',
+          focusId: `credential-slot-allowed-${i}`,
+        };
+      }
+    }
+  }
 
   // Runtime & Advanced validations
   // Preserve unchanged stored numeric settings so editing unrelated fields

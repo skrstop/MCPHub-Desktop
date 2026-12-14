@@ -87,13 +87,24 @@ export const getSkill = async (id: string): Promise<Skill> => {
   return response.data!;
 };
 
+/** 上游 SkillPublicationUpdate：可见性/共享 + 发布范围（enabled/global/groupIds）。
+ *  enabled/global 缺省 = 保持现有值（后端 Option 语义）。 */
+export interface SkillPublicationUpdate {
+  enabled?: boolean;
+  global?: boolean;
+  groupIds: string[];
+  visibility: 'private' | 'group' | 'public';
+  sharedWithUsers: string[];
+  sharedWithUserGroups: string[];
+}
+
 /**
- * P6 (origin #1608): update a skill's visibility and user/group shares.
+ * P6 (origin #1608): update a skill's visibility, shares and publication scope.
  * Owner or admin only (enforced server-side).
  */
 export const updateSkillSharing = async (
   id: string,
-  payload: { visibility: 'private' | 'public'; sharedWithUsers: string[]; sharedWithUserGroups: string[]; groupIds?: string[] },
+  payload: SkillPublicationUpdate,
 ): Promise<Skill> => {
   const response: ApiResponse<Skill> = await apiPut(
     `/skills/${encodeURIComponent(id)}/sharing`,
@@ -105,13 +116,46 @@ export const updateSkillSharing = async (
   return response.data!;
 };
 
+/** 上游 GET /skills/:id/share-candidates：可共享候选（用户 + 用户组）。
+ *  响应兼容三种包装：裸数组 / web {data,userGroups} / tauri {data:{data,userGroups}}。 */
+export const getSkillShareCandidates = async (
+  id: string,
+): Promise<{ users: string[]; userGroups: string[] }> => {
+  const response = await apiGet<unknown>(
+    `/skills/${encodeURIComponent(id)}/share-candidates`,
+  );
+  const payload = (response as { data?: unknown })?.data ?? response;
+  const users = Array.isArray(payload)
+    ? payload
+    : Array.isArray((payload as { data?: unknown })?.data)
+      ? ((payload as { data: string[] }).data)
+      : [];
+  const userGroups = Array.isArray((payload as { userGroups?: unknown })?.userGroups)
+    ? (payload as { userGroups: string[] }).userGroups
+    : Array.isArray((response as { userGroups?: unknown })?.userGroups)
+      ? (response as { userGroups: string[] }).userGroups
+      : [];
+  return { users, userGroups };
+};
+
+/** 技能文件清单（仅路径名，不读内容）。 */
+export const getSkillFiles = async (id: string): Promise<string[]> => {
+  const response: ApiResponse<string[]> = await apiGet(
+    `/skills/${encodeURIComponent(id)}/files`,
+  );
+  if (!response.success) {
+    throw new Error(response.message || 'Failed to fetch skill files');
+  }
+  return response.data || [];
+};
+
 /**
  * Import selected skills into the app library. Agent-grouped items set `agentId`
  * (source = <agent.skillsPath>/<dirName>, a source-agent record is written);
  * manual items set `path` (source = that folder, no source-agent record).
  */
 export const importSkills = async (
-  items: Array<{ agentId: string; dirName: string; path?: string }>,
+  items: Array<{ agentId: string; dirName: string; path?: string; replaceExisting?: boolean }>,
 ): Promise<{ successCount: number; failureCount: number; results: ExportResultItem[] }> => {
   const response: ApiResponse<{ successCount: number; failureCount: number; results: ExportResultItem[] }> =
     await apiPost('/skills/import', { items });
@@ -144,6 +188,25 @@ export const discoverSkills = async (query: string): Promise<SkillSearchResult[]
     throw new Error(response.message || 'Failed to search skills.sh');
   }
   return response.data || [];
+};
+
+/** 技能详情（发现卡片点击）：摘要 + SKILL.md 正文（纯文本）。 */
+export interface SkillDetailInfo {
+  description: string;
+  content: string;
+}
+
+export const getSkillDetail = async (
+  source: string,
+  skillId: string,
+): Promise<SkillDetailInfo> => {
+  const response: ApiResponse<SkillDetailInfo> = await apiGet(
+    `/skills/detail?source=${encodeURIComponent(source)}&skillId=${encodeURIComponent(skillId)}`,
+  );
+  if (!response.success) {
+    throw new Error(response.message || 'Failed to load skill detail');
+  }
+  return response.data ?? { description: '', content: '' };
 };
 
 /**

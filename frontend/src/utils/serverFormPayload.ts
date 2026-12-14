@@ -261,6 +261,12 @@ export const buildServerPayload = ({
     config.startOnDemand = formData.startOnDemand === true ? true : undefined;
     config.idleTimeoutMs = formData.startOnDemand === true ? (formData.idleTimeoutMs ?? 300000) : undefined;
   }
+  // 上游 credentialTemplate：槽位声明原样 round-trip（空数组 → undefined，
+  // 避免存量 NULL 被写成 '[]'）。
+  config.credentialTemplate =
+    formData.credentialTemplate && formData.credentialTemplate.length > 0
+      ? formData.credentialTemplate
+      : undefined;
   // Round-trip the stored proxychains config (no in-form editor) so an edit
   // of any other field does not drop it and force an avoidable reload.
   config.proxy = formData.proxy;

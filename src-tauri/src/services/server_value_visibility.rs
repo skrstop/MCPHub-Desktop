@@ -1,9 +1,11 @@
-//! Server env/header value visibility (origin #1646).
+//! Server env/header value visibility (origin #1646, desktop semantics).
 //!
-//! Saved values are hidden by default: only keys listed in
-//! `ServerConfig::visible_values` are echoed back verbatim on command egress;
-//! hidden keys are stripped (values removed, key names reported via
-//! `hiddenValues`). On save, the client does not re-send hidden plaintext —
+//! Values echo verbatim unless explicitly hidden: keys listed in
+//! `ServerConfig::visible_values` are echoed back on command egress; when
+//! `visible_values` is unset (legacy rows / default), ALL keys echo. Keys
+//! outside an explicit list are stripped (values removed, key names reported
+//! via `hiddenValues`) and can be re-revealed per-demand via the eye button.
+//! On save, the client does not re-send hidden plaintext —
 //! it sends key lists (`retainValues`/`removeValues`/`expectedVisibleValues`/
 //! `hiddenValues`) and the hub merges stored values back in.
 
@@ -24,8 +26,16 @@ fn keys_of(field: &str, keys: &Option<ServerValueKeys>) -> Vec<String> {
 }
 
 /// Keys of `config.field` that are allowed to be echoed verbatim.
+/// `visible_values: None`（旧数据/未设置）→ 全部键可见（回显明文）；
+/// 显式 `Some(list)` → 仅列表内键可见，其余脱敏为 hiddenValues。
 pub fn visible_server_value_keys(config: &ServerConfig, field: &str) -> Vec<String> {
-    keys_of(field, &config.visible_values)
+    match &config.visible_values {
+        None => values_of(config, field).into_keys().collect(),
+        Some(k) => match field {
+            "env" => k.env.clone().unwrap_or_default(),
+            _ => k.headers.clone().unwrap_or_default(),
+        },
+    }
 }
 
 fn values_of(config: &ServerConfig, field: &str) -> HashMap<String, String> {
@@ -211,13 +221,14 @@ mod tests {
     }
 
     #[test]
-    fn present_hides_all_when_unset() {
-        // Opt-in visibility (origin #1646 "hide by default"): no visibleValues
-        // stored → every value is stripped, key names reported via hiddenValues.
+    fn present_echoes_all_when_unset() {
+        // Legacy rows / never-configured visibility: visible_values 未设置
+        // → 全部键明文回显（用户要求：编辑时能看到已保存的 env/headers 值，
+        // 掩码只用于显式隐藏的键）。
         let c = cfg(&[("A", "1")], None);
         let (out, hidden) = present_server_values(&c);
-        assert!(out.env.as_ref().map(|m| m.is_empty()).unwrap_or(true));
-        assert_eq!(hidden.unwrap().env.unwrap(), vec!["A".to_string()]);
+        assert_eq!(out.env.as_ref().unwrap().get("A").unwrap(), "1");
+        assert!(hidden.is_none());
     }
 
     #[test]
@@ -261,7 +272,8 @@ mod tests {
     fn has_hidden_detects() {
         let c = cfg(&[("A", "1"), ("B", "2")], Some(vec!["A".into()]));
         assert!(has_hidden_server_values(&c));
+        // visible_values 未设置 → 全部可见，无隐藏值
         let c2 = cfg(&[("A", "1")], None);
-        assert!(has_hidden_server_values(&c2));
+        assert!(!has_hidden_server_values(&c2));
     }
 }

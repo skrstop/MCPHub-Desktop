@@ -487,7 +487,7 @@ impl McpTransport for RmcpStdioTransport {
                 "info",
                 &format!("[{}] Killing process tree (pid={})...", self.server_name, pid),
             );
-            super::stdio_transport::kill_process_tree(pid);
+            super::stdio_transport::kill_process_tree_async(pid).await;
         }
         if let Some(service) = self.service.take() {
             // Bounded cancel: a wedged worker must not stall disconnect
@@ -806,6 +806,19 @@ impl McpTransport for RmcpStdioTransport {
                 anyhow!("resources/read failed: {}", e)
             })?;
         Ok(result.contents)
+    }
+
+    async fn list_resources(&self) -> Result<Vec<rmcp::model::Resource>> {
+        let service = self
+            .service
+            .as_ref()
+            .ok_or_else(|| anyhow!("[{}] not connected", self.server_name))?;
+        let result = service
+            .peer()
+            .list_resources(None)
+            .await
+            .map_err(|e| anyhow!("resources/list failed: {}", e))?;
+        Ok(result.resources)
     }
 
     fn elicitation_slot(&self) -> Option<crate::mcp::elicitation::ElicitationSlot> {

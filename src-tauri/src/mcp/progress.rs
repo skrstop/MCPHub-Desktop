@@ -7,7 +7,7 @@
 //! The `AppHandle` is stored in a process-global `OnceLock` so that
 //! `connect_server` and the transports can emit events without threading the
 //! handle through every call site.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter};
@@ -37,7 +37,7 @@ pub struct ServerInstallProgress {
 /// `current` is the last recorded *package* version (from the registry, not
 /// the server's self-reported `serverInfo.version`, which often uses a
 /// different scheme and is not comparable).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerUpdateInfo {
     pub server: String,
@@ -47,6 +47,11 @@ pub struct ServerUpdateInfo {
     pub current: Option<String>,
     /// Latest version published on the registry.
     pub latest: Option<String>,
+    /// Set when the check itself failed (e.g. the registry fetch timed out).
+    /// `has_update` is meaningless in that case — consumers must NOT treat it
+    /// as "up to date" or clear an existing badge.
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 const INSTALL_PROGRESS_EVENT: &str = "server://install-progress";
@@ -113,6 +118,65 @@ async fn set_recorded_version(server: &str, version: &str) {
     }
 }
 
+// ── Persisted update-check state (startup replay) ──────────────────────────
+//
+// `server://update-available` events are fire-and-forget: if no frontend
+// listener is attached yet (startup auto-connect racing the webview mount)
+// the badge state is lost. So every successful check result is also persisted
+// under `packageUpdateStates` and replayed via `list_update_states` at startup.
+
+async fn set_update_state(info: &ServerUpdateInfo) {
+    let Ok(value) = serde_json::to_value(info) else {
+        return;
+    };
+    let patch = serde_json::json!({
+        "packageUpdateStates": { info.server.clone(): value }
+    });
+    if let Err(e) = config_service::update(&patch).await {
+        log::warn!(
+            "[progress] failed to persist update state for {}: {}",
+            info.server,
+            e
+        );
+    }
+}
+
+/// Last-known update-check results for every checked server (see
+/// `set_update_state`). Failed checks are deliberately not persisted —
+/// their `error` payload is transient.
+pub async fn list_update_states() -> std::collections::HashMap<String, ServerUpdateInfo> {
+    let mut out = std::collections::HashMap::new();
+    let Ok(cfg) = config_service::get().await else {
+        return out;
+    };
+    if let Some(map) = cfg.get("packageUpdateStates").and_then(|v| v.as_object()) {
+        for (server, value) in map {
+            if let Ok(info) = serde_json::from_value::<ServerUpdateInfo>(value.clone()) {
+                out.insert(server.clone(), info);
+            }
+        }
+    }
+    out
+}
+
+/// User dismissed the update hints for `names` (page-level "×" on the update
+/// button): clear the persisted `hasUpdate` flag so the startup replay does
+/// not resurrect the badges. Keeps `current`/`latest` for reference — the
+/// next check re-flags the server if a newer version is still published.
+pub async fn dismiss_update_states(names: &[String]) {
+    if names.is_empty() {
+        return;
+    }
+    let mut states = serde_json::Map::new();
+    for name in names {
+        states.insert(name.clone(), serde_json::json!({ "hasUpdate": false }));
+    }
+    let patch = serde_json::json!({ "packageUpdateStates": states });
+    if let Err(e) = config_service::update(&patch).await {
+        log::warn!("[progress] failed to persist update-state dismissal: {}", e);
+    }
+}
+
 // ── "Just reinstalled" flag ────────────────────────────────────────────────
 //
 // When the user clicks update, `reinstall_server` marks the server here. The
@@ -141,9 +205,32 @@ fn take_reinstalled(server: &str) -> bool {
     false
 }
 
+/// Normalize a command string to its package-manager kind: `"npx"` for
+/// npx/bunx (npm registry), `"uvx"` for uvx (PyPI). Tolerates path prefixes
+/// (`/usr/local/bin/npx`, `C:\...\npx.cmd`) and Windows shim extensions
+/// (`.cmd`/`.exe`/`.ps1`), matching case-insensitively. `None` for anything
+/// else (local binaries, `pnpm dlx`, `yarn dlx`, ... — no registry lookup).
+pub fn package_manager_kind(command: &str) -> Option<&'static str> {
+    let base = command.rsplit(['/', '\\']).next().unwrap_or(command);
+    // Lowercase FIRST so Windows-style `UVX.PS1` also loses its shim suffix.
+    let lower = base.to_ascii_lowercase();
+    let base = lower
+        .strip_suffix(".cmd")
+        .or_else(|| lower.strip_suffix(".exe"))
+        .or_else(|| lower.strip_suffix(".ps1"))
+        .unwrap_or(lower.as_str());
+    match base {
+        // bunx installs from the npm registry like npx — same argv extraction
+        // and the same registry lookup.
+        "npx" | "bunx" => Some("npx"),
+        "uvx" => Some("uvx"),
+        _ => None,
+    }
+}
+
 /// Whether a server command triggers a package download on spawn (npx/uvx).
 pub fn is_package_manager(command: &Option<String>) -> bool {
-    matches!(command.as_deref(), Some("npx") | Some("uvx"))
+    command.as_deref().and_then(package_manager_kind).is_some()
 }
 
 /// Extract the npm/PyPI package name from an npx/uvx argv.
@@ -153,8 +240,8 @@ pub fn is_package_manager(command: &Option<String>) -> bool {
 /// uvx: the `--from` value if present, else the first positional; strips
 /// `[extras]`, `==`/`>=` version specifiers and `@version`.
 pub fn extract_package_name(command: &str, args: &[String]) -> Option<String> {
-    let pkg = match command {
-        "npx" => {
+    let pkg = match package_manager_kind(command) {
+        Some("npx") => {
             let mut iter = args.iter();
             let mut pkg: Option<&str> = None;
             let mut pkg_locked = false;
@@ -216,7 +303,7 @@ pub fn extract_package_name(command: &str, args: &[String]) -> Option<String> {
             }
             pkg.map(|s| s.to_string())?
         }
-        "uvx" => {
+        Some("uvx") => {
             // --from <pkg> takes precedence
             let mut iter = args.iter().peekable();
             let mut from_pkg: Option<String> = None;
@@ -294,8 +381,8 @@ pub async fn fetch_latest_version(command: &str, package: &str) -> Option<String
         .timeout(std::time::Duration::from_secs(8))
         .build()
         .ok()?;
-    let result = match command {
-        "npx" => {
+    let result = match package_manager_kind(command) {
+        Some("npx") => {
             // npm registry: encode '/' for scoped packages
             let encoded = package.replace('/', "%2F");
             let url = format!("https://registry.npmjs.org/{}/latest", encoded);
@@ -306,7 +393,7 @@ pub async fn fetch_latest_version(command: &str, package: &str) -> Option<String
             let v: serde_json::Value = resp.json().await.ok()?;
             v.get("version").and_then(|v| v.as_str()).map(|s| s.to_string())
         }
-        "uvx" => {
+        Some("uvx") => {
             let url = format!("https://pypi.org/pypi/{}/json", package);
             let resp = client.get(&url).send().await.ok()?;
             if !resp.status().is_success() {
@@ -373,6 +460,13 @@ fn read_num(bytes: &[u8], i: &mut usize) -> Option<u64> {
     std::str::from_utf8(&bytes[start..*i]).ok()?.parse::<u64>().ok()
 }
 
+/// Persist the result, then emit it — persist-first so the replayable state
+/// (`list_update_states`) is never staler than the event stream.
+async fn publish_update_state(info: &ServerUpdateInfo) {
+    set_update_state(info).await;
+    emit_update_available(info);
+}
+
 /// Spawn a non-blocking "update available" check for a stdio server.
 ///
 /// Run after a successful connect: extract the package name, fetch the latest
@@ -422,6 +516,16 @@ pub fn spawn_update_check(server_name: String, command: String, args: Vec<String
                 );
                 log::warn!("{}", msg);
                 app_logger::log_to_db("warn", &msg);
+                // Surface the failure instead of going silent: the frontend
+                // shows a toast and keeps any existing badge (`error` marks
+                // `has_update` as meaningless). Not persisted — transient.
+                emit_update_available(&ServerUpdateInfo {
+                    server: server_name.clone(),
+                    has_update: false,
+                    current: get_recorded_version(&server_name).await,
+                    latest: None,
+                    error: Some("registry fetch failed".to_string()),
+                });
                 return;
             }
         };
@@ -440,12 +544,14 @@ pub fn spawn_update_check(server_name: String, command: String, args: Vec<String
             );
             log::info!("{}", msg);
             app_logger::log_to_db("info", &msg);
-            emit_update_available(&ServerUpdateInfo {
+            publish_update_state(&ServerUpdateInfo {
                 server: server_name.clone(),
                 has_update: false,
                 current: Some(latest.clone()),
                 latest: Some(latest),
-            });
+                error: None,
+            })
+            .await;
             return;
         }
 
@@ -459,12 +565,14 @@ pub fn spawn_update_check(server_name: String, command: String, args: Vec<String
                 );
                 log::info!("{}", msg);
                 app_logger::log_to_db("info", &msg);
-                emit_update_available(&ServerUpdateInfo {
+                publish_update_state(&ServerUpdateInfo {
                     server: server_name.clone(),
                     has_update: false,
                     current: Some(latest.clone()),
                     latest: Some(latest),
-                });
+                    error: None,
+                })
+                .await;
             }
             Some(prev) if is_newer(&latest, prev) => {
                 let msg = format!(
@@ -473,12 +581,14 @@ pub fn spawn_update_check(server_name: String, command: String, args: Vec<String
                 );
                 log::info!("{}", msg);
                 app_logger::log_to_db("info", &msg);
-                emit_update_available(&ServerUpdateInfo {
+                publish_update_state(&ServerUpdateInfo {
                     server: server_name.clone(),
                     has_update: true,
                     current: Some(prev.clone()),
                     latest: Some(latest),
-                });
+                    error: None,
+                })
+                .await;
             }
             Some(prev) => {
                 let msg = format!(
@@ -487,12 +597,14 @@ pub fn spawn_update_check(server_name: String, command: String, args: Vec<String
                 );
                 log::info!("{}", msg);
                 app_logger::log_to_db("info", &msg);
-                emit_update_available(&ServerUpdateInfo {
+                publish_update_state(&ServerUpdateInfo {
                     server: server_name.clone(),
                     has_update: false,
                     current: Some(prev.clone()),
                     latest: Some(latest),
-                });
+                    error: None,
+                })
+                .await;
             }
         }
     });
@@ -545,5 +657,49 @@ mod tests {
         assert_eq!(pkgs(&["--", "pkg@1.2"]).as_deref(), Some("pkg"));
         // Positional after lock with additional flags: still locked.
         assert_eq!(pkgs(&["-p", "foo", "--yes", "bar", "--", "baz"]).as_deref(), Some("foo"));
+    }
+
+    /// Command matching tolerates path prefixes, Windows shim extensions and
+    /// the bunx alias — a literal `Some("npx") | Some("uvx")` equality test
+    /// silently skipped `/usr/local/bin/npx`-style configs (no update check,
+    /// no manual check entry, no reinstall).
+    #[test]
+    fn package_manager_kind_normalizes_commands() {
+        assert_eq!(package_manager_kind("npx"), Some("npx"));
+        assert_eq!(package_manager_kind("bunx"), Some("npx"));
+        assert_eq!(package_manager_kind("uvx"), Some("uvx"));
+        assert_eq!(package_manager_kind("/usr/local/bin/npx"), Some("npx"));
+        assert_eq!(package_manager_kind("C:\\tools\\uvx.exe"), Some("uvx"));
+        assert_eq!(package_manager_kind("npx.cmd"), Some("npx"));
+        assert_eq!(package_manager_kind("UVX.PS1"), Some("uvx"));
+        assert_eq!(package_manager_kind("./node_modules/.bin/npx"), Some("npx"));
+        assert_eq!(package_manager_kind("pnpm"), None);
+        assert_eq!(package_manager_kind("node"), None);
+        assert_eq!(package_manager_kind("npx-helper"), None);
+        assert_eq!(package_manager_kind(""), None);
+
+        assert!(is_package_manager(&Some("/usr/bin/npx".to_string())));
+        assert!(is_package_manager(&Some("bunx".to_string())));
+        assert!(!is_package_manager(&Some("pnpm".to_string())));
+        assert!(!is_package_manager(&None));
+    }
+
+    #[test]
+    fn extract_package_name_accepts_path_commands() {
+        let args = vec!["foo@1".to_string()];
+        assert_eq!(
+            extract_package_name("/usr/local/bin/npx", &args).as_deref(),
+            Some("foo")
+        );
+        assert_eq!(extract_package_name("bunx", &args).as_deref(), Some("foo"));
+        assert_eq!(
+            extract_package_name(
+                "/opt/uvx",
+                &["--from".to_string(), "pkg==1.0".to_string()]
+            )
+            .as_deref(),
+            Some("pkg")
+        );
+        assert_eq!(extract_package_name("node", &args), None);
     }
 }

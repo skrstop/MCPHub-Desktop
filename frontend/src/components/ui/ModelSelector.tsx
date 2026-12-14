@@ -159,7 +159,12 @@ const ModelSelector: React.FC<{
           style={{
             background: 'var(--hub-surface)',
             borderColor: 'var(--hub-line-2)',
-            minWidth: 'max(374px, 100%)',
+            // Explicit width (not min-width): shrink-to-fit let the long
+            // per-model description text widen the panel past the viewport,
+            // producing a page-level horizontal scrollbar. With a definite
+            // width the rows' `truncate` actually kicks in.
+            width: 'max(374px, 100%)',
+            maxWidth: 'calc(100vw - 24px)',
             maxHeight: 400,
             overflowY: 'auto',
           }}
@@ -215,8 +220,11 @@ const ModelSelector: React.FC<{
                       </span>
                       {m.description && (
                         <span
-                          className="truncate"
-                          style={{ minWidth: 0, color: 'var(--hub-ink-3)' }}
+                          /* Wrap long descriptions instead of truncating —
+                             the panel has a definite width now, so wrapped
+                             lines stay inside it. */
+                          className="break-words whitespace-normal"
+                          style={{ minWidth: 0, flex: 1, color: 'var(--hub-ink-3)' }}
                           title={m.description}
                         >
                           {m.description}

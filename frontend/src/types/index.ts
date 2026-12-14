@@ -253,11 +253,15 @@ export interface Skill {
   exports: SkillExport[];
   /** P6 (origin #1608): ownership/sharing. */
   owner?: string;
-  visibility?: 'private' | 'public';
+  visibility?: 'private' | 'group' | 'public';
   sharedWithUsers?: string[];
   sharedWithUserGroups?: string[];
   /** 上游 #1587：发布到的分组 id 列表（MCP 工具投递面）。 */
   groupIds?: string[];
+  /** 上游 SkillPublication.enabled：暂停/恢复发布。 */
+  enabled?: boolean;
+  /** 上游 SkillPublication.global：发布到全局端点（仅 admin 可改）。 */
+  global?: boolean;
 }
 
 // Per (skill, agent) result of an export operation.
@@ -703,13 +707,15 @@ export interface ServerConfig {
   env?: Record<string, string>;
   headers?: Record<string, string>;
   passthroughHeaders?: string[];
+  /** 上游 credentialTemplate：个人凭据槽位声明（admin 配置，用户绑定值）。 */
+  credentialTemplate?: CredentialSlot[];
   enabled?: boolean;
   // Per-server visibility for non-admin users.
   owner?: string;
   visibility?: 'private' | 'group' | 'public';
   sharedWithUsers?: string[];
   sharedWithUserGroups?: string[];
-  /** 上游 #1646：值可见性——允许明文回显的 env/headers 键列表（缺省=全部隐藏）。 */
+  /** 上游 #1646 值可见性（桌面语义）：明文回显的 env/headers 键列表——未设置=全部明文可见，显式列表外的键出口脱敏（hiddenValues 回报键名）。 */
   visibleValues?: ServerValueKeys;
   /** 出口脱敏后被剥离值的键名列表（后端计算，只读）。 */
   hiddenValues?: ServerValueKeys;
@@ -881,6 +887,8 @@ export interface Group {
   sharedWithUserGroups?: string[];
   /** 上游 #1587：分组技能投递模式（native/tools/both/off）。 */
   skillsDelivery?: string;
+  /** 发布到本分组的技能（后端 list_groups 附带；用于表单勾选回显）。 */
+  skills?: Skill[];
 }
 
 // Environment variable types
@@ -904,6 +912,16 @@ export interface ServerValueKeys {
 }
 
 // Form data types
+/** 上游 CredentialSlot parity：个人凭据槽位声明（admin 在服务器表单配置）。 */
+export interface CredentialSlot {
+  target: 'env' | 'headers' | 'args' | 'url';
+  name: string;
+  label?: string;
+  /** 上游 parity：注入值前缀（如 "Bearer "，headers 槽使用）。 */
+  prefix?: string;
+  allowed?: string[];
+}
+
 export interface ServerFormData {
   name: string;
   description?: string;
@@ -918,6 +936,8 @@ export interface ServerFormData {
   env: EnvVar[];
   headers: EnvVar[];
   passthroughHeaders?: string;
+  /** 上游 credentialTemplate：个人凭据槽位声明。 */
+  credentialTemplate?: CredentialSlot[];
   // Visibility for non-admin users.
   visibility?: 'private' | 'group' | 'public';
   sharedWithUsers?: string[];

@@ -53,7 +53,9 @@ pub struct CredentialBinding {
     pub username: String,
     pub server_name: String,
     pub cred_name: String,
-    /// 掩码预览（只露尾 4 位）；完整值仅经「复制/使用」路径返回给本人。
+    /// 明文值（桌面单机按用户要求直接展示，不做脱敏）。
+    pub value: String,
+    /// 掩码预览（只露尾 4 位）；保留字段兼容旧视图。
     pub masked_value: String,
     pub created_at: String,
     pub updated_at: String,
@@ -83,6 +85,7 @@ fn row_to_binding(
         username,
         server_name,
         cred_name,
+        value: cred_value.clone(),
         masked_value: mask(&cred_value),
         created_at,
         updated_at,
@@ -93,7 +96,7 @@ fn row_to_binding(
 pub async fn list_credentials(username: &str) -> Result<Vec<CredentialBinding>, String> {
     let rows = sqlx::query(
         "SELECT id, username, server_name, cred_name, cred_value, created_at, updated_at \
-         FROM credential_bindings WHERE username = ? ORDER BY server_name, cred_name",
+         FROM credential_bindings WHERE username = ? ORDER BY created_at DESC, server_name, cred_name",
     )
     .bind(username)
     .fetch_all(pool())
@@ -235,6 +238,8 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].masked_value, "****abcd");
         assert!(!list[0].masked_value.contains("1234567890"));
+        // 桌面：明文值随列表返回（用户要求不做脱敏）
+        assert_eq!(list[0].value, "ghp_1234567890abcd");
         // upsert same name → still 1 row
         set_credential(&u, "srv-a", "API_KEY", "newvalue").await.unwrap();
         assert_eq!(list_credentials(&u).await.unwrap().len(), 1);
@@ -245,4 +250,30 @@ mod tests {
         assert!(delete_credential(&u, "srv-a", "API_KEY").await.unwrap());
         assert_eq!(list_credentials(&u).await.unwrap().len(), 1);
     }
+}
+
+/// 连接时注入（P3-6 落地）：读取某用户在某服务器上的全部凭据（明文），
+/// 供 build_client_for 合并进 env（stdio）/ headers（HTTP）。
+/// 仅在连接路径内部调用，不经过任何命令层——不暴露给前端。
+pub async fn credentials_for_connection(
+    username: &str,
+    server_name: &str,
+) -> Vec<(String, String)> {
+    let rows = sqlx::query(
+        "SELECT cred_name, cred_value FROM credential_bindings          WHERE username = ? AND server_name = ?",
+    )
+    .bind(username)
+    .bind(server_name)
+    .fetch_all(pool())
+    .await
+    .unwrap_or_default();
+    rows.into_iter()
+        .filter_map(|r| {
+            use sqlx::Row;
+            Some((
+                r.try_get::<String, _>("cred_name").ok()?,
+                r.try_get::<String, _>("cred_value").ok()?,
+            ))
+        })
+        .collect()
 }

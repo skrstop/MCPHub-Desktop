@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { BrainCircuit, Eye, Loader2, Play, RefreshCw, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
+import { Eye, Loader2, Play, RefreshCw, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
 import { Switch } from '@/components/ui/ToggleGroup';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import DecisionSimulateDialog from '@/components/DecisionSimulateDialog';
@@ -239,7 +239,6 @@ const DecisionPage: React.FC = () => {
       <div className="flex items-center justify-between gap-4 mb-1 flex-wrap">
         <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
           <h1 className="text-xl font-semibold text-[var(--hub-ink)] flex items-center gap-2">
-            <BrainCircuit size={20} className="text-[var(--hub-ink-2)]" />
             {t('pages.decision.title')}
             <span className="ml-1 inline-flex flex-shrink-0 items-center rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-amber-700 dark:border-amber-700/60 dark:bg-amber-900/20 dark:text-amber-300">
               {t('nav.beta')}

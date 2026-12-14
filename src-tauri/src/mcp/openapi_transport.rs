@@ -166,12 +166,12 @@ impl OpenapiTransport {
             let client = builder
                 .build()
                 .map_err(|e| anyhow::anyhow!("UNSAFE_URL: spec-fetch client build failed: {e}"))?;
-            let mut req = client.get(url);
 
             // Spec-fetch headers per `specSecurity` (origin #1079/#1604):
             // absent → user static headers (inherit); `none` → anonymous (no
             // credentials, no static headers); dedicated credential → user
             // headers plus the named credential applied only to this fetch.
+            let mut query_pairs: Vec<(String, String)> = Vec::new();
             let spec_headers: Vec<(String, String)> = match &self.config.spec_security {
                 Some(SpecSecurity::Anonymous) => {
                     log::info!(
@@ -182,11 +182,42 @@ impl OpenapiTransport {
                 }
                 Some(SpecSecurity::Credential(sec)) => {
                     let mut headers = self.config.headers.clone();
-                    Self::apply_spec_credential(&mut headers, sec, self.server_name.as_str())?;
+                    query_pairs = Self::apply_spec_credential(&mut headers, sec, self.server_name.as_str())?;
                     headers.into_iter().collect()
                 }
-                None => self.config.headers.clone().into_iter().collect(),
+                None => {
+                    // 上游 parity（openapi.ts specClient = specHttpClient ??
+                    // httpClient）：specSecurity 缺省时 spec 下载走主客户端
+                    // 语义——继承 `security` 凭据（spec URL 常与 API 同一
+                    // 凭据保护，#1079 文档化的回退场景）。
+                    let mut headers = self.config.headers.clone();
+                    if let Some(sec) = &self.config.security {
+                        if let Ok(pairs) =
+                            Self::apply_spec_credential(&mut headers, sec, self.server_name.as_str())
+                        {
+                            query_pairs = pairs;
+                        } else {
+                            log::warn!(
+                                "[{}] inheriting `security` credential for spec fetch failed",
+                                self.server_name
+                            );
+                        }
+                    }
+                    headers.into_iter().collect()
+                }
             };
+            // query 凭据拼到本次 spec URL（在 headers 匹配之后，凭据已收集）。
+            let url = if query_pairs.is_empty() {
+                url.to_string()
+            } else {
+                let sep = if url.contains('?') { '&' } else { '?' };
+                let extra: Vec<String> = query_pairs
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect();
+                format!("{url}{sep}{}", extra.join("&"))
+            };
+            let mut req = client.get(&url);
             for (k, v) in &spec_headers {
                 // Validate name/value: RequestBuilder::header PANICS on invalid
                 // HeaderName/HeaderValue (non-ASCII, control chars) — a bad
@@ -225,7 +256,7 @@ impl OpenapiTransport {
             if !resp.status().is_success() {
                 return Err(anyhow!(
                     "Failed to fetch OpenAPI spec from {}: HTTP {}",
-                    crate::rag::git::scrub_credentials(url),
+                    crate::rag::git::scrub_credentials(&url),
                     resp.status()
                 ));
             }
@@ -237,7 +268,7 @@ impl OpenapiTransport {
                 if len as usize > MAX_SPEC_BYTES {
                     return Err(anyhow!(
                         "OpenAPI spec from {} exceeds the {}MB size limit ({} bytes)",
-                        crate::rag::git::scrub_credentials(url),
+                        crate::rag::git::scrub_credentials(&url),
                         MAX_SPEC_BYTES / (1024 * 1024),
                         len
                     ));
@@ -252,7 +283,7 @@ impl OpenapiTransport {
                 if body.len() + chunk.len() > MAX_SPEC_BYTES {
                     return Err(anyhow!(
                         "OpenAPI spec from {} exceeds the {}MB size limit (>{} bytes streamed)",
-                        crate::rag::git::scrub_credentials(url),
+                        crate::rag::git::scrub_credentials(&url),
                         MAX_SPEC_BYTES / (1024 * 1024),
                         body.len() + chunk.len()
                     ));
@@ -284,11 +315,39 @@ impl OpenapiTransport {
     /// fetch — API-call credentials (`security`) never mix into it. A
     /// credential carrying Authorization overwrites the user header, matching
     /// "the spec endpoint authenticates differently from the API".
+    /// Basic 凭据编码（上游 httpSecurity.ts:52-70 #1079 parity）：裸
+    /// `user:pass` 自动 base64；已是可解码为含 `:` 可打印文本的预编码值
+    /// 则原样保留。
+    fn basic_auth_value(credentials: &str) -> String {
+        fn looks_preencoded(s: &str) -> bool {
+            use base64::Engine as _;
+            base64::engine::general_purpose::STANDARD
+                .decode(s)
+                .ok()
+                .and_then(|b| String::from_utf8(b).ok())
+                .map(|d| d.contains(':') && d.chars().all(|c| c.is_ascii_graphic() || c == ' '))
+                .unwrap_or(false)
+        }
+        if credentials.contains(':') && !looks_preencoded(credentials) {
+            use base64::Engine as _;
+            format!(
+                "Basic {}",
+                base64::engine::general_purpose::STANDARD.encode(credentials)
+            )
+        } else {
+            format!("Basic {}", credentials)
+        }
+    }
+
     fn apply_spec_credential(
         headers: &mut HashMap<String, String>,
         sec: &OpenApiSecurity,
         server_name: &str,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Vec<(String, String)>> {
+        // 返回 query 位置的凭据对（由调用方拼到本次 spec URL）——不再用
+        // 全局静态暂存：静态会被下一次 fetch 的 take 提前消费（首次 fetch
+        // 丢凭据）且并发/多服务器场景互相污染（A 的 key 拼到 B 的 URL）。
+        let mut query_pairs: Vec<(String, String)> = Vec::new();
         // Malformed fallback (pool.rs parity): all-empty fields mean "no
         // usable credential" — skip instead of emitting empty header values.
         let malformed = match sec {
@@ -298,19 +357,45 @@ impl OpenapiTransport {
             OpenApiSecurity::OpenIdConnect { token, .. } => token.is_empty(),
         };
         if malformed {
+            // 上游 parity（openapi.ts 构造器）：oauth2/openIdConnect 声明了
+            // specSecurity 却没有 token 是配置错误——fail closed 拒绝连接，
+            // 而不是静默匿名拉取可能无权访问的 spec。
+            if matches!(
+                sec,
+                OpenApiSecurity::OAuth2 { .. } | OpenApiSecurity::OpenIdConnect { .. }
+            ) {
+                return Err(anyhow!(
+                    "server '{server_name}': specSecurity declares oauth2/openIdConnect but no token is configured"
+                ));
+            }
             log::warn!(
                 "[{}] specSecurity malformed (missing payload); skipping spec auth headers",
                 server_name
             );
-            return Ok(());
+            return Ok(query_pairs);
         }
         match sec {
             OpenApiSecurity::ApiKey { name, location, value } => {
                 if location.eq_ignore_ascii_case("header") {
                     headers.insert(name.clone(), value.clone());
+                } else if location.eq_ignore_ascii_case("cookie") {
+                    // 上游 applySecurityToClient 支持 cookie 位置（Cookie 头）。
+                    let existing = headers
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case("cookie"))
+                        .map(|(_, v)| v.clone());
+                    let merged = match existing {
+                        Some(prev) => format!("{prev}; {name}={value}"),
+                        None => format!("{name}={value}"),
+                    };
+                    headers.retain(|k, _| !k.eq_ignore_ascii_case("cookie"));
+                    headers.insert("Cookie".to_string(), merged);
+                } else if location.eq_ignore_ascii_case("query") {
+                    // query 位置：返回给调用方拼到本次 spec URL。
+                    query_pairs.push((name.clone(), value.clone()));
                 } else {
                     return Err(anyhow!(
-                        "server '{}': specSecurity apiKey location '{}' is not supported (only 'header')",
+                        "server '{}': specSecurity apiKey location '{}' is not supported (header/cookie/query)",
                         server_name,
                         location
                     ));
@@ -318,7 +403,7 @@ impl OpenapiTransport {
             }
             OpenApiSecurity::Http { scheme, credentials } => {
                 let v = if scheme.eq_ignore_ascii_case("basic") {
-                    format!("Basic {}", credentials)
+                    Self::basic_auth_value(credentials)
                 } else {
                     format!("Bearer {}", credentials)
                 };
@@ -331,7 +416,7 @@ impl OpenapiTransport {
                 headers.insert("Authorization".to_string(), format!("Bearer {}", token));
             }
         }
-        Ok(())
+        Ok(query_pairs)
     }
 
     fn build_default_headers(&self) -> anyhow::Result<reqwest::header::HeaderMap> {
@@ -389,7 +474,7 @@ impl OpenapiTransport {
                     }
                     OpenApiSecurity::Http { scheme, credentials } => {
                         let v = if scheme.eq_ignore_ascii_case("basic") {
-                            format!("Basic {}", credentials)
+                            Self::basic_auth_value(credentials)
                         } else {
                             format!("Bearer {}", credentials)
                         };
@@ -898,7 +983,9 @@ mod tests {
     }
 
     #[test]
-    fn spec_security_api_key_query_location_rejected() {
+    fn spec_security_api_key_query_location_defers_to_url() {
+        // 上游 applySecurityToClient 支持 query 位置（request interceptor
+        // 语义）：apply_spec_credential 把凭据暂存，由 spec fetch 拼到 URL。
         let mut headers = HashMap::new();
         let err = OpenapiTransport::apply_spec_credential(
             &mut headers,
@@ -909,6 +996,38 @@ mod tests {
             },
             "test",
         );
-        assert!(err.is_err());
+        assert!(err.is_ok(), "query 位置受支持（上游 parity）");
+        assert!(!headers.contains_key("api_key"), "query 凭据不进 headers");
+        // 凭据对由返回值交给调用方拼 URL（不再有全局暂存区）
+        let pairs = err.unwrap();
+        assert!(pairs.iter().any(|(k, v)| k == "api_key" && v == "v"));
+    }
+
+    #[test]
+    fn spec_security_api_key_cookie_location_merges() {
+        let mut headers = HashMap::new();
+        headers.insert("Cookie".to_string(), "a=1".to_string());
+        let err = OpenapiTransport::apply_spec_credential(
+            &mut headers,
+            &OpenApiSecurity::ApiKey {
+                name: "api_key".into(),
+                location: "cookie".into(),
+                value: "v".into(),
+            },
+            "test",
+        );
+        assert!(err.is_ok());
+        assert_eq!(headers.get("Cookie").unwrap(), "a=1; api_key=v");
+    }
+
+    #[test]
+    fn spec_security_oauth2_without_token_fails_closed() {
+        let mut headers = HashMap::new();
+        let err = OpenapiTransport::apply_spec_credential(
+            &mut headers,
+            &OpenApiSecurity::OAuth2 { token: String::new() },
+            "test",
+        );
+        assert!(err.is_err(), "oauth2 空 token 必须拒绝（上游构造器 parity）");
     }
 }

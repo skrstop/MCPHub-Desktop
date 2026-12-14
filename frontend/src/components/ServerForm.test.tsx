@@ -120,4 +120,88 @@ describe('ServerForm (#1547 segmented shell)', () => {
       key: 'SECRET',
     });
   });
+
+  it('env var edits mark the form dirty so cancel asks for confirmation', () => {
+    const onCancel = vi.fn();
+    render(
+      <ServerForm
+        onSubmit={vi.fn()}
+        onCancel={onCancel}
+        initialData={baseServer as never}
+        modalTitle="Edit"
+      />,
+    );
+    // FOO is a visible env var — its value input is editable
+    const envInput = screen.getByDisplayValue('bar') as HTMLInputElement;
+    fireEvent.change(envInput, { target: { value: 'baz' } });
+    const cancelBtn = screen.getAllByRole('button', { name: /cancel|取消/i })[0];
+    fireEvent.click(cancelBtn);
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(screen.getByText(/unsaved changes|未保存/i)).toBeTruthy();
+  });
+
+  it('legacy server without visibleValues keeps untouched env keys visible on save', async () => {
+    // 桌面语义：visibleValues 未设置 = 全部明文可见。只编辑 A 时，未触碰的
+    // B/C 必须留在 visibleValues 里，否则会被出口脱敏并在下一次保存被删除。
+    const legacyServer = {
+      name: 'legacy',
+      status: { connected: true },
+      config: {
+        type: 'stdio' as const,
+        command: 'echo',
+        args: [],
+        env: { A: '1', B: '2', C: '3' },
+      },
+    };
+    const onSubmit = vi.fn();
+    render(
+      <ServerForm
+        onSubmit={onSubmit}
+        onCancel={vi.fn()}
+        initialData={legacyServer as never}
+        modalTitle="Edit"
+      />,
+    );
+    const aInput = screen.getByDisplayValue('1') as HTMLInputElement;
+    fireEvent.change(aInput, { target: { value: '1x' } });
+    fireEvent.click(document.querySelector('button[type="submit"]')!);
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    const payload = onSubmit.mock.calls[0][0];
+    const visible: string[] = payload.config.visibleValues?.env ?? [];
+    expect(visible).toContain('B');
+    expect(visible).toContain('C');
+    // 未触碰键走 retain（值由后端取回），本轮只有 A 的明文替换
+    expect(payload.config.retainValues?.env ?? []).toEqual(expect.arrayContaining(['B', 'C']));
+    expect(payload.config.env).toEqual({ A: '1x' });
+  });
+
+  it('hidden env keys render retain rows and survive save without becoming visible', async () => {
+    const hiddenServer = {
+      name: 'demo2',
+      status: { connected: true },
+      config: {
+        type: 'stdio' as const,
+        command: 'echo',
+        args: [],
+        env: { A: '1' },
+        visibleValues: { env: ['A'] },
+        hiddenValues: { env: ['B'] },
+      },
+    };
+    const onSubmit = vi.fn();
+    render(
+      <ServerForm
+        onSubmit={onSubmit}
+        onCancel={vi.fn()}
+        initialData={hiddenServer as never}
+        modalTitle="Edit"
+      />,
+    );
+    fireEvent.click(document.querySelector('button[type="submit"]')!);
+    await vi.waitFor(() => expect(onSubmit).toHaveBeenCalled());
+    const payload = onSubmit.mock.calls[0][0];
+    // 隐藏键走 retain（值由后端取回），且不被标记为可见
+    expect(payload.config.retainValues?.env ?? []).toContain('B');
+    expect(payload.config.visibleValues?.env ?? []).not.toContain('B');
+  });
 });

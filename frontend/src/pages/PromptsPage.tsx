@@ -442,7 +442,10 @@ const PromptsPage: React.FC = () => {
             <Search size={13} style={{ color: 'var(--hub-ink-3)' }} />
             <input
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
               className="flex-1 bg-transparent outline-none text-[13px]"
               style={{ color: 'var(--hub-ink)' }}
               placeholder={t('common.searchPlaceholder') || 'Search…'}

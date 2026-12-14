@@ -21,7 +21,7 @@ use crate::{
 use axum::response::IntoResponse;
 use axum::{
     body::Body,
-    extract::{Form, Path, Query},
+    extract::{connect_info::ConnectInfo, Form, Path, Query},
     http::{header, HeaderMap, StatusCode},
     response::{
         Json, Response,
@@ -611,6 +611,24 @@ pub(crate) fn extract_server_names(servers: &[serde_json::Value]) -> Vec<String>
         .collect()
 }
 
+/// user 类 bearer key 的数据视角（与 IPC data_scope 同口径）：以 key owner
+/// 构造 DataPrincipal，供 server_visible/can_edit_server 归属校验。admin 类
+/// key 返回 None（无归属限制）。
+async fn rest_data_principal(key: Option<&BearerKey>) -> Option<crate::services::data_scope::DataPrincipal> {
+    let key = key?;
+    if key.kind != "user" {
+        return None;
+    }
+    let user_groups = crate::services::user_service::user_groups_of(&key.owner)
+        .await
+        .unwrap_or_default();
+    Some(crate::services::data_scope::DataPrincipal {
+        username: key.owner.clone(),
+        is_admin: false,
+        user_groups,
+    })
+}
+
 /// Compute the set of server names a bearer key is allowed to access.
 /// Returns `None` when there is no restriction (access_type "all" or no key present).
 pub(crate) async fn get_allowed_servers(key: Option<&BearerKey>) -> Option<HashSet<String>> {
@@ -803,7 +821,22 @@ async fn list_servers(headers: HeaderMap) -> Response {
         Err(r) => return r,
     };
     let allowed_opt = get_allowed_servers(bearer_key.as_ref()).await;
+    // 归属过滤（与 IPC list_servers 同口径）：user key 不得枚举 owner
+    // 不可见的 private 服务器。
+    let rest_dp = rest_data_principal(bearer_key.as_ref()).await;
     let statuses = pool::get_all_statuses().await;
+    let mut statuses = statuses;
+    if let Some(p) = &rest_dp {
+        let mut visible = Vec::with_capacity(statuses.len());
+        for st in &statuses {
+            if matches!(server_service::get_by_name(&st.name).await,
+                Ok(Some(cfg)) if crate::services::data_scope::server_visible(p, &cfg))
+            {
+                visible.push(st.clone());
+            }
+        }
+        statuses = visible;
+    }
     let servers: Vec<ServerInfo> = statuses
         .into_iter()
         .filter(|s| allowed_opt.as_ref().map_or(true, |a| a.contains(&s.name)))
@@ -827,6 +860,19 @@ async fn list_server_tools(
     if let Some(allowed) = get_allowed_servers(bearer_key.as_ref()).await {
         if !allowed.contains(&server_name) {
             return (StatusCode::FORBIDDEN, Json(json!({ "error": "Access denied for this server" }))).into_response();
+        }
+    }
+    // 归属守卫（与 IPC list_tools 同口径）：user key 不得枚举 owner 不可见
+    // 服务器的工具面。
+    if let Some(p) = rest_data_principal(bearer_key.as_ref()).await {
+        match server_service::get_by_name(&server_name).await {
+            Ok(Some(cfg)) => {
+                if !crate::services::data_scope::server_visible(&p, &cfg) {
+                    return (StatusCode::FORBIDDEN, Json(json!({ "error": "Access denied for this server" }))).into_response();
+                }
+            }
+            // fail-closed：DB 错误/不存在不留放行窗口。
+            _ => return (StatusCode::NOT_FOUND, Json(json!({ "error": "Server not found" }))).into_response(),
         }
     }
     let _rest_call_ip = client_ip_of(&headers);
@@ -863,6 +909,19 @@ async fn call_server_tool(
     if let Some(allowed) = get_allowed_servers(bearer_key.as_ref()).await {
         if !allowed.contains(&server_name) {
             return (StatusCode::FORBIDDEN, Json(json!({ "error": "Access denied for this server" }))).into_response();
+        }
+    }
+    // 归属守卫（与 IPC call_tool 同口径）：user key 不得调用 owner 不可见的
+    // private 服务器（否则以服务器 owner 凭据执行他人工具）。
+    if let Some(p) = rest_data_principal(bearer_key.as_ref()).await {
+        match server_service::get_by_name(&server_name).await {
+            Ok(Some(cfg)) => {
+                if !crate::services::data_scope::server_visible(&p, &cfg) {
+                    return (StatusCode::FORBIDDEN, Json(json!({ "error": "Access denied for this server" }))).into_response();
+                }
+            }
+            // fail-closed：DB 错误/不存在不留放行窗口。
+            _ => return (StatusCode::NOT_FOUND, Json(json!({ "error": "Server not found" }))).into_response(),
         }
     }
     // #1399: unified tool access policy (origin enforces it through the
@@ -1089,6 +1148,13 @@ async fn list_group_tools(
     // so a "/mcp/{name}" prefix yields "mcp/{name}", matches no group, and
     // silently skips the allow-list (tools leaked).
     let group_filters = mcp_scope_server_filters(&group_name).await;
+    // #1399：与桥接面 tools/list 同口径——分组/全局策略 deny 的工具不上榜
+    //（route 传分组名、key 传 bearer id，与 call_group_tool 的解析一致）。
+    let policy = crate::services::tool_policy::get_tool_policy(
+        Some(group_name.as_str()),
+        bearer_key.as_ref().map(|k| k.id.as_str()),
+    )
+    .await;
     for server_name in &accessible {
         if let Ok(server_tools) = pool::list_tools_for(server_name).await {
             let mut filtered = server_tool_config_service::apply_tool_filters(server_name, server_tools)
@@ -1104,6 +1170,12 @@ async fn list_group_tools(
                 if let Some(allowed) = &sf.tools {
                     filtered.retain(|t| allowed.iter().any(|a| a == &t.name));
                 }
+            }
+            // 禁用工具不上榜（apply_tool_filters 只标记不禁用）
+            filtered.retain(|t| t.enabled);
+            if policy.is_active() {
+                filtered
+                    .retain(|t| policy.authorize(server_name, Some(&t.name)).decision != "deny");
             }
             tools.extend(filtered);
         }
@@ -1131,7 +1203,20 @@ async fn call_group_tool(
     let tool_name = &req.tool;
     // Apply bearer key access control: only search servers the key can access
     let allowed_opt = get_allowed_servers(bearer_key.as_ref()).await;
-    let server_names = extract_server_names(&group.servers);
+    // 归属守卫（与 IPC 同口径）：user key 只能命中 owner 可见的服务器。
+    let rest_dp = rest_data_principal(bearer_key.as_ref()).await;
+    let mut server_names = extract_server_names(&group.servers);
+    if let Some(p) = &rest_dp {
+        let mut visible_names = Vec::with_capacity(server_names.len());
+        for n in &server_names {
+            if matches!(server_service::get_by_name(n).await,
+                Ok(Some(cfg)) if crate::services::data_scope::server_visible(p, &cfg))
+            {
+                visible_names.push(n.clone());
+            }
+        }
+        server_names = visible_names;
+    }
     let mut target_server: Option<String> = None;
     for server_name in &server_names {
         if allowed_opt.as_ref().map_or(true, |a| a.contains(server_name)) {
@@ -1170,10 +1255,24 @@ async fn call_group_tool(
         // group resolves to a single accessible member that is a wake
         // candidate, target it — pool::call_tool cold-starts the process.
         None => {
-            let filters: Vec<ServerFilter> = extract_server_filters(&group.servers)
+            let mut all_filters: Vec<ServerFilter> = extract_server_filters(&group.servers)
                 .into_iter()
                 .filter(|sf| allowed_opt.as_ref().map_or(true, |a| a.contains(&sf.name)))
                 .collect();
+            // 归属守卫（与主循环同口径）：user key 不得经 on-demand
+            // 唤醒回退路径命中 owner 不可见的服务器。
+            if let Some(p) = &rest_dp {
+                let mut visible = Vec::with_capacity(all_filters.len());
+                for sf in all_filters {
+                    if matches!(server_service::get_by_name(&sf.name).await,
+                        Ok(Some(cfg)) if crate::services::data_scope::server_visible(p, &cfg))
+                    {
+                        visible.push(sf);
+                    }
+                }
+                all_filters = visible;
+            }
+            let filters: Vec<ServerFilter> = all_filters;
             if filters.len() == 1 {
                 match resolve_on_demand_candidate(&filters, tool_name, &name_separator().await)
                     .await
@@ -1352,12 +1451,26 @@ fn tool_call_error_is_invalid_params(msg: &str) -> bool {
 /// Server config with optional tool/prompt/resource filters
 pub(crate) struct ServerFilter {
     pub(crate) name: String,
+    /// 分组成员别名（上游 projectGroupToolName）：对外工具名前缀用它替代服务器名。
+    pub(crate) alias: Option<String>,
     pub(crate) tools: Option<Vec<String>>,  // None = all tools, Some = specific tools
     pub(crate) prompts: Option<Vec<String>>,
     pub(crate) resources: Option<Vec<String>>,
     /// Expose this member's tools without the `{server}{sep}` prefix
     /// (origin #1391). Only ever true for group-scope filters.
     pub(crate) preserve_tool_names: bool,
+}
+
+impl ServerFilter {
+    /// 对外暴露名前缀（上游 projectGroupToolName）：alias（trim 非空）优先，
+    /// 否则服务器名。调用路由始终用 `name`，别名仅影响对外命名。
+    pub(crate) fn display_name(&self) -> &str {
+        self.alias
+            .as_deref()
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+            .unwrap_or(self.name.as_str())
+    }
 }
 
 /// origin #1569 parity: wake candidate = enabled stdio on-demand server that
@@ -1400,7 +1513,7 @@ fn select_prefix_candidates(
 ) -> Vec<(usize, String)> {
     let mut hits: Vec<(usize, String)> = Vec::new();
     for (idx, sf) in filters.iter().enumerate() {
-        let prefix = format!("{}{}", sf.name, name_sep);
+        let prefix = format!("{}{}", sf.display_name(), name_sep);
         let Some(orig) = tool_name.strip_prefix(&prefix) else {
             continue;
         };
@@ -1415,8 +1528,8 @@ fn select_prefix_candidates(
         hits.push((idx, orig.to_string()));
     }
     hits.sort_by(|a, b| {
-        let la = filters[a.0].name.len() + name_sep.len();
-        let lb = filters[b.0].name.len() + name_sep.len();
+        let la = filters[a.0].display_name().len() + name_sep.len();
+        let lb = filters[b.0].display_name().len() + name_sep.len();
         lb.cmp(&la)
     });
     hits
@@ -1501,22 +1614,24 @@ fn extract_server_filters(servers: &[serde_json::Value]) -> Vec<ServerFilter> {
     servers
         .iter()
         .filter_map(|s| {
-            let (name, tools, prompts, resources, preserve_tool_names) = if let Some(name) = s.as_str() {
-                (name.to_string(), None, None, None, false)
-            } else if let Some(obj) = s.as_object() {
-                let name = obj.get("name")?.as_str()?.to_string();
-                let tools = extract_filter_list(obj.get("tools"));
-                let prompts = extract_filter_list(obj.get("prompts"));
-                let resources = extract_filter_list(obj.get("resources"));
-                let preserve_tool_names = obj
-                    .get("preserveToolNames")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-                (name, tools, prompts, resources, preserve_tool_names)
-            } else {
-                return None;
-            };
-            Some(ServerFilter { name, tools, prompts, resources, preserve_tool_names })
+            let (name, alias, tools, prompts, resources, preserve_tool_names) =
+                if let Some(name) = s.as_str() {
+                    (name.to_string(), None, None, None, None, false)
+                } else if let Some(obj) = s.as_object() {
+                    let name = obj.get("name")?.as_str()?.to_string();
+                    let alias = obj.get("alias").and_then(|v| v.as_str()).map(str::to_string);
+                    let tools = extract_filter_list(obj.get("tools"));
+                    let prompts = extract_filter_list(obj.get("prompts"));
+                    let resources = extract_filter_list(obj.get("resources"));
+                    let preserve_tool_names = obj
+                        .get("preserveToolNames")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    (name, alias, tools, prompts, resources, preserve_tool_names)
+                } else {
+                    return None;
+                };
+            Some(ServerFilter { name, alias, tools, prompts, resources, preserve_tool_names })
         })
         .collect()
 }
@@ -1573,6 +1688,7 @@ pub(crate) async fn mcp_scope_server_filters(scope: &str) -> Vec<ServerFilter> {
         if crate::rag::service::builtin_server_active() {
             Some(ServerFilter {
                 name: crate::rag::service::BUILTIN_SERVER_NAME.to_string(),
+                alias: None,
                 tools: None,
                 prompts: None,
                 resources: None,
@@ -1594,6 +1710,7 @@ pub(crate) async fn mcp_scope_server_filters(scope: &str) -> Vec<ServerFilter> {
             .filter(|s| s.connected || s.start_on_demand)
             .map(|s| ServerFilter {
                 name: s.name.clone(),
+                alias: None,
                 tools: None,
                 prompts: None,
                 resources: None,
@@ -1637,6 +1754,7 @@ pub(crate) async fn mcp_scope_server_filters(scope: &str) -> Vec<ServerFilter> {
     {
         return vec![ServerFilter {
             name: name.to_string(),
+            alias: None,
             tools: None,
             prompts: None,
             resources: None,
@@ -1790,6 +1908,14 @@ async fn server_oauth_connect(
         Err(r) => return r,
     };
     if let Err(r) = server_scope_gate(bearer.as_ref(), &server).await { return r; }
+    // 归属守卫：user key 不得对他人 private 服务器发起 OAuth 授权流程。
+    if let Some(p) = rest_data_principal(bearer.as_ref()).await {
+        if let Ok(Some(cfg)) = server_service::get_by_name(&server).await {
+            if !crate::services::data_scope::can_edit_server(&p, &cfg) {
+                return (StatusCode::FORBIDDEN, Json(json!({ "error": "Access denied for this server" }))).into_response();
+            }
+        }
+    }
     let cfg = match crate::services::server_service::get_by_name(&server).await {
         Ok(Some(c)) => c,
         Ok(None) => return (StatusCode::NOT_FOUND, Json(json!({"error": format!("Server '{server}' not found")}))).into_response(),
@@ -1827,6 +1953,14 @@ async fn server_oauth_disconnect(Path(server): Path<String>, headers: HeaderMap)
         Err(r) => return r,
     };
     if let Err(r) = server_scope_gate(bearer.as_ref(), &server).await { return r; }
+    // 归属守卫：user key 不得断连他人 private 服务器的 OAuth（驱逐他人凭据）。
+    if let Some(p) = rest_data_principal(bearer.as_ref()).await {
+        if let Ok(Some(cfg)) = server_service::get_by_name(&server).await {
+            if !crate::services::data_scope::can_edit_server(&p, &cfg) {
+                return (StatusCode::FORBIDDEN, Json(json!({ "error": "Access denied for this server" }))).into_response();
+            }
+        }
+    }
     match crate::services::oauth_upstream::disconnect(&server).await {
         Ok(_) => (StatusCode::OK, Json(json!({"success": true}))).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e.to_string()}))).into_response(),
@@ -2036,7 +2170,12 @@ fn consume_consent_nonce(nonce: &str) -> bool {
 /// Self-contained consent page (browser-only flow — local single-user hub).
 async fn oauth_authorize_page(
     Query(q): Query<AuthorizeQuery>,
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
 ) -> Response {
+    // consent 页仅本机可达（与 submit 同一防线）。
+    if !peer.ip().is_loopback() {
+        return (StatusCode::FORBIDDEN, "oauth consent is local-only").into_response();
+    }
     let cfg = oauth_provider::provider_config().await;
     if !cfg.enabled {
         return provider_disabled_response();
@@ -2139,6 +2278,8 @@ button{{margin-top:20px;padding:10px 22px;border:0;border-radius:8px;font-size:1
         // nosniff as defense in depth (the only text/html response).
         .header(header::CACHE_CONTROL, "no-store")
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        // clickjacking 防护：nonce 不防 iframe 叠层诱导本机用户点 Approve。
+        .header(header::X_FRAME_OPTIONS, "DENY")
         .body(Body::from(html))
         .unwrap()
         .into_response()
@@ -2164,10 +2305,19 @@ struct AuthorizeForm {
     action: String,
 }
 
-async fn oauth_authorize_submit(Form(form): Form<AuthorizeForm>) -> Response {
+async fn oauth_authorize_submit(
+    ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
+    Form(form): Form<AuthorizeForm>,
+) -> Response {
     let cfg = oauth_provider::provider_config().await;
     if !cfg.enabled {
         return provider_disabled_response();
+    }
+    // 本地身份证明：nonce 只防跨站 CSRF，不防能直接访问页面的网络对端。
+    // 服务器绑定 0.0.0.0 时，LAN 内任意主机可自助 approve 换取全权限
+    // token——批准必须来自本机回环对端（上游 consent 同样要求登录会话）。
+    if !peer.ip().is_loopback() {
+        return (StatusCode::FORBIDDEN, "oauth consent must be approved locally").into_response();
     }
     // CSRF: the approval must present the one-time nonce the consent page
     // rendered (a cross-site form post cannot know it).
@@ -3008,10 +3158,13 @@ fn coerce_query_args(query: std::collections::HashMap<String, String>, tool: &To
         let value = match ty.as_deref() {
             Some("number") => convert_numeric_param(&v, "number"),
             Some("integer") => convert_numeric_param(&v, "integer"),
-            // Origin: `value.toLowerCase() === 'true' || value === '1'`, anything else is false.
-            Some("boolean") => match v.to_lowercase().as_str() {
+            // Origin parity: recognized boolean literals convert; anything
+            // else is left as-is for the tool's schema validation (sending
+            // `false` for e.g. `?draft=yes` silently corrupts the call).
+            Some("boolean") => match v.trim().to_lowercase().as_str() {
                 "true" | "1" => json!(true),
-                _ => json!(false),
+                "false" | "0" | "" => json!(false),
+                _ => json!(v),
             },
             Some("array") => {
                 // Comma-separated strings become arrays; a lone scalar is wrapped
@@ -3028,20 +3181,57 @@ fn coerce_query_args(query: std::collections::HashMap<String, String>, tool: &To
                 let convert_item = |s: &str| match items_ty.as_deref() {
                     Some("number") => convert_numeric_param(s, "number"),
                     Some("integer") => convert_numeric_param(s, "integer"),
-                    // Origin: `item.toLowerCase() === 'true' || item === '1'`, else false.
-                    Some("boolean") => match s.to_lowercase().as_str() {
+                    // Origin parity: unrecognized boolean literals stay as-is.
+                    Some("boolean") => match s.trim().to_lowercase().as_str() {
                         "true" | "1" => json!(true),
-                        _ => json!(false),
+                        "false" | "0" | "" => json!(false),
+                        _ => json!(s),
                     },
                     _ => json!(s),
                 };
-                if v.contains(',') {
+                // Origin parity: a JSON array string (`["a","b"]`) parses to a
+                // real array instead of being wrapped as one string element.
+                let json_array = if v.trim_start().starts_with('[') {
+                    // Origin parseJsonArray parity: non-string elements pass
+                    // through untouched; an empty JSON array stays [] (not a
+                    // wrapped string).
+                    serde_json::from_str::<serde_json::Value>(&v)
+                        .ok()
+                        .filter(|parsed| parsed.is_array())
+                        .map(|parsed| {
+                            serde_json::Value::Array(
+                                parsed
+                                    .as_array()
+                                    .unwrap()
+                                    .iter()
+                                    .map(|item| match item.as_str() {
+                                        Some(s) => convert_item(s),
+                                        None => item.clone(),
+                                    })
+                                    .collect::<Vec<_>>(),
+                            )
+                        })
+                } else {
+                    None
+                };
+                if let Some(arr) = json_array {
+                    arr
+                } else if v.contains(',') {
                     // Origin trims each comma-separated item (`'1, 2, 3'` → [1,2,3]).
                     serde_json::Value::Array(v.split(',').map(|s| convert_item(s.trim())).collect())
                 } else if v.is_empty() {
                     json!(v)
                 } else {
                     serde_json::Value::Array(vec![convert_item(&v)])
+                }
+            }
+            // Origin parity: object-typed params accept any valid JSON string
+            // (upstream JSON.parse; `?opts={"a":1}` or `?opts=[1,2]`); parse
+            // failures keep the raw string for the tool's schema validation.
+            Some("object") => {
+                match serde_json::from_str::<serde_json::Value>(&v) {
+                    Ok(parsed) => parsed,
+                    _ => json!(v),
                 }
             }
             _ => json!(v),
@@ -3073,6 +3263,22 @@ async fn execute_openapi_impl(
                 Json(json!({ "error": "Access denied for this server" })),
             )
                 .into_response();
+        }
+    }
+    // 归属守卫（与 IPC call_tool 同口径）：user key 不得调用 owner 不可见服务器。
+    if let Some(p) = rest_data_principal(bearer_key.as_ref()).await {
+        match server_service::get_by_name(&server_name).await {
+            Ok(Some(cfg)) => {
+                if !crate::services::data_scope::server_visible(&p, &cfg) {
+                    return (
+                        StatusCode::FORBIDDEN,
+                        Json(json!({ "error": "Access denied for this server" })),
+                    )
+                        .into_response();
+                }
+            }
+            // fail-closed：DB 错误/不存在不留放行窗口。
+            _ => return (StatusCode::NOT_FOUND, Json(json!({ "error": "Server not found" }))).into_response(),
         }
     }
     // #1399: unified tool access policy (deny → 403).
@@ -3256,13 +3462,15 @@ async fn execute_openapi_impl(
                 "error",
                 Some(args),
                 None,
-                Some(&e.to_string()),
+                Some(&crate::rag::git::scrub_credentials(&e.to_string())),
                 source_ip,
             )
             .await;
+            // R28 对齐：错误串可能含带凭据的 URL（querystring token），
+            // 入日志与响应前必须脱敏（与 /rest/*/call 同口径）。
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": "Failed to execute tool", "message": e.to_string() })),
+                Json(json!({ "error": "Failed to execute tool", "message": crate::rag::git::scrub_credentials(&e.to_string()) })),
             )
                 .into_response()
         }
@@ -4501,6 +4709,23 @@ pub async fn start(port: u16, body_limit_bytes: usize) -> anyhow::Result<()> {
     let trust_proxy = trust_proxy == "true" || trust_proxy == "1" || trust_proxy == "yes";
 
     let addr: SocketAddr = format!("0.0.0.0:{}", port).parse()?;
+    // 无认证 + 非回环绑定 = LAN 内任意主机可调用全部端点（执行工具/改配置）。
+    // 不强制改绑（破坏既有部署），但必须留下显著告警日志。
+    {
+        let bearer_on = config_service::get().await.ok()
+            .and_then(|c| c.get("routing").and_then(|r| r.get("enableBearerAuth")).and_then(|v| v.as_bool()))
+            .unwrap_or(false);
+        let oauth_on = config_service::get().await.ok()
+            .and_then(|c| c.get("oauthServer").and_then(|r| r.get("enabled")).and_then(|v| v.as_bool()))
+            .unwrap_or(false);
+        if !bearer_on && !oauth_on {
+            let warn = format!(
+                "HTTP server binding 0.0.0.0:{port} with NO authentication (enableBearerAuth=false, oauthServer.enabled=false) — all endpoints are reachable by any host on the LAN. Enable bearer auth or bind to 127.0.0.1."
+            );
+            log::warn!("{}", warn);
+            app_logger::log_to_db("warn", &warn);
+        }
+    }
     let listener = match reused_listener {
         Some(l) => l,
         None => match TcpListener::bind(addr).await {
@@ -4702,7 +4927,11 @@ pub async fn start(port: u16, body_limit_bytes: usize) -> anyhow::Result<()> {
                 }
             }
         });
-        let serve = axum::serve(listener, app).with_graceful_shutdown({
+        let serve = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .with_graceful_shutdown({
             let notify = shutdown_notify.clone();
             async move {
                 let _ = abort_rx.await;
@@ -4831,14 +5060,22 @@ pub async fn current_port() -> Option<u16> {
 pub async fn maybe_start() {
     match config_service::get().await {
         Ok(config) => {
+            // fail-closed：键缺失/损坏时不启动（DB 列默认 expose_http=0，
+            // 与全库 get_strict 约定一致）。
             let expose = config
                 .get("exposeHttp")
                 .and_then(|v| v.as_bool())
-                .unwrap_or(true);
+                .unwrap_or(false);
             if expose {
+                // 字符串型数字容忍（写入侧已校验，此处兜底历史脏数据）：
+                // "3000" 不再静默回退默认端口。
                 let raw_port = config
                     .get("httpPort")
-                    .and_then(|v| v.as_u64())
+                    .and_then(|v| match v {
+                        serde_json::Value::Number(n) => n.as_u64(),
+                        serde_json::Value::String(s) => s.trim().parse::<u64>().ok(),
+                        _ => None,
+                    })
                     .unwrap_or(23333);
                 // Validate instead of cast-truncating: 70000 as u16 = 4464
                 // silently binds a different port; 0 binds ephemeral while
@@ -4879,14 +5116,22 @@ pub async fn maybe_start() {
 pub async fn sync_with_config() {
     match config_service::get().await {
         Ok(config) => {
+            // fail-closed：键缺失/损坏时不启动（DB 列默认 expose_http=0，
+            // 与全库 get_strict 约定一致）。
             let expose = config
                 .get("exposeHttp")
                 .and_then(|v| v.as_bool())
-                .unwrap_or(true);
+                .unwrap_or(false);
             if expose {
+                // 字符串型数字容忍（写入侧已校验，此处兜底历史脏数据）：
+                // "3000" 不再静默回退默认端口。
                 let raw_port = config
                     .get("httpPort")
-                    .and_then(|v| v.as_u64())
+                    .and_then(|v| match v {
+                        serde_json::Value::Number(n) => n.as_u64(),
+                        serde_json::Value::String(s) => s.trim().parse::<u64>().ok(),
+                        _ => None,
+                    })
                     .unwrap_or(23333);
                 // Validate instead of cast-truncating: 70000 as u16 = 4464
                 // silently binds a different port; 0 binds ephemeral while
@@ -5279,7 +5524,7 @@ async fn smart_rest_search(
     // narrow to pinned tools — REST search and REST call both see the full
     // scope, internally consistent. Pin parity (search=list=call) applies to
     // the MCP $smart face inside the bridge.
-    match crate::smart_routing::meta::handle_search_tools(query, limit, allowed, None, None, policy_ref).await {
+    match crate::smart_routing::meta::handle_search_tools(query, limit, allowed, None, None, policy_ref, &std::collections::HashMap::new()).await {
         Ok(v) => (StatusCode::OK, Json(v)).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e}))).into_response(),
     }
@@ -5310,7 +5555,7 @@ async fn smart_rest_describe(
     )
     .await;
     let policy_ref = if policy.is_active() { Some(&policy) } else { None };
-    match crate::smart_routing::meta::handle_describe_tool(tool_name, allowed, None, None, policy_ref).await {
+    match crate::smart_routing::meta::handle_describe_tool(tool_name, allowed, None, None, policy_ref, &std::collections::HashMap::new()).await {
         Ok(v) => (StatusCode::OK, Json(v)).into_response(),
         // handle_describe_tool returns Ok with an error body for unknown
         // tools (origin parity) — Err here is always a server fault.
@@ -5357,7 +5602,7 @@ async fn smart_rest_call(
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response();
     }
     let start = std::time::Instant::now();
-    match crate::smart_routing::meta::handle_call_tool(tool_name, args, allowed, None, None, policy_ref).await {
+    match crate::smart_routing::meta::handle_call_tool(tool_name, args, allowed, None, None, policy_ref, &std::collections::HashMap::new()).await {
         Ok(v) => {
             // isError:true results are tool-level failures — don't log them
             // as "success" (parity with execute_openapi_impl's is_error split).
@@ -5418,7 +5663,8 @@ async fn smart_rest_call(
             } else {
                 StatusCode::INTERNAL_SERVER_ERROR
             };
-            (status, Json(json!({"error": e}))).into_response()
+            // R28 对齐：错误串脱敏后再入响应。
+            (status, Json(json!({"error": crate::rag::git::scrub_credentials(&e)}))).into_response()
         }
     }
 }
@@ -5786,6 +6032,7 @@ mod on_demand_wake_tests {
     fn sf(name: &str, tools: Option<Vec<&str>>) -> ServerFilter {
         ServerFilter {
             name: name.to_string(),
+            alias: None,
             tools: tools.map(|v| v.iter().map(|s| s.to_string()).collect()),
             prompts: None,
             resources: None,

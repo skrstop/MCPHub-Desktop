@@ -1,5 +1,6 @@
 import { addInterceptor, removeInterceptor, type FetchInterceptor } from './fetchInterceptor';
 import { isTauri } from './tauriClient';
+import { getBasePath } from './runtime';
 
 // Token key in localStorage
 const TOKEN_KEY = 'mcphub_token';
@@ -51,8 +52,15 @@ export const authInterceptor: FetchInterceptor = {
       // Desktop (skipAuth guest mode) has no /login route and a tauri://
       // origin — force-redirecting there breaks the webview (review round
       // 10). ProtectedRoute handles the unauthenticated state instead.
-      if (!isTauri() && !window.location.pathname.startsWith('/login')) {
-        window.location.assign('/login');
+      if (!isTauri()) {
+        // basePath 感知：子路径部署下 /login 不存在（应用挂在 basePath 下），
+        // 且守卫必须同样拼接，否则登录页自身的 401 会整页反复刷新。
+        const base = getBasePath();
+        const { pathname } = window.location;
+        const onLogin = pathname === `${base}/login` || pathname.startsWith(`${base}/login/`);
+        if (!onLogin) {
+          window.location.assign(`${base}/login`);
+        }
       }
     }
 
@@ -77,13 +85,14 @@ export const uninstallAuthInterceptor = (): void => {
 
 // Logging interceptor for development
 export const loggingInterceptor: FetchInterceptor = {
+  // 仅开发环境：config 可能含 Authorization 头，生产不得打印。
   request: async (url: string, config: RequestInit) => {
-    console.log('🚀 Request', { method: config.method || 'GET', url, config });
+    if (import.meta.env.DEV) console.log('🚀 Request', { method: config.method || 'GET', url, config });
     return { url, config };
   },
 
   response: async (response: Response) => {
-    console.log(`✅ [${response.status}] ${response.url}`);
+    if (import.meta.env.DEV) console.log(`✅ [${response.status}] ${response.url}`);
     return response;
   },
 

@@ -3,6 +3,11 @@ import { useTranslation } from 'react-i18next';
 import { Trash2 } from 'lucide-react';
 import { apiGet, apiPost, apiPut } from '@/utils/fetchInterceptor';
 import { useToast } from '@/contexts/ToastContext';
+import {
+  emitQueryCacheChange,
+  onQueryCacheChange,
+  type QueryCacheConfig,
+} from '@/utils/queryCacheSync';
 import { PermissionChecker } from '@/components/PermissionChecker';
 import { PERMISSIONS } from '@/constants/permissions';
 import { SectionTitle } from '@/components/settings/SearchHighlight';
@@ -59,11 +64,19 @@ const formatSize = (bytes: number) => {
   return `${bytes} B`;
 };
 
-/** 标题旁的最近清理时间：优先手动，其次定时；都没有 → 从未执行。 */
+/** 标题旁的最近清理时间：取 manual/periodic 里最新的一次（原先固定偏好
+ *  manual，定时清理跑得再勤也被旧的手动时间盖住）；都没有 → 从未执行。 */
 const formatLastCleanup = (
   runs: { periodic?: { finishedAt: string } | null; manual?: { finishedAt: string } | null } | null,
 ): string => {
-  const latest = runs?.manual?.finishedAt || runs?.periodic?.finishedAt;
+  const candidates = [runs?.manual?.finishedAt, runs?.periodic?.finishedAt].filter(
+    (v): v is string => !!v,
+  );
+  const latest = candidates
+    .map((v) => ({ v, t: new Date(v).getTime() }))
+    .filter((x) => !Number.isNaN(x.t))
+    .sort((a, b) => a.t - b.t)
+    .pop()?.v;
   if (!latest) return '-';
   const d = new Date(latest);
   if (Number.isNaN(d.getTime())) return '-';
@@ -87,6 +100,13 @@ const DataCleanupSection: React.FC<DataCleanupSectionProps> = ({
   // OAuth 令牌有效期/清理 TTL：与 OAuth 服务设置共用同一配置，此处为冗余入口。
   const [oauth, setOauth] = useState<OAuthLifetimeConfig>(OAUTH_DEFAULTS);
   const [tempOauth, setTempOauth] = useState<OAuthLifetimeConfig>(OAUTH_DEFAULTS);
+  // 查询向量缓存 TTL：与【向量模型】卡共用同一配置（mv.queryEmbeddingCache），
+  // 此处为冗余入口，仅在缓存开启时显示；两处经 queryCacheSync 实时联动。
+  const [qCache, setQCache] = useState<QueryCacheConfig>({ enabled: false, ttlSecs: 300 });
+  const [tempQCache, setTempQCache] = useState<QueryCacheConfig>({ enabled: false, ttlSecs: 300 });
+  // /settings 拉取成功才允许把 mv.queryEmbeddingCache 写回——拉取失败时
+  // 状态停在默认值，无条件写回会把已开启的查询缓存静默关掉。
+  const [qCacheLoaded, setQCacheLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   // 最近一次清理执行时间（periodic=定时任务 / manual=手动「立即清理」）。
@@ -111,6 +131,12 @@ const DataCleanupSection: React.FC<DataCleanupSectionProps> = ({
     if (loading) return;
     loadLastCleanup();
   }, [loading]);
+
+  // 联动：【向量模型】卡改动同一配置时同步本入口（反之亦然，双向）。
+  useEffect(() => onQueryCacheChange((d) => {
+    setQCache(d);
+    setTempQCache(d);
+  }), []);
 
   useEffect(() => {
     if (loading) return;
@@ -142,6 +168,14 @@ const DataCleanupSection: React.FC<DataCleanupSectionProps> = ({
         };
         setOauth(o);
         setTempOauth(o);
+        const qc = data.data.systemConfig.mv?.queryEmbeddingCache || {};
+        const q: QueryCacheConfig = {
+          enabled: qc.enabled === true,
+          ttlSecs: Number(qc.ttlSecs) > 0 ? Number(qc.ttlSecs) : 300,
+        };
+        setQCache(q);
+        setTempQCache(q);
+        setQCacheLoaded(true);
       })
       .catch(() => {});
     // RAG 留存数量存在独立的 rag settings 存储中，单独读取。
@@ -188,11 +222,29 @@ const DataCleanupSection: React.FC<DataCleanupSectionProps> = ({
             clientTtl: Math.max(0, Math.floor(Number(tempOauth.dynamicRegistrationClientTtl) || 0)),
           },
         },
+        // 查询向量缓存冗余项：与【向量模型】卡同一存储（deep-merge 合并，
+        // enabled 保持不变），改后广播让另一入口实时联动。仅在配置成功
+        // 加载后写回，防止拉取失败时用默认值覆盖真实配置。
+        ...(qCacheLoaded && {
+          mv: {
+            queryEmbeddingCache: {
+              enabled: tempQCache.enabled,
+              ttlSecs: Math.min(3600, Math.max(10, Math.floor(Number(tempQCache.ttlSecs) || 300))),
+            },
+          },
+        }),
       });
       if (!result.success) throw new Error(result.message || result.error);
       setConfig(patch);
       setTemp(patch);
       setOauth(tempOauth);
+      const savedQCache: QueryCacheConfig = {
+        enabled: tempQCache.enabled,
+        ttlSecs: Math.min(3600, Math.max(10, Math.floor(Number(tempQCache.ttlSecs) || 300))),
+      };
+      setQCache(savedQCache);
+      setTempQCache(savedQCache);
+      emitQueryCacheChange(savedQCache);
       // RAG 留存有改动时，合并回 rag settings 全量保存（与 RAG 设置页同一通道）。
       if (ragRetention !== null && tempRagRetention !== ragRetention) {
         const current = await apiGet<{ success: boolean; data?: Record<string, unknown> }>(
@@ -243,6 +295,7 @@ const DataCleanupSection: React.FC<DataCleanupSectionProps> = ({
     temp.cleanupIntervalHours !== config.cleanupIntervalHours ||
     temp.mcpTaskRetentionMinutes !== config.mcpTaskRetentionMinutes ||
     JSON.stringify(tempOauth) !== JSON.stringify(oauth) ||
+    JSON.stringify(tempQCache) !== JSON.stringify(qCache) ||
     (ragRetention !== null && tempRagRetention !== ragRetention);
 
   const numberField = (
@@ -400,6 +453,29 @@ const DataCleanupSection: React.FC<DataCleanupSectionProps> = ({
                 )}
               </div>
             </div>
+            {/* 查询向量缓存冗余入口（仅缓存开启时显示）：与【向量模型】卡
+                共用 mv.queryEmbeddingCache 配置，双向实时联动。 */}
+            {qCache.enabled && (
+              <div className="p-3 bg-gray-50 dark:bg-[var(--hub-item)] rounded-md">
+                <h3 className="font-medium text-gray-700 mb-1">
+                  {t('settings.dataCleanup.queryEmbeddingCache')}
+                </h3>
+                <p className="text-sm text-gray-500 mb-3">
+                  {t('settings.dataCleanup.queryEmbeddingCacheDescription')}
+                </p>
+                <div className="space-y-3">
+                  {numberField(
+                    'data-cleanup-query-cache-ttl',
+                    'settings.dataCleanup.queryEmbeddingCacheTtl',
+                    'settings.dataCleanup.queryEmbeddingCacheTtlDescription',
+                    tempQCache.ttlSecs,
+                    (v) => setTempQCache((prev) => ({ ...prev, ttlSecs: v })),
+                    3600,
+                    'settings.dataCleanup.seconds',
+                  )}
+                </div>
+              </div>
+            )}
             <div className="flex items-center gap-3">
               <button onClick={save} disabled={saving || !dirty} className="hub-btn primary">
                 {t('common.save')}

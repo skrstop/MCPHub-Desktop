@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useUserData } from '@/hooks/useUserData';
+import { useAuth } from '@/contexts/AuthContext';
 import { User, UserUpdateData } from '@/types';
 import { mapUserError } from '@/utils/userErrors';
 
@@ -13,6 +14,7 @@ interface EditUserFormProps {
 const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
   const { t } = useTranslation();
   const { updateUser } = useUserData();
+  const { auth, reloadAuth } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -62,6 +64,11 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
 
       const result = await updateUser(user.username, updateData);
       if (result?.success) {
+        // 自编辑（改自己的角色/用户名）后 auth.user 停留在旧值：域权限
+        // 门控、技能归属判断、knownTools 存储键全部派生自它——必须重载。
+        if (user.username === auth?.user?.username) {
+          await reloadAuth?.();
+        }
         onEdit();
       } else {
         setError(mapUserError(result?.message, t) || t('users.updateError'));
@@ -99,6 +106,7 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
             <div>
               <label htmlFor="edit-username" className="block text-sm font-medium text-gray-700 mb-1">
                 {t('users.username')}
+                <span className="text-red-500"> *</span>
                 {user.username === 'admin' && (
                   <span className="ml-2 text-xs text-gray-400">{t('users.adminRenameLocked')}</span>
                 )}
@@ -155,46 +163,6 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
             </div>
             )}
 
-            {user.username !== 'admin' && (
-            <div className="flex items-center pt-2">
-              <input
-                type="checkbox"
-                id="allowUserSkillImport"
-                name="allowUserSkillImport"
-                checked={formData.allowUserSkillImport}
-                onChange={handleInputChange}
-                className="h-5 w-5 text-blue-600 focus:ring-blue-500 border-gray-300 rounded transition-colors duration-200"
-                disabled={isSubmitting}
-              />
-              <label
-                htmlFor="allowUserSkillImport"
-                className="ml-3 block text-sm font-medium text-gray-700 cursor-pointer select-none"
-              >
-                {t('users.allowSkillImport')}
-              </label>
-            </div>
-            )}
-
-            {user.username !== 'admin' && (
-            <div className="flex items-center pt-2">
-              <input
-                type="checkbox"
-                id="allowStdioInstall"
-                name="allowStdioInstall"
-                checked={formData.allowStdioInstall}
-                onChange={handleInputChange}
-                className="h-5 w-5 text-blue-600 focus:ring-blue-500 border-gray-300 rounded transition-colors duration-200"
-                disabled={isSubmitting}
-              />
-              <label
-                htmlFor="allowStdioInstall"
-                className="ml-3 block text-sm font-medium text-gray-700 cursor-pointer select-none"
-              >
-                {t('users.allowStdioInstall')}
-              </label>
-            </div>
-            )}
-
             <div className="border-t border-gray-100 dark:border-gray-700 pt-4 mt-2">
               <p className="text-xs text-gray-500 uppercase font-semibold tracking-wider mb-3">
                 {t('users.changePassword')}
@@ -241,6 +209,58 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
                   </div>
                 )}
               </div>
+            </div>
+
+            <div className="border-t border-gray-100 dark:border-gray-700 pt-4 mt-2">
+              <p className="text-xs text-gray-500 uppercase font-semibold tracking-wider mb-3">
+                {t('users.permissions', '权限')}
+              </p>
+            {user.username !== 'admin' && (
+            <div className="flex items-center pt-2">
+              <input
+                type="checkbox"
+                id="allowUserSkillImport"
+                name="allowUserSkillImport"
+                checked={formData.allowUserSkillImport}
+                onChange={handleInputChange}
+                className="h-5 w-5 text-blue-600 focus:ring-blue-500 border-gray-300 rounded transition-colors duration-200"
+                disabled={isSubmitting}
+              />
+              <label
+                htmlFor="allowUserSkillImport"
+                className="ml-3 block text-sm font-medium text-gray-700 cursor-pointer select-none"
+              >
+                {t('users.allowSkillImport')}
+              </label>
+            </div>
+            )}
+
+            {/* 上游语义：admin 账号恒有该权限——照常展示（勾选且禁用）并
+                附说明，而不是整块隐藏（隐藏导致用户找不到开关）。 */}
+            <div className="flex items-start pt-2">
+              <input
+                type="checkbox"
+                id="allowStdioInstall"
+                name="allowStdioInstall"
+                checked={user.username === 'admin' || formData.allowStdioInstall}
+                onChange={handleInputChange}
+                className="h-5 w-5 text-blue-600 focus:ring-blue-500 border-gray-300 rounded transition-colors duration-200 mt-0.5"
+                disabled={isSubmitting || user.username === 'admin'}
+              />
+              <div className="ml-3 min-w-0">
+                <label
+                  htmlFor="allowStdioInstall"
+                  className="block text-sm font-medium text-gray-700 cursor-pointer select-none"
+                >
+                  {t('users.allowStdioInstall')}
+                </label>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  {user.username === 'admin'
+                    ? t('users.allowStdioInstallAdminNote')
+                    : t('users.allowStdioInstallHint')}
+                </p>
+              </div>
+            </div>
             </div>
           </div>
 

@@ -85,7 +85,7 @@ const AddGroupForm = ({ onAdd, onCancel }: AddGroupFormProps) => {
 
   return (
     <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-      <div className="hub-card shadow-lg max-w-3xl w-full max-h-[90vh] flex flex-col">
+      <div className="hub-card shadow-lg max-w-3xl w-full h-[80vh] flex flex-col">
         <div className="p-6 flex-shrink-0">
           <h2 className="text-xl font-semibold text-[var(--hub-ink)] mb-4">{t('groups.addNew')}</h2>
 

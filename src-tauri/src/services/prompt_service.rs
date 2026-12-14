@@ -188,6 +188,11 @@ async fn create_inner(payload: &BuiltinPromptPayload) -> Result<BuiltinPrompt> {
     if payload.name.trim().is_empty() {
         return Err(anyhow::anyhow!("prompt name cannot be empty"));
     }
+    // 上游 parity（builtinPromptController.ts:88）：template 同为必填——
+    // 空 template 的 prompt 经 prompts/get 渲染出空消息。
+    if payload.template.trim().is_empty() {
+        return Err(anyhow::anyhow!("prompt template cannot be empty"));
+    }
     let id = Uuid::new_v4().to_string();
     let args_json = serde_json::to_string(&payload.arguments)?;
     let fts_text = prompt_fts_text(&payload.name, payload.title.as_deref(), payload.description.as_deref());

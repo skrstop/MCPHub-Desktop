@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { Search } from 'lucide-react';
+import { Search, ChevronRight } from 'lucide-react';
 
 
 
@@ -25,12 +25,17 @@ import { usePermissionPoint } from '@/utils/domainAccess';
 import { usePermissionCheck } from '@/components/PermissionChecker';
 import PERMISSIONS from '@/constants/permissions';
 import ToolPolicyPanel from '@/components/ToolPolicyPanel';
-import ModelVectorSettings from '@/components/ModelVectorSettings';
+import {
+  LocalModelSettingsSection,
+  VectorModelSection,
+  DecisionModelSection,
+} from '@/components/ModelVectorSettings';
 
 import { apiGet } from '@/utils/fetchInterceptor';
 
 import SystemSettingsSection from '@/components/settings/SystemSettingsSection';
 import PasswordSection from '@/components/settings/PasswordSection';
+import AppearanceSection from '@/components/settings/AppearanceSection';
 import CredentialsSection from '@/components/settings/CredentialsSection';
 import ExportConfigSection from '@/components/settings/ExportConfigSection';
 import McpRouterSection from '@/components/settings/McpRouterSection';
@@ -41,7 +46,7 @@ import BearerKeysSection from '@/components/settings/BearerKeysSection';
 import OAuthServerSection from '@/components/settings/OAuthServerSection';
 import SmartRoutingSection from '@/components/settings/SmartRoutingSection';
 import DataCleanupSection from '@/components/settings/DataCleanupSection';
-import { searchSettingsSections, WEB_ONLY_SECTIONS, DESKTOP_ONLY_SECTIONS, type SettingsSectionId } from '@/components/settings/settingsRegistry';
+import { searchSettingsSections, SETTINGS_GROUPS, WEB_ONLY_SECTIONS, DESKTOP_ONLY_SECTIONS, type SettingsSectionId } from '@/components/settings/settingsRegistry';
 import { SearchHighlightContext } from '@/components/settings/SearchHighlight';
 
 
@@ -215,6 +220,10 @@ const SettingsPage: React.FC = () => {
     bearerKeys: false,
     toolPolicies: false,
     dataCleanup: false,
+    appearance: false,
+    localModelSettings: false,
+    vectorModel: false,
+    decisionModel: false,
   });
   // 搜索态下被用户手动折叠的命中分区（覆盖强制展开；查询变化时重置）
   const [searchCollapsed, setSearchCollapsed] = useState<Set<SettingsSectionId>>(
@@ -272,6 +281,10 @@ const SettingsPage: React.FC = () => {
       | 'exportConfig'
       | 'bearerKeys'
       | 'dataCleanup'
+      | 'appearance'
+      | 'localModelSettings'
+      | 'vectorModel'
+      | 'decisionModel'
   ) => {
     if (searchActive && searchHits.has(section)) {
       // 搜索态：命中分区默认强制展开，点击切换为用户手动折叠/展开
@@ -396,36 +409,75 @@ const SettingsPage: React.FC = () => {
 
   // P4-4: upstream-parity layout — sticky left nav of visible sections;
   // click expands (if collapsed) and scrolls to the section.
-  const navItems = useMemo(() => {
-    const items: Array<{ id: string; titleKey: string }> = [];
-    const push = (id: string, titleKey: string, visible: boolean) => {
-      if (visible) items.push({ id, titleKey });
-    };
-    push('toolPolicies', 'settings.toolPolicies.title', showSecToolPolicies);
-    push('bearerKeys', 'settings.bearerKeysSectionTitle', showSecBearerKeys);
-    push('smartRoutingConfig', 'pages.settings.smartRouting', showSecSmartRouting);
-    push('toolResultCompressionConfig', 'settings.toolResultCompressionTitle', showSecToolCompression);
-    push('oauthServerConfig', 'pages.settings.oauthServer', showSecOauth);
-    push('mcpRouterConfig', 'settings.mcpRouterConfig', showSecMcpRouter);
-    push('nameSeparator', 'settings.systemSettings', showSecNameSeparator);
-    push('modelVector', 'settings.mvTitle', isTauri() && showSecModels);
-    push('routingConfig', 'pages.settings.routeConfig', showSecRouting);
-    push('installConfig', 'settings.installConfig', showSecInstall);
-    push('password', 'auth.changePassword', true);
-    push('credentials', 'settings.credentialsTitle', true);
-    push('exportConfig', 'settings.exportMcpSettings', showSecExport);
-    push('dataCleanup', 'settings.dataCleanup.title', showSecDataCleanup);
-    return items.filter((it) => it.id === 'credentials' || it.id === 'password' || sectionShown(it.id as SettingsSectionId));
-  }, [showSecToolPolicies, showSecBearerKeys, showSecSmartRouting, showSecToolCompression, showSecOauth, showSecMcpRouter, showSecNameSeparator, showSecModels, showSecRouting, showSecInstall, showSecExport, showSecDataCleanup, sectionsVisible, settingsSearch]);
+  // 导航按 6 个分组折叠展示（手风琴）：点击分组缩起其他分组、展开当前。
+  const navMeta = useMemo(
+    () => ({
+      toolPolicies: { titleKey: 'settings.toolPolicies.title', visible: showSecToolPolicies },
+      bearerKeys: { titleKey: 'settings.bearerKeysSectionTitle', visible: showSecBearerKeys },
+      smartRoutingConfig: { titleKey: 'pages.settings.smartRouting', visible: showSecSmartRouting },
+      toolResultCompressionConfig: {
+        titleKey: 'settings.toolResultCompressionTitle',
+        visible: showSecToolCompression,
+      },
+      oauthServerConfig: { titleKey: 'pages.settings.oauthServer', visible: showSecOauth },
+      mcpRouterConfig: { titleKey: 'settings.mcpRouterConfig', visible: !isTauri() && showSecMcpRouter },
+      nameSeparator: { titleKey: 'settings.systemSettings', visible: showSecNameSeparator },
+      localModelSettings: { titleKey: 'settings.localModelSettings', visible: isTauri() && showSecModels },
+      vectorModel: { titleKey: 'settings.vectorModelTitle', visible: isTauri() && showSecModels },
+      decisionModel: { titleKey: 'settings.decisionTitle', visible: isTauri() && showSecModels },
+      routingConfig: { titleKey: 'pages.settings.routeConfig', visible: showSecRouting },
+      installConfig: { titleKey: 'settings.installConfig', visible: showSecInstall },
+      password: { titleKey: 'auth.changePassword', visible: !auth.skipAuth },
+      credentials: { titleKey: 'settings.credentialsTitle', visible: true },
+      exportConfig: { titleKey: 'settings.exportMcpSettings', visible: showSecExport },
+      dataCleanup: { titleKey: 'settings.dataCleanup.title', visible: showSecDataCleanup },
+      appearance: { titleKey: 'pages.settings.appearance', visible: true },
+    }),
+    [showSecToolPolicies, showSecBearerKeys, showSecSmartRouting, showSecToolCompression, showSecOauth, showSecMcpRouter, showSecNameSeparator, showSecModels, showSecRouting, showSecInstall, showSecExport, showSecDataCleanup, auth.skipAuth],
+  );
+
+  const navGroups = useMemo(
+    () =>
+      SETTINGS_GROUPS.map((g) => ({
+        ...g,
+        items: g.sectionIds
+          .map((id) => ({ id, titleKey: navMeta[id as keyof typeof navMeta]?.titleKey ?? id }))
+          .filter((it) => {
+            const meta = navMeta[it.id as keyof typeof navMeta];
+            if (!meta?.visible) return false;
+            return (
+              it.id === 'credentials' ||
+              it.id === 'password' ||
+              sectionShown(it.id as SettingsSectionId)
+            );
+          }),
+      })).filter((g) => g.items.length > 0),
+    [navMeta, settingsSearch],
+  );
+
+  // 手风琴：点击分组缩起其他分组、展开当前选中分组
+  const [openNavGroup, setOpenNavGroup] = useState<string | null>(null);
+  const effectiveOpenGroup = openNavGroup ?? navGroups[0]?.id ?? null;
+
+  // 右侧内容只展示当前选中分组的分区（搜索态下展示全部命中分区）
+  const activeGroupSections = useMemo(() => {
+    const g = SETTINGS_GROUPS.find((x) => x.id === effectiveOpenGroup);
+    return new Set(g ? g.sectionIds : []);
+  }, [effectiveOpenGroup]);
+  const inActiveGroup = (id: string) => searchActive || activeGroupSections.has(id);
 
   const handleNavClick = (id: string) => {
-    if (
-      id !== 'credentials' &&
-      id !== 'password' &&
-      id !== 'modelVector' &&
-      !sectionExpanded(id as SettingsSectionId, true)
-    ) {
-      toggleSection(id as Parameters<typeof toggleSection>[0]);
+    // 收起其余分区、只展开选中的分区
+    if (searchActive) {
+      const next = new Set<SettingsSectionId>();
+      for (const sid of searchHits) {
+        if (sid !== id) next.add(sid);
+      }
+      setSearchCollapsed(next);
+    } else if (id !== 'credentials') {
+      setSectionsVisible((prev) =>
+        Object.fromEntries(Object.keys(prev).map((k) => [k, k === id])) as typeof prev,
+      );
     }
     requestAnimationFrame(() => {
       document.getElementById(`settings-sec-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -468,38 +520,109 @@ const SettingsPage: React.FC = () => {
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[232px_minmax(0,1fr)]">
         <aside className="sticky top-6 hidden lg:block">
           <nav aria-label={t('pages.settings.title')} className="hub-card flex flex-col gap-0.5 p-1.5">
-            {navItems.map((it) => (
-              <button
-                key={it.id}
-                type="button"
-                onClick={() => handleNavClick(it.id)}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] text-[var(--hub-ink-2)] transition-colors hover:bg-[var(--hub-surface-hover)] hover:text-[var(--hub-ink)]"
-              >
-                <span className="min-w-0 flex-1 truncate">{t(it.titleKey)}</span>
-              </button>
-            ))}
+            {navGroups.map((g) => {
+              const open = effectiveOpenGroup === g.id;
+              return (
+                <div key={g.id}>
+                  <button
+                    type="button"
+                    onClick={() => setOpenNavGroup(g.id)}
+                    aria-expanded={open}
+                    className="flex w-full items-center gap-1.5 rounded-md px-2.5 py-2 text-left text-[12px] font-medium text-[var(--hub-ink-3)] transition-colors hover:bg-[var(--hub-surface-hover)] hover:text-[var(--hub-ink-2)]"
+                  >
+                    <ChevronRight
+                      size={12}
+                      className={`flex-shrink-0 transition-transform ${open ? 'rotate-90' : ''}`}
+                    />
+                    <span className="min-w-0 flex-1 truncate">{t(g.titleKey)}</span>
+                  </button>
+                  {open &&
+                    g.items.map((it) => (
+                      <button
+                        key={it.id}
+                        type="button"
+                        onClick={() => handleNavClick(it.id)}
+                        className="flex w-full items-center gap-2 rounded-md py-1.5 pl-7 pr-2.5 text-left text-[13px] text-[var(--hub-ink-2)] transition-colors hover:bg-[var(--hub-surface-hover)] hover:text-[var(--hub-ink)]"
+                      >
+                        <span className="min-w-0 flex-1 truncate">{t(it.titleKey)}</span>
+                      </button>
+                    ))}
+                </div>
+              );
+            })}
           </nav>
         </aside>
 
         <div className="min-w-0 space-y-4">
 
-      <div id="settings-sec-toolPolicies" className="scroll-mt-6">{showSecToolPolicies && sectionShown('toolPolicies') && (
-        <ToolPolicyPanel
-          nameSeparator={nameSeparator}
-          rules={toolPolicies}
-          loading={loading}
-          loadError={settingsError}
-          onRetry={fetchSettings}
-          onSave={updateToolPolicies}
-          bearerKeys={bearerKeys}
-          servers={servers}
-          groups={groups}
-          expanded={sectionExpanded('toolPolicies', sectionsVisible.toolPolicies)}
-          onToggle={() => toggleSection('toolPolicies')}
-        />
+      <div id="settings-sec-appearance" className="scroll-mt-6">{inActiveGroup('appearance') && sectionShown('appearance') && (
+      <AppearanceSection
+        expanded={sectionExpanded('appearance', sectionsVisible.appearance)}
+        onToggle={() => toggleSection('appearance')}
+      />
       )}</div>
 
-      <div id="settings-sec-bearerKeys" className="scroll-mt-6">{showSecBearerKeys && sectionShown('bearerKeys') && (
+      <div id="settings-sec-routingConfig" className="scroll-mt-6">{showSecRouting && inActiveGroup('routingConfig') && sectionShown('routingConfig') && (
+      <RouteConfigSection
+        expanded={sectionExpanded('routingConfig', sectionsVisible.routingConfig)}
+        onToggle={() => toggleSection('routingConfig')}
+        loading={loading}
+        routingConfig={routingConfig}
+        tempRoutingConfig={tempRoutingConfig}
+        onTempRoutingConfigChange={handleTempRoutingConfigChange}
+        onRoutingConfigChange={handleRoutingConfigChange}
+        allowedCidrs={allowedCidrs}
+        updateAllowedCidrs={updateAllowedCidrs}
+      />
+      )}</div>
+
+      <div id="settings-sec-toolResultCompressionConfig" className="scroll-mt-6">{showSecToolCompression && inActiveGroup('toolResultCompressionConfig') && sectionShown('toolResultCompressionConfig') && (
+      <ToolResultCompressionSection
+        expanded={sectionExpanded('toolResultCompressionConfig', sectionsVisible.toolResultCompressionConfig)}
+        onToggle={() => toggleSection('toolResultCompressionConfig')}
+        loading={loading}
+        config={toolResultCompressionConfig}
+        updateConfig={updateToolResultCompressionConfig}
+        updateConfigBatch={updateToolResultCompressionConfigBatch}
+      />
+      )}</div>
+
+      <div id="settings-sec-nameSeparator" className="scroll-mt-6">{showSecNameSeparator && inActiveGroup('nameSeparator') && sectionShown('nameSeparator') && (
+      <SystemSettingsSection
+        loading={loading}
+        expanded={sectionExpanded('nameSeparator', sectionsVisible.nameSeparator)}
+        onToggle={() => toggleSection('nameSeparator')}
+        enableSessionRebuild={enableSessionRebuild}
+        onUpdateSessionRebuild={updateSessionRebuild}
+        storeToolPayload={storeToolPayload}
+        onUpdateStoreToolPayload={updateStoreToolPayload}
+        nameSeparator={nameSeparator}
+        onUpdateNameSeparator={updateNameSeparator}
+      />
+      )}</div>
+
+      <div id="settings-sec-localModelSettings" className="scroll-mt-6">{isTauri() && showSecModels && inActiveGroup('localModelSettings') && sectionShown('localModelSettings') && (
+      <LocalModelSettingsSection
+        expanded={sectionExpanded('localModelSettings', sectionsVisible.localModelSettings)}
+        onToggle={() => toggleSection('localModelSettings')}
+      />
+      )}</div>
+
+      <div id="settings-sec-vectorModel" className="scroll-mt-6">{isTauri() && showSecModels && inActiveGroup('vectorModel') && sectionShown('vectorModel') && (
+      <VectorModelSection
+        expanded={sectionExpanded('vectorModel', sectionsVisible.vectorModel)}
+        onToggle={() => toggleSection('vectorModel')}
+      />
+      )}</div>
+
+      <div id="settings-sec-decisionModel" className="scroll-mt-6">{isTauri() && showSecModels && inActiveGroup('decisionModel') && sectionShown('decisionModel') && (
+      <DecisionModelSection
+        expanded={sectionExpanded('decisionModel', sectionsVisible.decisionModel)}
+        onToggle={() => toggleSection('decisionModel')}
+      />
+      )}</div>
+
+      <div id="settings-sec-bearerKeys" className="scroll-mt-6">{showSecBearerKeys && inActiveGroup('bearerKeys') && sectionShown('bearerKeys') && (
       <BearerKeysSection
         isAdmin={isAdmin}
         loading={loading}
@@ -521,9 +644,35 @@ const SettingsPage: React.FC = () => {
       />
       )}</div>
 
+      <div id="settings-sec-oauthServerConfig" className="scroll-mt-6">{showSecOauth && inActiveGroup('oauthServerConfig') && sectionShown('oauthServerConfig') && (
+      <OAuthServerSection
+        loading={loading}
+        expanded={sectionExpanded('oauthServerConfig', sectionsVisible.oauthServerConfig)}
+        onToggle={() => toggleSection('oauthServerConfig')}
+        oauthServerConfig={oauthServerConfig}
+        exposeHttp={routingConfig.exposeHttp}
+        updateOAuthServerConfig={updateOAuthServerConfig}
+        updateSystemConfig={updateSystemConfig}
+      />
+      )}</div>
 
+      <div id="settings-sec-toolPolicies" className="scroll-mt-6">{showSecToolPolicies && inActiveGroup('toolPolicies') && sectionShown('toolPolicies') && (
+        <ToolPolicyPanel
+          nameSeparator={nameSeparator}
+          rules={toolPolicies}
+          loading={loading}
+          loadError={settingsError}
+          onRetry={fetchSettings}
+          onSave={updateToolPolicies}
+          bearerKeys={bearerKeys}
+          servers={servers}
+          groups={groups}
+          expanded={sectionExpanded('toolPolicies', sectionsVisible.toolPolicies)}
+          onToggle={() => toggleSection('toolPolicies')}
+        />
+      )}</div>
 
-      <div id="settings-sec-smartRoutingConfig" className="scroll-mt-6">{showSecSmartRouting && sectionShown('smartRoutingConfig') && (
+      <div id="settings-sec-smartRoutingConfig" className="scroll-mt-6">{showSecSmartRouting && inActiveGroup('smartRoutingConfig') && sectionShown('smartRoutingConfig') && (
       <SmartRoutingSection
         loading={loading}
         expanded={sectionExpanded('smartRoutingConfig', sectionsVisible.smartRoutingConfig)}
@@ -538,81 +687,7 @@ const SettingsPage: React.FC = () => {
       />
       )}</div>
 
-
-
-      <div id="settings-sec-toolResultCompressionConfig" className="scroll-mt-6">{showSecToolCompression && sectionShown('toolResultCompressionConfig') && (
-      <ToolResultCompressionSection
-        expanded={sectionExpanded('toolResultCompressionConfig', sectionsVisible.toolResultCompressionConfig)}
-        onToggle={() => toggleSection('toolResultCompressionConfig')}
-        loading={loading}
-        config={toolResultCompressionConfig}
-        updateConfig={updateToolResultCompressionConfig}
-        updateConfigBatch={updateToolResultCompressionConfigBatch}
-      />
-      )}</div>
-
-
-      <div id="settings-sec-oauthServerConfig" className="scroll-mt-6">{showSecOauth && sectionShown('oauthServerConfig') && (
-      <OAuthServerSection
-        loading={loading}
-        expanded={sectionExpanded('oauthServerConfig', sectionsVisible.oauthServerConfig)}
-        onToggle={() => toggleSection('oauthServerConfig')}
-        oauthServerConfig={oauthServerConfig}
-        exposeHttp={routingConfig.exposeHttp}
-        updateOAuthServerConfig={updateOAuthServerConfig}
-        updateSystemConfig={updateSystemConfig}
-      />
-      )}</div>
-
-
-
-      <div id="settings-sec-mcpRouterConfig" className="scroll-mt-6">{showSecMcpRouter && sectionShown('mcpRouterConfig') && (
-      <McpRouterSection
-        expanded={sectionExpanded('mcpRouterConfig', sectionsVisible.mcpRouterConfig)}
-        onToggle={() => toggleSection('mcpRouterConfig')}
-        loading={loading}
-        mcpRouterConfig={mcpRouterConfig}
-        updateMCPRouterConfig={updateMCPRouterConfig}
-      />
-      )}</div>
-
-
-      <div id="settings-sec-nameSeparator" className="scroll-mt-6">{showSecNameSeparator && sectionShown('nameSeparator') && (
-      <SystemSettingsSection
-        loading={loading}
-        expanded={sectionExpanded('nameSeparator', sectionsVisible.nameSeparator)}
-        onToggle={() => toggleSection('nameSeparator')}
-        enableSessionRebuild={enableSessionRebuild}
-        onUpdateSessionRebuild={updateSessionRebuild}
-        storeToolPayload={storeToolPayload}
-        onUpdateStoreToolPayload={updateStoreToolPayload}
-        nameSeparator={nameSeparator}
-        onUpdateNameSeparator={updateNameSeparator}
-      />
-      )}</div>
-
-
-      {/* 模型和向量（桌面端专属）：共享的本地 embedding 模型与向量库运行时
-          管理入口（单实例，RAG / Smart Routing 共享）。Web 模式无本地运行时，
-          不渲染。见 doc/smart_routing_port_plan_20260925.md §3.4。 */}
-      <div id="settings-sec-modelVector" className="scroll-mt-6">{isTauri() && showSecModels && sectionShown('modelVector') && <ModelVectorSettings />}</div>
-
-      <div id="settings-sec-routingConfig" className="scroll-mt-6">{showSecRouting && sectionShown('routingConfig') && (
-      <RouteConfigSection
-        expanded={sectionExpanded('routingConfig', sectionsVisible.routingConfig)}
-        onToggle={() => toggleSection('routingConfig')}
-        loading={loading}
-        routingConfig={routingConfig}
-        tempRoutingConfig={tempRoutingConfig}
-        onTempRoutingConfigChange={handleTempRoutingConfigChange}
-        onRoutingConfigChange={handleRoutingConfigChange}
-        allowedCidrs={allowedCidrs}
-        updateAllowedCidrs={updateAllowedCidrs}
-      />
-      )}</div>
-
-
-      <div id="settings-sec-installConfig" className="scroll-mt-6">{showSecInstall && sectionShown('installConfig') && (
+      <div id="settings-sec-installConfig" className="scroll-mt-6">{showSecInstall && inActiveGroup('installConfig') && sectionShown('installConfig') && (
       <InstallConfigSection
         expanded={sectionExpanded('installConfig', sectionsVisible.installConfig)}
         onToggle={() => toggleSection('installConfig')}
@@ -623,20 +698,7 @@ const SettingsPage: React.FC = () => {
       />
       )}</div>
 
-
-      <div id="settings-sec-password" className="scroll-mt-6">{sectionShown('password') && (
-      <PasswordSection
-        skipAuth={auth.skipAuth}
-        expanded={sectionExpanded('password', sectionsVisible.password)}
-        onToggle={() => toggleSection('password')}
-      />
-      )}</div>
-
-      {/* 用户凭据（P3）：按用户隔离，登录用户均可用（免登录=admin） */}
-      <div id="settings-sec-credentials" className="scroll-mt-6"><CredentialsSection /></div>
-
-
-      <div id="settings-sec-exportConfig" className="scroll-mt-6">{showSecExport && sectionShown('exportConfig') && (
+      <div id="settings-sec-exportConfig" className="scroll-mt-6">{showSecExport && inActiveGroup('exportConfig') && sectionShown('exportConfig') && (
       <ExportConfigSection
         expanded={sectionExpanded('exportConfig', sectionsVisible.exportConfig)}
         onToggle={() => toggleSection('exportConfig')}
@@ -644,14 +706,33 @@ const SettingsPage: React.FC = () => {
       />
       )}</div>
 
-
-      <div id="settings-sec-dataCleanup" className="scroll-mt-6">{showSecDataCleanup && sectionShown('dataCleanup') && (
+      <div id="settings-sec-dataCleanup" className="scroll-mt-6">{showSecDataCleanup && inActiveGroup('dataCleanup') && sectionShown('dataCleanup') && (
       <DataCleanupSection
         loading={loading}
         expanded={sectionExpanded('dataCleanup', sectionsVisible.dataCleanup)}
         onToggle={() => toggleSection('dataCleanup')}
       />
       )}</div>
+
+      <div id="settings-sec-mcpRouterConfig" className="scroll-mt-6">{showSecMcpRouter && inActiveGroup('mcpRouterConfig') && sectionShown('mcpRouterConfig') && (
+      <McpRouterSection
+        expanded={sectionExpanded('mcpRouterConfig', sectionsVisible.mcpRouterConfig)}
+        onToggle={() => toggleSection('mcpRouterConfig')}
+        loading={loading}
+        mcpRouterConfig={mcpRouterConfig}
+        updateMCPRouterConfig={updateMCPRouterConfig}
+      />
+      )}</div>
+
+      <div id="settings-sec-password" className="scroll-mt-6">{inActiveGroup('password') && sectionShown('password') && (
+      <PasswordSection
+        skipAuth={auth.skipAuth}
+        expanded={sectionExpanded('password', sectionsVisible.password)}
+        onToggle={() => toggleSection('password')}
+      />
+      )}</div>
+
+      <div id="settings-sec-credentials" className="scroll-mt-6">{inActiveGroup('credentials') && <CredentialsSection />}</div>
 
 
         </div>

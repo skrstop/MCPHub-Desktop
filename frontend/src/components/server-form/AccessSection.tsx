@@ -1,10 +1,13 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ServerFormData } from '@/types';
+import { Plus, Trash2 } from 'lucide-react';
+import { invoke } from '@tauri-apps/api/core';
+import type { ServerFormData, CredentialSlot } from '@/types';
 import UserGroupSelection from '../UserGroupSelection';
 import type { ServerType } from '../../utils/serverFormUi';
 import {
   FORM_CONTROL_CLASS,
+  FORM_TEXTAREA_CLASS,
   SectionCard,
 } from './FormPrimitives';
 
@@ -52,6 +55,40 @@ export const AccessSection: React.FC<AccessSectionProps> = ({
   const { t } = useTranslation();
   const hasUserGroups =
     shareUserGroups.length > 0 || (formData.sharedWithUserGroups?.length ?? 0) > 0;
+
+  // 双向提示：个人凭据里已绑定的 key（按服务器名分组），槽位字段名输入框
+  // 下方给出可点击标签，点击填入；输入框保持自由输入（支持自定义）。
+  const [userCredKeys, setUserCredKeys] = useState<Record<string, string[]>>({});
+  useEffect(() => {
+    let alive = true;
+    invoke<{ serverName: string; credName: string }[]>('list_user_credentials', {})
+      .then((list) => {
+        if (!alive || !Array.isArray(list)) return;
+        const map: Record<string, string[]> = {};
+        for (const b of list) {
+          if (!b?.serverName || !b?.credName) continue;
+          (map[b.serverName] ||= []).push(b.credName);
+        }
+        for (const k of Object.keys(map)) map[k] = [...new Set(map[k])];
+        setUserCredKeys(map);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const boundKeys = useMemo(
+    () => userCredKeys[formData.name?.trim()] ?? [],
+    [userCredKeys, formData.name],
+  );
+  // 标签展示：有中文备注优先「备注 (字段名)」
+  const slotLabelByName = useMemo(
+    () =>
+      new Map(
+        (formData.credentialTemplate || []).map((sl) => [sl.name, sl.label] as const),
+      ),
+    [formData.credentialTemplate],
+  );
 
   return (
     <div className="space-y-4">
@@ -218,6 +255,215 @@ export const AccessSection: React.FC<AccessSectionProps> = ({
                 </div>
               </>
             )}
+          </div>
+        )}
+      </SectionCard>
+
+      <SectionCard
+        title={t('credentials.slots')}
+        description={t('credentials.slotsHint')}
+        action={
+          <button
+            type="button"
+            className="hub-btn sm"
+            disabled={(formData.credentialTemplate?.length || 0) >= 32}
+            onClick={() => {
+              onFieldMutated();
+              setFormData((prev) => ({
+                ...prev,
+                credentialTemplate: [
+                  ...(prev.credentialTemplate || []),
+                  { target: serverType === 'stdio' ? 'env' : 'headers', name: '' },
+                ],
+              }));
+            }}
+          >
+            <Plus size={13} />
+            {t('credentials.addSlot')}
+          </button>
+        }
+      >
+        {serverType === 'stdio' && (
+          <p className="text-xs text-[var(--hub-ink-3)]">
+            {t('credentials.argsHint', { placeholder: '{{args.API_KEY}}' })}
+          </p>
+        )}
+        {(serverType === 'sse' || serverType === 'streamable-http') && (
+          <p className="text-xs text-[var(--hub-ink-3)]">
+            {t('credentials.urlHint', { placeholder: '{{url.region}}' })}
+          </p>
+        )}
+
+        {(formData.credentialTemplate || []).length > 0 && (
+          <div className="space-y-2.5">
+            {(formData.credentialTemplate || []).map((slot, index) => (
+              <div
+                key={index}
+                className="rounded-lg p-3 space-y-2"
+                style={{
+                  border: '1px solid var(--hub-line)',
+                  background: 'var(--hub-bg-2)',
+                }}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  {serverType === 'stdio' ? (
+                    <select
+                      aria-label={t('credentials.target')}
+                      value={slot.target === 'args' ? 'args' : 'env'}
+                      className={`${FORM_CONTROL_CLASS} !w-auto min-w-[120px]`}
+                      onChange={(event) => {
+                        onFieldMutated();
+                        setFormData((prev) => ({
+                          ...prev,
+                          credentialTemplate: prev.credentialTemplate?.map((item, i) =>
+                            i === index
+                              ? { ...item, target: event.target.value as 'env' | 'args' }
+                              : item,
+                          ),
+                        }));
+                      }}
+                    >
+                      <option value="env">{t('server.envVars')}</option>
+                      <option value="args">{t('server.arguments')}</option>
+                    </select>
+                  ) : (
+                    <select
+                      aria-label={t('credentials.target')}
+                      value={slot.target === 'url' ? 'url' : 'headers'}
+                      className={`${FORM_CONTROL_CLASS} !w-auto min-w-[120px]`}
+                      onChange={(event) => {
+                        onFieldMutated();
+                        setFormData((prev) => ({
+                          ...prev,
+                          credentialTemplate: prev.credentialTemplate?.map((item, i) =>
+                            i === index
+                              ? {
+                                  ...item,
+                                  target: event.target.value as 'headers' | 'url',
+                                  allowed: event.target.value === 'url' ? [] : undefined,
+                                }
+                              : item,
+                          ),
+                        }));
+                      }}
+                    >
+                      <option value="headers">{t('server.headers')}</option>
+                      {(serverType === 'sse' || serverType === 'streamable-http') && (
+                        <option value="url">URL</option>
+                      )}
+                    </select>
+                  )}
+
+                  <input
+                    id={`credential-slot-name-${index}`}
+                    required
+                    maxLength={128}
+                    aria-label={t('credentials.fieldName')}
+                    placeholder={t('credentials.fieldName')}
+                    value={slot.name}
+                    className={`${FORM_CONTROL_CLASS} min-w-0 flex-1 hub-mono`}
+                    onChange={(event) => {
+                      onFieldMutated();
+                      setFormData((prev) => ({
+                        ...prev,
+                        credentialTemplate: prev.credentialTemplate?.map((item, i) =>
+                          i === index ? { ...item, name: event.target.value } : item,
+                        ),
+                      }));
+                    }}
+                  />
+
+                  <input
+                    maxLength={200}
+                    aria-label={t('credentials.label')}
+                    placeholder={t('credentials.label')}
+                    value={slot.label || ''}
+                    className={`${FORM_CONTROL_CLASS} min-w-0 flex-1`}
+                    onChange={(event) => {
+                      onFieldMutated();
+                      setFormData((prev) => ({
+                        ...prev,
+                        credentialTemplate: prev.credentialTemplate?.map((item, i) =>
+                          i === index ? { ...item, label: event.target.value } : item,
+                        ),
+                      }));
+                    }}
+                  />
+
+                  <button
+                    type="button"
+                    aria-label={t('credentials.removeSlot')}
+                    className="hub-icon-btn sm flex-shrink-0 hover:text-[var(--hub-err)]"
+                    onClick={() => {
+                      onFieldMutated();
+                      setFormData((prev) => ({
+                        ...prev,
+                        credentialTemplate: prev.credentialTemplate?.filter(
+                          (_, i) => i !== index,
+                        ),
+                      }));
+                    }}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+
+                {
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-[var(--hub-ink-3)]">
+                      {t('credentials.userKeysHint')}
+                    </span>
+                    {boundKeys.length === 0 && (
+                      <span className="text-[11px] text-[var(--hub-ink-3)]">
+                        {t('credentials.noUserKeys')}
+                      </span>
+                    )}
+                    {boundKeys.map((k) => (
+                      <button
+                        key={k}
+                        type="button"
+                        className="hub-tag text-[11px] cursor-pointer hover:border-[var(--hub-ink-3)]"
+                        title={k}
+                        onClick={() => {
+                          onFieldMutated();
+                          setFormData((prev) => ({
+                            ...prev,
+                            credentialTemplate: prev.credentialTemplate?.map((item, i) =>
+                              i === index ? { ...item, name: k } : item,
+                            ),
+                          }));
+                        }}
+                      >
+                        {slotLabelByName.get(k) ? `${slotLabelByName.get(k)} (${k})` : k}
+                      </button>
+                    ))}
+                  </div>
+                }
+
+                {slot.target === 'url' && (
+                  <textarea
+                    id={`credential-slot-allowed-${index}`}
+                    required
+                    rows={2}
+                    aria-label={t('credentials.allowed')}
+                    placeholder={t('credentials.allowed')}
+                    value={(slot.allowed || []).join('\n')}
+                    className={`${FORM_TEXTAREA_CLASS} hub-mono text-xs`}
+                    onChange={(event) => {
+                      onFieldMutated();
+                      setFormData((prev) => ({
+                        ...prev,
+                        credentialTemplate: prev.credentialTemplate?.map((item, i) =>
+                          i === index
+                            ? { ...item, allowed: event.target.value.split('\n') }
+                            : item,
+                        ),
+                      }));
+                    }}
+                  />
+                )}
+              </div>
+            ))}
           </div>
         )}
       </SectionCard>

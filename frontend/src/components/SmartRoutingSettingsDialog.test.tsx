@@ -54,6 +54,8 @@ describe('SmartRoutingSettingsDialog', () => {
     // fireEvent with a complete value: char-by-char typing fights the
     // controlled toFixed(2) re-render (same as dragging the slider).
     fireEvent.change(vector, { target: { value: '0.8' } });
+    // 编辑期草稿保留原始输入（可键入 "0."），blur 后才格式化回写。
+    fireEvent.blur(vector);
     await waitFor(() => {
       expect((vector as HTMLInputElement).value).toBe('0.80');
       expect((keyword as HTMLInputElement).value).toBe('0.20');
@@ -107,6 +109,7 @@ describe('SmartRoutingSettingsDialog', () => {
     );
     const [, keyword] = screen.getAllByRole('spinbutton');
     fireEvent.change(keyword, { target: { value: '0.3' } });
+    fireEvent.blur(keyword);
     await waitFor(() => {
       expect((keyword as HTMLInputElement).value).toBe('0.30');
       expect((screen.getAllByRole('spinbutton')[0] as HTMLInputElement).value).toBe('0.70');
@@ -124,6 +127,8 @@ describe('SmartRoutingSettingsDialog', () => {
     const spins = screen.getAllByRole('spinbutton');
     fireEvent.change(spins[2], { target: { value: '35' } });
     fireEvent.change(spins[3], { target: { value: '0.9' } });
+    fireEvent.blur(spins[2]);
+    fireEvent.blur(spins[3]);
     await waitFor(() => {
       expect((spins[2] as HTMLInputElement).value).toBe('35');
       expect((spins[3] as HTMLInputElement).value).toBe('0.90');
@@ -140,7 +145,8 @@ describe('SmartRoutingSettingsDialog', () => {
     );
     const vector = screen.getAllByRole('spinbutton')[0];
     fireEvent.change(vector, { target: { value: 'abc' } });
-    // value unchanged (NaN early return)
+    // value unchanged (NaN early return)；blur 清草稿恢复格式化值
+    fireEvent.blur(vector);
     expect((vector as HTMLInputElement).value).toBe('0.50');
   });
 

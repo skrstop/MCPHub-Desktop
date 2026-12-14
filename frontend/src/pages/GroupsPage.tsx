@@ -14,6 +14,9 @@ import TemplateImportForm from '@/components/TemplateImportForm';
 import { useCostData } from '@/hooks/useCostData';
 import { serverCostRevision } from '@/utils/costRevision';
 import { useDomainAccess } from '@/utils/domainAccess';
+import { useSkillData } from '@/hooks/useSkillData';
+import { useBuiltinPromptData } from '@/hooks/useBuiltinPromptData';
+import { useBuiltinResourceData } from '@/hooks/useBuiltinResourceData';
 
 const GroupsPage: React.FC = () => {
   const { t } = useTranslation();
@@ -33,6 +36,11 @@ const GroupsPage: React.FC = () => {
   );
   const { groupCosts } = useCostData(costRevision);
   const { canWrite: canWriteGroups } = useDomainAccess('groups.manage');
+  // 分组卡片镜像（上游 GroupsPage）：技能按 groupIds 过滤后下发，
+  // 内置 prompts/resources 目录原样下发（卡片内按归属过滤）。
+  const { skills } = useSkillData();
+  const { prompts } = useBuiltinPromptData();
+  const { resources } = useBuiltinResourceData();
 
   const [editingGroup, setEditingGroup] = useState<Group | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
@@ -133,6 +141,11 @@ const GroupsPage: React.FC = () => {
               onEdit={canWriteGroups ? setEditingGroup : undefined}
               onDelete={canWriteGroups ? handleDeleteGroup : undefined}
               cost={groupCosts.find((c) => c.id === group.id)}
+              skills={skills.filter((skill) =>
+                skill.groupIds?.some((gid) => gid === group.id || gid === group.name),
+              )}
+              prompts={prompts}
+              resources={resources}
             />
           ))}
           {canWriteGroups && (
@@ -213,6 +226,7 @@ const GroupsPage: React.FC = () => {
           onCancel={() => setShowTemplateImport(false)}
         />
       )}
+
     </div>
   );
 };

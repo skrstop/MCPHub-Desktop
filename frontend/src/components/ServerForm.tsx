@@ -167,6 +167,7 @@ const ServerForm = ({
     env: getInitialValues('env'),
     headers: [],
     passthroughHeaders: initialData?.config?.passthroughHeaders?.join(', ') || '',
+    credentialTemplate: initialData?.config?.credentialTemplate || [],
     visibility: (initialData?.config?.visibility ?? 'private') as 'private' | 'group' | 'public',
     sharedWithUsers: initialData?.config?.sharedWithUsers || [],
     sharedWithUserGroups: initialData?.config?.sharedWithUserGroups || [],
@@ -370,13 +371,17 @@ const ServerForm = ({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        // 放弃确认弹窗打开时跳过：ConfirmDialog 自己的 Esc 处理会关掉它；
+        // 这里再触发会因 confirmDiscard 状态未更新而重开弹窗（闪烁），
+        // 第二次 Esc 更会绕过确认直接丢弃全部编辑。
+        if (confirmDiscard) return;
         event.stopPropagation();
         handleRequestClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleRequestClose]);
+  }, [handleRequestClose, confirmDiscard]);
 
   const handleFieldMutated = useCallback(() => {
     setIsDirty(true);
@@ -394,38 +399,74 @@ const ServerForm = ({
 
   const updateServerType = (type: ServerType) => {
     setServerType(type);
-    setFormData((prev) => ({ ...prev, type }));
+    setFormData((prev) => ({
+      ...prev,
+      type,
+      // 凭据槽位 target 必须属于新传输的合法集合（stdio: env|args，HTTP 系:
+      // headers|url）。不归一化时下拉框按传输强转显示、保存却带走旧 target，
+      // 连接时注入错位。按位置映射（env↔headers、args↔url）保证来回切换可逆。
+      credentialTemplate: prev.credentialTemplate?.map((slot) => {
+        if (type === 'stdio') {
+          if (slot.target === 'headers') return { ...slot, target: 'env' as const };
+          if (slot.target === 'url') return { ...slot, target: 'args' as const, allowed: undefined };
+          return slot;
+        }
+        if (slot.target === 'env') return { ...slot, target: 'headers' as const };
+        if (slot.target === 'args') {
+          return { ...slot, target: 'url' as const, allowed: slot.allowed ?? [] };
+        }
+        return slot;
+      }),
+    }));
   };
 
   const handleEnvVarChange = (
     index: number, field: 'key' | 'value', value: string,
   ) => {
+    handleFieldMutated();
     setEnvVars((prev) =>
       prev.map((item, i) => (i === index ? updateValueRow(item, field, value) : item)),
     );
   };
 
   const addEnvVar = () => {
+    handleFieldMutated();
     setEnvVars((prev) => [...prev, { key: '', value: '', visible: false }]);
   };
 
+  // 凭据槽位标签点击：追加一行，key=字段名、value={{cred.X}} 占位符
+  const addEnvVarWithKey = (key: string, value: string) => {
+    handleFieldMutated();
+    setEnvVars((prev) => [...prev, { key, value, visible: false }]);
+  };
+
   const removeEnvVar = (index: number) => {
+    handleFieldMutated();
     setEnvVars((prev) => prev.filter((_, i) => i !== index));
   };
 
   const handleHeaderVarChange = (
     index: number, field: 'key' | 'value', value: string,
   ) => {
+    handleFieldMutated();
     setHeaderVars((prev) =>
       prev.map((item, i) => (i === index ? updateValueRow(item, field, value) : item)),
     );
   };
 
   const addHeaderVar = () => {
+    handleFieldMutated();
     setHeaderVars((prev) => [...prev, { key: '', value: '', visible: false }]);
   };
 
+  // 凭据槽位标签点击：追加一行，key=字段名、value={{cred.X}} 占位符
+  const addHeaderVarWithKey = (key: string, value: string) => {
+    handleFieldMutated();
+    setHeaderVars((prev) => [...prev, { key, value, visible: false }]);
+  };
+
   const removeHeaderVar = (index: number) => {
+    handleFieldMutated();
     setHeaderVars((prev) => prev.filter((_, i) => i !== index));
   };
 
@@ -548,9 +589,44 @@ const ServerForm = ({
 
       if (isEdit) {
         payload.config.expectedVisibleValues = initialData?.config?.visibleValues ?? {};
-        // 值可见性开关已从表单移除（默认全隐藏 + 小眼睛按需揭示）：
-        // 原样往返存量 visibleValues，避免保存时被清空。
-        if (payload.config.visibleValues === undefined) {
+        // 值可见性（桌面语义）：回显所有值；仅「未重填的存量隐藏键」保持
+        // 隐藏。visibleValues = 存量可见键 ∪ 本轮提供了明文值的键（用户
+        // 重填的值保存后明文回显），未触碰的隐藏键不进列表 → 出口继续
+        // 脱敏，小眼睛按需揭示。
+        const initialVisible = initialData?.config?.visibleValues;
+        // 桌面语义（server_value_visibility.rs）：visibleValues 未设置 =
+        // 全部键明文可见。此时表单里展示的存量键都是可见键，合并基线必须
+        // 取「当前 config[field] 键全集」——否则未触碰的键被误判为隐藏，
+        // 保存后出口脱敏、再下一次保存被静默删除。仅当显式列表存在时才以
+        // 列表为基线（Some 但该域缺列表 = 该域全隐藏，与 Rust 一致）。
+        const baseline = (field: 'env' | 'headers'): string[] => {
+          if (initialVisible === undefined) {
+            return Object.keys(initialData?.config?.[field] ?? {});
+          }
+          return initialVisible[field] ?? [];
+        };
+        const mergedVisible: Record<'env' | 'headers', string[] | undefined> = {
+          env: baseline('env'),
+          headers: baseline('headers'),
+        };
+        for (const [field, rows] of [
+          ['env', envVars],
+          ['headers', headerVars],
+        ] as const) {
+          if (payload.config[field] === undefined) continue;
+          const provided = rows
+            .filter((row) => row.key.trim() && !row.retain)
+            .map((row) => row.key.trim());
+          const list = new Set(mergedVisible[field] ?? []);
+          for (const key of provided) list.add(key);
+          mergedVisible[field] = list.size ? [...list] : mergedVisible[field];
+        }
+        if (mergedVisible.env?.length || mergedVisible.headers?.length) {
+          payload.config.visibleValues = {
+            env: mergedVisible.env?.length ? mergedVisible.env : undefined,
+            headers: mergedVisible.headers?.length ? mergedVisible.headers : undefined,
+          };
+        } else if (payload.config.visibleValues === undefined) {
           payload.config.visibleValues = initialData?.config?.visibleValues;
         }
       }
@@ -705,11 +781,13 @@ const ServerForm = ({
               enforceNamePattern={enforceNamePattern}
               tagSuggestions={tagSuggestions}
               envVars={envVars}
+              onAddEnvVarWithKey={addEnvVarWithKey}
               onAddEnvVar={addEnvVar}
               onEnvVarChange={handleEnvVarChange}
               onRevealEnvVar={handleRevealEnvVar}
               onRemoveEnvVar={removeEnvVar}
               headerVars={headerVars}
+              onAddHeaderVarWithKey={addHeaderVarWithKey}
               onAddHeaderVar={addHeaderVar}
               onHeaderVarChange={handleHeaderVarChange}
               onRevealHeaderVar={handleRevealHeaderVar}

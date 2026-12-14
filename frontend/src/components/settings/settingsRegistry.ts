@@ -4,7 +4,9 @@
  */
 
 export type SettingsSectionId =
-  | 'modelVector'
+  | 'localModelSettings'
+  | 'vectorModel'
+  | 'decisionModel'
   | 'toolPolicies'
   | 'bearerKeys'
   | 'smartRoutingConfig'
@@ -16,7 +18,8 @@ export type SettingsSectionId =
   | 'exportConfig'
   | 'mcpRouterConfig'
   | 'toolResultCompressionConfig'
-  | 'dataCleanup';
+  | 'dataCleanup'
+  | 'appearance';
 
 export interface SettingsSectionMeta {
   id: SettingsSectionId;
@@ -32,13 +35,43 @@ export interface SettingsSectionMeta {
 
 export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
   {
-    id: 'modelVector',
-    titleKey: 'settings.mvTitle',
-    fallbackTitle: 'Local Models',
+    id: 'appearance',
+    titleKey: 'pages.settings.appearance',
+    fallbackTitle: 'Appearance',
+    icon: 'Palette',
+    keywords: [
+      'appearance', 'theme', 'dark', 'light', 'language', 'locale',
+      '外观', '主题', '语言', '浅色', '深色', '跟随系统',
+    ],
+  },
+  {
+    id: 'localModelSettings',
+    titleKey: 'settings.localModelSettings',
+    fallbackTitle: 'Local Model Settings',
     icon: 'Boxes',
     keywords: [
-      'local models', 'model', 'vector', 'embedding', 'decision', 'device',
-      '本地模型', '模型', '向量', '决策', '决策支持', '嵌入', '设备', '工具语言',
+      'local models', 'tool language', 'mcp tool language', 'consumers',
+      '本地模型', '本地模型设置', '工具语言', '消费方',
+    ],
+  },
+  {
+    id: 'vectorModel',
+    titleKey: 'settings.vectorModelTitle',
+    fallbackTitle: 'Vector Model',
+    icon: 'Database',
+    keywords: [
+      'vector', 'embedding', 'model', 'device', 'cache', 'reindex', 'reload',
+      '向量', '向量模型', '嵌入', '模型', '设备', '缓存', '重建索引', '重载',
+    ],
+  },
+  {
+    id: 'decisionModel',
+    titleKey: 'settings.decisionTitle',
+    fallbackTitle: 'Decision Model',
+    icon: 'BrainCircuit',
+    keywords: [
+      'decision', 'model', 'device',
+      '决策', '决策模型', '决策支持', '模型', '设备',
     ],
   },
   {
@@ -150,7 +183,9 @@ export const WEB_ONLY_SECTIONS: ReadonlySet<SettingsSectionId> = new Set([
 
 /** web 端永不渲染的桌面专属分区：搜索不应命中（与 WEB_ONLY 对偶）。 */
 export const DESKTOP_ONLY_SECTIONS: ReadonlySet<SettingsSectionId> = new Set([
-  'modelVector',
+  'localModelSettings',
+  'vectorModel',
+  'decisionModel',
 ]);
 
 /** Match sections against a query (case-insensitive; matches id/title/keywords). */
@@ -176,3 +211,61 @@ export function searchSettingsSections(
   }
   return hits;
 }
+
+// ─────────────────────────── 菜单分组 ───────────────────────────
+
+export type SettingsGroupId =
+  | 'general'
+  | 'models'
+  | 'access'
+  | 'routing'
+  | 'maintenance'
+  | 'account';
+
+export interface SettingsGroupMeta {
+  id: SettingsGroupId;
+  titleKey: string;
+  fallbackTitle: string;
+  /** 分组内分区 id（导航显示顺序）。'credentials' 仅存在于导航。 */
+  sectionIds: string[];
+}
+
+/** 设置页左侧导航分组（与用户确认的口径一致）。 */
+export const SETTINGS_GROUPS: SettingsGroupMeta[] = [
+  {
+    id: 'general',
+    titleKey: 'settings.groupGeneral',
+    fallbackTitle: 'General & Appearance',
+    sectionIds: ['appearance', 'routingConfig', 'toolResultCompressionConfig', 'nameSeparator'],
+  },
+  {
+    id: 'models',
+    titleKey: 'settings.groupModels',
+    fallbackTitle: 'Local Models',
+    sectionIds: ['localModelSettings', 'vectorModel', 'decisionModel'],
+  },
+  {
+    id: 'access',
+    titleKey: 'settings.groupAccess',
+    fallbackTitle: 'Access & Security',
+    sectionIds: ['bearerKeys', 'oauthServerConfig', 'toolPolicies'],
+  },
+  {
+    id: 'routing',
+    titleKey: 'settings.groupRouting',
+    fallbackTitle: 'Smart Routing',
+    sectionIds: ['smartRoutingConfig'],
+  },
+  {
+    id: 'maintenance',
+    titleKey: 'settings.groupMaintenance',
+    fallbackTitle: 'Environment & Maintenance',
+    sectionIds: ['installConfig', 'exportConfig', 'dataCleanup', 'mcpRouterConfig'],
+  },
+  {
+    id: 'account',
+    titleKey: 'settings.groupAccount',
+    fallbackTitle: 'Account & Security',
+    sectionIds: ['password', 'credentials'],
+  },
+];

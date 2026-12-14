@@ -14,16 +14,36 @@ import { isTauri } from '@/utils/tauriClient';
  * On web (non-Tauri) this falls back to `window.open` so the same call sites
  * work in the browser preview.
  */
+/**
+ * 外链协议白名单：远端可控 URL（registry/market/更新源）渲染为原生
+ * `<a href>` 前必须校验——`javascript:` 等协议不被 document 级拦截器
+ * 覆盖（其只拦 https?/mailto/tel），点击即在应用 origin 执行。
+ * 不合法时返回 null，调用方降级为纯文本。
+ */
+export function safeExternalUrl(url: string | undefined | null): string | null {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    if (u.protocol === 'http:' || u.protocol === 'https:') return u.toString();
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export const openExternal = async (url: string): Promise<void> => {
+  // 协议白名单（web 回退路径无 Rust 端强校验，统一在此把关）。
+  const safe = safeExternalUrl(url);
+  if (!safe) return;
   if (isTauri()) {
     try {
-      await invoke('open_external_url', { url });
+      await invoke('open_external_url', { url: safe });
       return;
     } catch (e) {
       console.warn('[openExternal] command failed, falling back to window.open:', e);
     }
   }
-  window.open(url, '_blank', 'noopener,noreferrer');
+  window.open(safe, '_blank', 'noopener,noreferrer');
 };
 
 /**

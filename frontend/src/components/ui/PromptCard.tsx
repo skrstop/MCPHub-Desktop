@@ -155,7 +155,6 @@ const PromptCard = ({ prompt, server, readOnly = false, onToggle, onDescriptionU
     setIsRunning(true);
     try {
       const result = await getPrompt({ promptName: prompt.name, arguments: arguments_ }, server);
-      console.log('GetPrompt result:', result);
       setResult({
         success: result.success,
         data: result.data,

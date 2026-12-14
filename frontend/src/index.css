@@ -20,6 +20,7 @@
   color-scheme: light;
   --hub-bg: oklch(0.985 0.002 250);
   --hub-bg-2: oklch(0.975 0.002 250);
+  --hub-code-bg: #eef2f6;
   --hub-surface: #ffffff;
   --hub-surface-hover: oklch(0.97 0.003 250);
   --hub-switch-track-on: oklch(0.3 0.004 250);
@@ -43,6 +44,7 @@
      对齐 OAuth Server 卡片的视觉层次（深色卡片 + 深蓝配置项行）。 */
   --hub-bg: oklch(0.18 0.005 250);
   --hub-bg-2: oklch(0.21 0.005 250);
+  --hub-code-bg: oklch(0.15 0.008 250);
   --hub-surface: oklch(0.22 0.005 250);
   --hub-surface-hover: oklch(0.25 0.005 250);
   --hub-item: oklch(0.278 0.028 250);
@@ -348,10 +350,13 @@ textarea.hub-input { height: auto; min-height: 32px; padding: 6px 10px; resize: 
   gap: 10px;
   width: 100%;
   min-width: 100%;
+  /* 全固定轨道（1fr 除外）：每张卡片是独立 grid，内容宽轨道（曾是
+     minmax(80px, max-content)）会让「在线状态 / MCP 类型」列在不同行间
+     横向漂移，无法垂直对齐——全部定宽后各行严格同列。 */
   grid-template-columns:
     1fr
     90px
-    minmax(80px, max-content)
+    130px
     80px
     80px
     80px
@@ -376,7 +381,11 @@ textarea.hub-input { height: auto; min-height: 32px; padding: 6px 10px; resize: 
 .hub-server-card-transport-cell {
   display: flex;
   align-items: center;
-  height: 30px;
+  height: auto;
+  /* Top-align both cells so the status dot sits on the same line as the
+     transport tag even when the protocol chip stacks below the tag. */
+  align-self: start;
+  padding-top: 3px;
   justify-self: start;
 }
 
@@ -396,9 +405,8 @@ textarea.hub-input { height: auto; min-height: 32px; padding: 6px 10px; resize: 
 .hub-server-card-transport-cell {
   flex-direction: column;
   align-items: flex-start;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 3px;
-  height: auto;
   min-height: 30px;
 }
 
@@ -432,6 +440,16 @@ textarea.hub-input { height: auto; min-height: 32px; padding: 6px 10px; resize: 
   box-shadow: 0 0 0 2px oklch(0.62 0.18 25 / 0.12);
 }
 
+/* 状态点行与类型标签同高（22px）：两列顶对齐后中心线一致，避免
+   「在线状态和 MCP 类型不在同一条线上」。 */
+.hub-status.hub-server-card-status {
+  min-height: 22px;
+}
+.hub-server-card-transport-tag {
+  min-height: 22px;
+  display: inline-flex;
+  align-items: center;
+}
 .hub-server-card-transport-tag {
   height: 24px;
   padding: 0 7px;
@@ -485,9 +503,11 @@ textarea.hub-input { height: auto; min-height: 32px; padding: 6px 10px; resize: 
   opacity: 0.6;
 }
 
-/* Tools that the user has not acknowledged yet (#1496) */
+/* Tools that the user has not acknowledged yet (#1496) — keep the border and
+   the value theme-neutral (accent border/number read as odd highlights), the
+   small icon stays accent as the subtle "new" cue. */
 .hub-server-capability-stat.has-new {
-  border-color: var(--hub-accent);
+  border-color: var(--hub-line);
 }
 .hub-server-capability-stat.has-new .hub-server-capability-icon {
   color: var(--hub-accent);

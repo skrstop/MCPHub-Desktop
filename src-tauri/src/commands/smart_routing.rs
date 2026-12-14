@@ -1,5 +1,8 @@
 //! Smart Routing Tauri commands (Phase 4): status / reindex / performance / search.
 
+use tauri::State;
+
+use crate::commands::auth::SessionState;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize)]
@@ -29,7 +32,9 @@ pub struct ServerIndexInfo {
 }
 
 #[tauri::command]
-pub async fn smart_routing_status() -> Result<SmartRoutingStatus, String> {
+pub async fn smart_routing_status(session: State<'_, SessionState>) -> Result<SmartRoutingStatus, String> {
+    // 与 reindex 同级门控：索引摘要/启用状态属部署指纹，不向未授权会话暴露。
+    crate::commands::config::require_access(&session, "settings.smartRouting").await?;
     let settings = crate::smart_routing::models::get_settings().await;
     let mv_running = crate::mv::is_running();
     let indexed = if mv_running {
@@ -109,7 +114,8 @@ pub struct SmartRoutingPerformance {
 }
 
 #[tauri::command]
-pub async fn smart_routing_performance() -> Result<SmartRoutingPerformance, String> {
+pub async fn smart_routing_performance(session: State<'_, SessionState>) -> Result<SmartRoutingPerformance, String> {
+    crate::commands::config::require_access(&session, "settings.smartRouting").await?;
     let (server_rows, tool_rows, total_rows) = crate::smart_routing::store_performance()
         .await
         .map_err(|e| e.to_string())?;
@@ -220,7 +226,20 @@ pub async fn smart_routing_search(
             let groups = crate::services::group_service::list_all()
                 .await
                 .map_err(|e| e.to_string())?;
-            resolve_search_scope(s, &groups)
+            // 归属过滤（与 list_groups 同口径）：非 admin 不得借 scope 搜索
+            // 未共享给自己的私有分组（成员/工具能力推断）。
+            let principal = crate::services::data_scope::principal_from_session(&session)
+                .await
+                .map_err(|e| e.to_string())?;
+            let visible: Vec<_> = match &principal {
+                Some(p) if p.is_admin => groups,
+                Some(p) => groups
+                    .into_iter()
+                    .filter(|g| crate::services::data_scope::group_visible(p, g))
+                    .collect(),
+                None => Vec::new(),
+            };
+            resolve_search_scope(s, &visible)
         }
     };
     crate::smart_routing::search::search(&query, payload.limit, allowed_servers, None, Some(0.0))

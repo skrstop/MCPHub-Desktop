@@ -296,6 +296,9 @@ pub async fn update_password(user_id: &str, new_password: &str) -> Result<()> {
     if new_password.trim().is_empty() {
         return Err(anyhow::anyhow!("Password must not be empty"));
     }
+    // 自助改密路径此前是唯一不校验强度的写入口（create/update_by_username
+    // 都校验）——绕过前端的调用方可把密码改成弱口令。
+    validate_password_strength(new_password)?;
     let hash = auth::hash_password(new_password)?;
     let now = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
     let affected = sqlx::query(
@@ -312,14 +315,6 @@ pub async fn update_password(user_id: &str, new_password: &str) -> Result<()> {
     if affected == 0 {
         return Err(anyhow::anyhow!("User not found"));
     }
-    Ok(())
-}
-
-pub async fn delete(user_id: &str) -> Result<()> {
-    sqlx::query("DELETE FROM users WHERE id=?")
-        .bind(user_id)
-        .execute(db::pool())
-        .await?;
     Ok(())
 }
 
@@ -524,12 +519,37 @@ pub async fn delete_by_username(username: &str) -> Result<()> {
         .bind(username)
         .execute(&mut *tx)
         .await?;
-    tx.commit().await?;
-    // 级联清理：从 servers/groups 的 shared_with_users 移除该用户；删除其
-    // 用户凭据（P3）。
-    if let Err(e) = super::data_scope::cascade_remove_shared_user(db::pool(), username).await {
+    // 已删账号的个人 bearer key 必须同事务吊销：否则残留 key 仍能通过
+    // check_bearer_auth 认证（owner 指向已不存在的用户）。usage 行一并清理
+    //（与 bearer_key_service::delete 的级联一致）。
+    sqlx::query("DELETE FROM bearer_key_usage WHERE key_id IN (SELECT id FROM bearer_keys WHERE owner = ? AND kind = 'user')")
+        .bind(username)
+        .execute(&mut *tx)
+        .await?;
+    let revoked = sqlx::query("DELETE FROM bearer_keys WHERE owner = ? AND kind = 'user'")
+        .bind(username)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    // 分享级联移入同一事务：事务外的读-改-写与并发分享编辑竞态会整体
+    // 覆盖他人写入的 JSON 数组（users 表同类问题的残留）。
+    if let Err(e) =
+        super::data_scope::cascade_remove_shared_user_conn(&mut *tx, username).await
+    {
         log::warn!("[users] cascade_remove_shared_user({username}) failed: {e}");
     }
+    if let Err(e) =
+        super::skill_service::cascade_remove_skill_share_conn(&mut *tx, username).await
+    {
+        log::warn!("[users] cascade_remove_skill_share({username}) failed: {e}");
+    }
+    tx.commit().await?;
+    if revoked > 0 {
+        log::info!(
+            "[users] revoked {revoked} personal bearer key(s) of deleted user '{username}'"
+        );
+    }
+    // 级联清理（分享列表已随事务完成）：删除其用户凭据（P3）。
     if let Err(e) = super::user_prefs::cascade_delete_user_credentials(username).await {
         log::warn!("[users] cascade_delete_user_credentials({username}) failed: {e}");
     }
@@ -538,10 +558,6 @@ pub async fn delete_by_username(username: &str) -> Result<()> {
         log::warn!("[users] disconnect_all_for_user({username}) failed: {e}");
     }
     crate::mcp::principal_pool::cleanup_user(username).await;
-    // P6 (origin #1608): remove the user from skills.shared_with_users.
-    if let Err(e) = super::skill_service::cascade_remove_skill_share(username).await {
-        log::warn!("[users] cascade_remove_skill_share({username}) failed: {e}");
-    }
     Ok(())
 }
 

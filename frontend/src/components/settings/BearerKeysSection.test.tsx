@@ -359,17 +359,17 @@ describe('BearerKeysSection', () => {
   });
 
   it('行内删除：确认后删除并刷新', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
     const props = makeProps({ bearerKeys: [makeKey()] });
     render(<BearerKeysSection {...props} />);
     fireEvent.click(screen.getByRole('button', { name: 'common.delete' }));
+    // 应用内 ConfirmDialog（wry 不支持 window.confirm）
+    fireEvent.click(await screen.findByRole('button', { name: 'common.confirm' }));
     await waitFor(() => {
       expect(props.deleteBearerKey).toHaveBeenCalledWith('k1');
     });
     await waitFor(() => {
       expect(props.refreshBearerKeys).toHaveBeenCalled();
     });
-    confirmSpy.mockRestore();
   });
 });
 

@@ -46,11 +46,14 @@ pub async fn start_all(app: &AppHandle) -> Result<()> {
     tokio::spawn(async {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            // 每 tick 的工放进子任务：一次 panic 只损失一轮，循环本身存活
+            // （与 lib.rs 清理循环同一标准）。
+            let tick = tokio::spawn(async {
             let enabled = config_service::get().await.ok()
                 .and_then(|c| c.get("enableSessionRebuild").and_then(|v| v.as_bool()))
                 .unwrap_or(false);
             if !enabled {
-                continue;
+                return;
             }
             // Find enabled servers that are currently disconnected
             let all_statuses = pool::get_all_statuses().await;
@@ -65,13 +68,13 @@ pub async fn start_all(app: &AppHandle) -> Result<()> {
                 .map(|s| s.name)
                 .collect();
             if disconnected.is_empty() {
-                continue;
+                return;
             }
             let enabled_configs = match server_service::list_all_enabled().await {
                 Ok(cfgs) => cfgs,
                 Err(e) => {
                     log::warn!("[session_rebuild] Failed to list enabled servers: {}", e);
-                    continue;
+                    return;
                 }
             };
             for cfg in enabled_configs {
@@ -79,6 +82,8 @@ pub async fn start_all(app: &AppHandle) -> Result<()> {
                 // here (would defeat the feature and could kill an in-flight
                 // awake client via connect_server's cleanup).
                 if cfg.start_on_demand.unwrap_or(false) {
+                    // for 循环内：跳过该 cfg 继续后续（return 会中断整轮，
+                    // 让排在后面的断连 stdio 服务器永远得不到重建）。
                     continue;
                 }
                 // Remote (sse/streamable-http) servers recover via the
@@ -123,6 +128,12 @@ pub async fn start_all(app: &AppHandle) -> Result<()> {
                     });
                 }
             }
+            });
+            if let Err(e) = tick.await {
+                let msg = format!("session rebuild tick panicked: {e}");
+                log::warn!("[session_rebuild] {}", msg);
+                app_logger::log_to_db("warn", &format!("[session_rebuild] {}", msg));
+            }
         }
     });
 
@@ -147,6 +158,8 @@ pub async fn start_all(app: &AppHandle) -> Result<()> {
     tokio::spawn(async {
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+            // 每 tick 子任务隔离（同上）：panic 不杀死自动重连调度。
+            let tick = tokio::spawn(async {
             // Seed/keep recovery entries: every pooled remote server that is
             // disconnected (and not starting / not on-demand) must have a
             // scheduled retry. Also reschedules attempts that died without
@@ -243,6 +256,12 @@ pub async fn start_all(app: &AppHandle) -> Result<()> {
                         recovery::record_failure(&name).await;
                     }
                 });
+            }
+            });
+            if let Err(e) = tick.await {
+                let msg = format!("recovery scheduler tick panicked: {e}");
+                log::warn!("[recovery] {}", msg);
+                app_logger::log_to_db("warn", &format!("[recovery] {}", msg));
             }
         }
     });

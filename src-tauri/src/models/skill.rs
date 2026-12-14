@@ -69,6 +69,16 @@ pub struct Skill {
     /// 上游 #1587：技能发布到的分组 id 列表（NULL/空 = 未发布到任何分组）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_ids: Option<Vec<String>>,
+    /// 上游 SkillPublication.enabled：暂停/恢复发布（默认 true）。
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// 上游 SkillPublication.global：发布到全局端点（仅 admin 可改）。
+    #[serde(default, rename = "global")]
+    pub global_publish: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Per (skill, agent) result of an export/install operation.
@@ -109,6 +119,11 @@ pub struct ImportItem {
     pub agent_id: String,
     pub dir_name: String,
     pub path: Option<String>,
+    /// Re-import semantics: replace an existing library dir atomically
+    /// (backup → copy → swap; restore on failure) instead of failing with
+    /// "already imported". Used by DiscoverDialog re-import.
+    #[serde(default)]
+    pub replace_existing: bool,
 }
 
 /// A page of library-skill search results. `page` is 0-based.

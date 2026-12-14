@@ -740,10 +740,14 @@ pub async fn delete_server(
             .await
             .map_err(|e| e.to_string())?
             .ok_or("Not authenticated")?;
-        if let Some(cfg) = server_service::get_by_name(&name).await.map_err(|e| e.to_string())? {
-            if !crate::services::data_scope::can_edit_server(&principal, &cfg) {
-                return Err("Permission denied".to_string());
+        match server_service::get_by_name(&name).await.map_err(|e| e.to_string())? {
+            Some(cfg) => {
+                if !crate::services::data_scope::can_edit_server(&principal, &cfg) {
+                    return Err("Permission denied".to_string());
+                }
             }
+            // fail-closed：服务器不存在直接报错，不留 TOCTOU 放行窗口。
+            None => return Err(format!("server '{}' not found", name)),
         }
     }
     pool::disconnect_server(&name).await.ok();
@@ -766,6 +770,22 @@ pub async fn toggle_server(
     name: String,
 ) -> Result<bool, String> {
     crate::commands::config::require_access(&session, "servers.manage").await?;
+    // 归属守卫：非 admin 不得操作他人 private 服务器（与 delete/update 同口径）
+    {
+        let principal = crate::services::data_scope::principal_from_session(&session)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("Not authenticated")?;
+        match server_service::get_by_name(&name).await.map_err(|e| e.to_string())? {
+            Some(cfg) => {
+                if !crate::services::data_scope::can_edit_server(&principal, &cfg) {
+                    return Err("Permission denied".to_string());
+                }
+            }
+            // fail-closed：服务器不存在直接报错，不留 TOCTOU 放行窗口。
+            None => return Err(format!("server '{}' not found", name)),
+        }
+    }
     mcp_manager::toggle_server(&name)
         .await
         .map_err(|e| e.to_string())
@@ -777,6 +797,22 @@ pub async fn reload_server(
     name: String,
 ) -> Result<ServerStatus, String> {
     crate::commands::config::require_access(&session, "servers.manage").await?;
+    // 归属守卫：同 toggle_server
+    {
+        let principal = crate::services::data_scope::principal_from_session(&session)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("Not authenticated")?;
+        match server_service::get_by_name(&name).await.map_err(|e| e.to_string())? {
+            Some(cfg) => {
+                if !crate::services::data_scope::can_edit_server(&principal, &cfg) {
+                    return Err("Permission denied".to_string());
+                }
+            }
+            // fail-closed：服务器不存在直接报错，不留 TOCTOU 放行窗口。
+            None => return Err(format!("server '{}' not found", name)),
+        }
+    }
     mcp_manager::reload_server(&name)
         .await
         .map_err(|e| e.to_string())?;
@@ -918,6 +954,22 @@ pub async fn reinstall_server(
     name: String,
 ) -> Result<serde_json::Value, String> {
     crate::commands::config::require_access(&session, "servers.manage").await?;
+    // 归属守卫：同 toggle_server
+    {
+        let principal = crate::services::data_scope::principal_from_session(&session)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("Not authenticated")?;
+        match server_service::get_by_name(&name).await.map_err(|e| e.to_string())? {
+            Some(cfg) => {
+                if !crate::services::data_scope::can_edit_server(&principal, &cfg) {
+                    return Err("Permission denied".to_string());
+                }
+            }
+            // fail-closed：服务器不存在直接报错，不留 TOCTOU 放行窗口。
+            None => return Err(format!("server '{}' not found", name)),
+        }
+    }
     // Disconnect first
     pool::disconnect_server(&name).await.ok();
 
@@ -927,11 +979,14 @@ pub async fn reinstall_server(
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("Server '{}' not found", name))?;
 
-    let command = cfg.command.as_ref().map(|c| c.to_lowercase()).unwrap_or_default();
+    // Kind-based matching (not a literal `command == "npx"` test): tolerate
+    // absolute paths / Windows shims / bunx so the cache is actually cleared
+    // for every server the update check reports on.
+    let pm_kind = progress::package_manager_kind(cfg.command.as_deref().unwrap_or(""));
     let mut cleared: Vec<String> = Vec::new();
 
     // Clear npx cache if the server uses npx
-    if command == "npx" {
+    if pm_kind == Some("npx") {
         // Scope the clear to this server's package (origin #1182): deleting the
         // whole `_npx` directory would discard every other npx server's install
         // as well. Entries are identified from the metadata npm leaves in each
@@ -949,7 +1004,7 @@ pub async fn reinstall_server(
     }
 
     // Clear uvx cache if the server uses uvx
-    if command == "uvx" {
+    if pm_kind == Some("uvx") {
         // uvx caches are per-server: `env_overrides` sets UV_CACHE_DIR to
         // `uv-cache-{server}` for each uvx server, so clearing THIS server's
         // cache dir forces a fresh download without touching other uvx
@@ -1054,6 +1109,32 @@ pub async fn check_server_update(
     }
     run_update_check(&cfg).await;
     Ok(serde_json::json!({ "checked": true }))
+}
+
+/// Last-known update-check results for all checked servers, replayed at
+/// frontend startup so a `server://update-available` event emitted before the
+/// listener mounted (startup auto-connect race) does not lose the badge.
+#[tauri::command]
+pub async fn list_update_states(
+    session: tauri::State<'_, crate::commands::auth::SessionState>,
+) -> Result<serde_json::Value, String> {
+    crate::commands::config::require_access(&session, "servers.view").await?;
+    let states = progress::list_update_states().await;
+    serde_json::to_value(states).map_err(|e| e.to_string())
+}
+
+/// Dismiss the update hints for `names` (page-level "×"): clears the persisted
+/// `hasUpdate` flags so the badge replay does not resurrect them. Manage-gated
+/// like reinstall — it mutates shared config state.
+#[tauri::command]
+pub async fn dismiss_update_states(
+    session: tauri::State<'_, crate::commands::auth::SessionState>,
+    names: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    crate::commands::config::require_access(&session, "servers.manage").await?;
+    let count = names.len();
+    progress::dismiss_update_states(&names).await;
+    Ok(serde_json::json!({ "dismissed": count }))
 }
 
 #[tauri::command]

@@ -31,7 +31,7 @@ fn encode_server_type(t: &ServerType) -> &'static str {
 
 pub async fn list_all_enabled() -> Result<Vec<ServerConfig>> {
     let rows = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template
          FROM servers WHERE enabled = 1",
     )
     .fetch_all(db::pool())
@@ -41,7 +41,7 @@ pub async fn list_all_enabled() -> Result<Vec<ServerConfig>> {
 
 pub async fn list_all() -> Result<Vec<ServerConfig>> {
     let rows = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template
          FROM servers ORDER BY name",
     )
     .fetch_all(db::pool())
@@ -57,7 +57,7 @@ pub async fn search_configs(search_key: &str) -> Result<Vec<ServerConfig>> {
     let key = search_key.trim();
     if key.is_empty() {
         let rows = sqlx::query(
-            "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups \
+            "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template \
              FROM servers ORDER BY name",
         )
         .fetch_all(db::pool())
@@ -79,7 +79,7 @@ pub async fn search_configs(search_key: &str) -> Result<Vec<ServerConfig>> {
             let counts: std::collections::HashMap<String, i64> =
                 weighted.into_iter().collect();
             let all = sqlx::query(
-                "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups \
+                "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template \
                  FROM servers ORDER BY name",
             )
             .fetch_all(db::pool())
@@ -112,7 +112,7 @@ async fn like_search(key: &str) -> Result<Vec<ServerConfig>> {
             .replace('_', "\\_")
     );
     let rows = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups \
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template \
          FROM servers \
          WHERE LOWER(name) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(description, '')) LIKE ? ESCAPE '\\' \
          OR LOWER(COALESCE(tags, '[]')) LIKE ? ESCAPE '\\' \
@@ -128,7 +128,7 @@ async fn like_search(key: &str) -> Result<Vec<ServerConfig>> {
 
 pub async fn get_by_name(name: &str) -> Result<Option<ServerConfig>> {
     let row = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template
          FROM servers WHERE name = ?",
     )
     .bind(name)
@@ -145,13 +145,23 @@ pub async fn get_by_name(name: &str) -> Result<Option<ServerConfig>> {
 /// `remove_dir_all` on reinstall — a name containing `/`/`\`/`..` escapes the
 /// cache root (directory creation outside it, arbitrary-directory deletion).
 fn validate_server_name(name: &str) -> Result<()> {
+    let base = name.split('.').next().unwrap_or("").to_ascii_lowercase();
     let ok = !name.trim().is_empty()
         && name.len() <= 128
         && !name.contains("..")
         && !name.contains('/')
         && !name.contains('\\')
         && !name.starts_with('$')
-        && !name.chars().any(|c| c.is_control());
+        && !name.chars().any(|c| c.is_control())
+        // Windows 保留设备名 + 尾随 `.`/空格（Win32 剥离致目录语义漂移）
+        && !matches!(
+            base.as_str(),
+            "con" | "prn" | "aux" | "nul"
+                | "com1" | "com2" | "com3" | "com4" | "com5" | "com6" | "com7" | "com8" | "com9"
+                | "lpt1" | "lpt2" | "lpt3" | "lpt4" | "lpt5" | "lpt6" | "lpt7" | "lpt8" | "lpt9"
+        )
+        && !name.ends_with('.')
+        && !name.ends_with(' ');
     if ok {
         Ok(())
     } else {
@@ -296,6 +306,20 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {    // The name
         return Err(anyhow!("server name '{}' is reserved for the builtin server", cfg.name));
     }
     validate_server_name(&cfg.name)?;
+    // 大小写折叠唯一性：macOS/Windows 文件系统大小写不敏感，`Web` 与 `web`
+    // 的缓存/提取目录互删（重装 remove_dir_all 删掉对方目录），运行时跑错
+    // bundle。DB 内名字原样比较拦不住这种碰撞。
+    {
+        let dup = list_all().await?.into_iter().any(|s| {
+            s.name.eq_ignore_ascii_case(&cfg.name) && s.name != cfg.name
+        });
+        if dup {
+            return Err(anyhow!(
+                "server name '{}' collides with an existing server differing only by letter case",
+                cfg.name
+            ));
+        }
+    }
     validate_combination(cfg)?;
     validate_protocol_negotiation(cfg)?;
     validate_metadata_links(cfg)?;
@@ -336,8 +360,8 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {    // The name
 
     let mut tx = db::pool().begin().await?;
     sqlx::query(
-        "INSERT INTO servers (id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO servers (id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&cfg.name)
@@ -369,6 +393,7 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {    // The name
     .bind(shared_groups_json.as_deref().unwrap_or("[]"))
     .bind(cfg.requires_stdio_owner_grant.unwrap_or(false) as i64)
     .bind(cfg.visible_values.as_ref().map(serde_json::to_string).transpose()?)
+    .bind(cfg.credential_template.as_ref().map(serde_json::to_string).transpose()?)
     .execute(&mut *tx)
     .await
     .map_err(|e| {
@@ -406,6 +431,18 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
         return Err(anyhow!("server name '{}' is reserved for the builtin server", cfg.name));
     }
     validate_server_name(&cfg.name)?;
+    // 大小写折叠唯一性（排除自身）：见 create 同注释。
+    {
+        let dup = list_all().await?.into_iter().any(|s| {
+            s.name.eq_ignore_ascii_case(&cfg.name) && s.name != cfg.name
+        });
+        if dup {
+            return Err(anyhow!(
+                "server name '{}' collides with an existing server differing only by letter case",
+                cfg.name
+            ));
+        }
+    }
     validate_combination(cfg)?;
     validate_protocol_negotiation(cfg)?;
     validate_metadata_links(cfg)?;
@@ -443,7 +480,7 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
     let mut tx = db::pool().begin().await?;
     let result = sqlx::query(
         "UPDATE servers SET name=?, server_type=?, description=?, command=?, args=?, env=?, url=?,
-         headers=?, options=?, openapi=?, per_session_client=?, start_on_demand=?, idle_timeout_ms=?, proxy=?, enable_keep_alive=?, keep_alive_interval=?, protocol_negotiation=?, passthrough_headers=?, oauth=?, tags=?, repositoryUrl=?, documentationUrl=?, enabled=?, owner=?, visibility=?, shared_with_users=?, shared_with_user_groups=?, requires_stdio_owner_grant=?, visible_values=?, updated_at=datetime('now') WHERE name=?",
+         headers=?, options=?, openapi=?, per_session_client=?, start_on_demand=?, idle_timeout_ms=?, proxy=?, enable_keep_alive=?, keep_alive_interval=?, protocol_negotiation=?, passthrough_headers=?, oauth=?, tags=?, repositoryUrl=?, documentationUrl=?, enabled=?, owner=?, visibility=?, shared_with_users=?, shared_with_user_groups=?, requires_stdio_owner_grant=?, visible_values=?, credential_template=?, updated_at=datetime('now') WHERE name=?",
     )
     .bind(&cfg.name)
     .bind(server_type)
@@ -474,6 +511,7 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
     .bind(cfg.shared_with_user_groups.as_ref().map(serde_json::to_string).transpose()?.as_deref().unwrap_or("[]"))
     .bind(cfg.requires_stdio_owner_grant.unwrap_or(false) as i64)
     .bind(cfg.visible_values.as_ref().map(serde_json::to_string).transpose()?)
+    .bind(cfg.credential_template.as_ref().map(serde_json::to_string).transpose()?)
     .bind(name)
     .execute(&mut *tx)
     .await
@@ -523,6 +561,14 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
         // new name (same server, same upstream) or it becomes a permanent
         // orphan holding a refresh token.
         sqlx::query("UPDATE oauth_upstream_tokens SET server_name=? WHERE server_name=?")
+            .bind(&cfg.name)
+            .bind(name)
+            .execute(&mut *tx)
+            .await?;
+        // 个人凭据绑定（credential_bindings）按 server NAME 存储——改名不迁移
+        // 则所有用户的绑定指向旧名，连接注入静默失效（resolve_credential_slots
+        // 只报 "not bound — skipped"）。
+        sqlx::query("UPDATE credential_bindings SET server_name=? WHERE server_name=?")
             .bind(&cfg.name)
             .bind(name)
             .execute(&mut *tx)
@@ -963,6 +1009,11 @@ fn map_row(r: sqlx::sqlite::SqliteRow) -> Result<ServerConfig> {
             .ok()
             .flatten()
             .and_then(|v| serde_json::from_str(&v).ok()),
+        credential_template: r
+            .try_get::<Option<String>, _>("credential_template")
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::from_str(&v).ok()),
         retain_values: None,
         remove_values: None,
         expected_visible_values: None,
@@ -1010,6 +1061,7 @@ mod protocol_negotiation_tests {
         remove_values: None,
         expected_visible_values: None,
         hidden_values: None,
+        credential_template: None,
         }
     }
 
@@ -1093,10 +1145,56 @@ mod protocol_negotiation_tests {
         crate::services::bearer_key_service::delete(&untouched.id).await.unwrap();
     }
 
+    /// 服务器改名必须级联迁移 credential_bindings.server_name（个人凭据
+    /// 按 server NAME 注入）——否则所有用户绑定指向旧名，注入静默失效。
+    #[tokio::test]
+    async fn server_rename_cascades_credential_bindings() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let old = format!("cred-casc-old-{suffix}");
+        let new = format!("cred-casc-new-{suffix}");
+        let user = format!("cred_casc_user_{suffix}");
+
+        crate::services::user_prefs::set_credential(&user, &old, "API_KEY", "v1")
+            .await
+            .unwrap();
+        crate::services::user_prefs::set_credential(&user, "other-server", "K", "v2")
+            .await
+            .unwrap();
+
+        let mut tx = db::pool().begin().await.unwrap();
+        sqlx::query("UPDATE credential_bindings SET server_name=? WHERE server_name=?")
+            .bind(&new)
+            .bind(&old)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        // 新名可解析到绑定值（连接注入路径）
+        let vals =
+            crate::services::user_prefs::credentials_for_connection(&user, &new).await;
+        assert_eq!(
+            vals.iter().find(|(k, _)| k == "API_KEY").map(|(_, v)| v.as_str()),
+            Some("v1"),
+            "绑定必须随改名迁移"
+        );
+        // 旧名不再有绑定
+        assert!(crate::services::user_prefs::credentials_for_connection(&user, &old)
+            .await
+            .is_empty());
+        // 无关服务器不受影响
+        let other =
+            crate::services::user_prefs::credentials_for_connection(&user, "other-server").await;
+        assert_eq!(
+            other.iter().find(|(k, _)| k == "K").map(|(_, v)| v.as_str()),
+            Some("v2")
+        );
+    }
+
     /// #1413: server delete removes the name from BOTH lists.
     #[tokio::test]
-    async fn bearer_server_remove_cascade_cleans_both_lists() {
-        crate::db::ensure_test_pool().await;
+    async fn bearer_server_remove_cascade_cleans_both_lists() {        crate::db::ensure_test_pool().await;
         let suffix = uuid::Uuid::new_v4().simple().to_string();
         let doomed = format!("casc-del-{suffix}");
 
@@ -1125,6 +1223,81 @@ mod protocol_negotiation_tests {
         assert_eq!(hit.excluded_groups, vec!["grp"]);
 
         crate::services::bearer_key_service::delete(&key.id).await.unwrap();
+    }
+}
+
+
+#[cfg(test)]
+mod credential_template_tests {
+    use super::*;
+    use crate::models::server::CredentialSlot;
+
+    /// 槽位声明端到端：create 带 template → get_by_name 回读 → update 改写 →
+    /// 再回读。用户报告"配置后再打开就没了"——此测试验证持久化链路。
+    #[tokio::test]
+    async fn credential_template_round_trip() {
+        crate::db::ensure_test_pool().await;
+        let name = format!("sv_tpl_{}", uuid::Uuid::new_v4().simple());
+        let mut cfg = ServerConfig {
+            id: String::new(),
+            name: name.clone(),
+            server_type: ServerType::Stdio,
+            description: None,
+            command: Some("echo".into()),
+            args: None,
+            env: None,
+            url: None,
+            headers: None,
+            options: None,
+            openapi: None,
+            proxy: None,
+            enable_keep_alive: None,
+            keep_alive_interval: None,
+            protocol_negotiation: None,
+            passthrough_headers: None,
+            oauth: None,
+            tags: None,
+            repository_url: None,
+            documentation_url: None,
+            per_session_client: None,
+            start_on_demand: None,
+            idle_timeout_ms: None,
+            enabled: true,
+            owner: None,
+            visibility: "private".into(),
+            shared_with_users: None,
+            shared_with_user_groups: None,
+            requires_stdio_owner_grant: None,
+            visible_values: None,
+            retain_values: None,
+            remove_values: None,
+            expected_visible_values: None,
+            hidden_values: None,
+            credential_template: Some(vec![
+                CredentialSlot { target: "args".into(), name: "API_KEY".into(), label: Some("密钥".into()), prefix: None, allowed: None },
+                CredentialSlot { target: "env".into(), name: "TAPD_TOKEN".into(), label: None, prefix: None, allowed: None },
+            ]),
+        };
+        create(&cfg).await.unwrap();
+
+        let got = get_by_name(&name).await.unwrap().unwrap();
+        let tpl = got.credential_template.expect("template must persist");
+        assert_eq!(tpl.len(), 2);
+        assert_eq!(tpl[0].target, "args");
+        assert_eq!(tpl[0].name, "API_KEY");
+        assert_eq!(tpl[0].label.as_deref(), Some("密钥"));
+
+        // update: replace with a single args slot
+        cfg.credential_template = Some(vec![
+            CredentialSlot { target: "args".into(), name: "NEW_KEY".into(), label: None, prefix: None, allowed: None },
+        ]);
+        update(&name, &cfg).await.unwrap();
+        let got2 = get_by_name(&name).await.unwrap().unwrap();
+        let tpl2 = got2.credential_template.expect("template must update");
+        assert_eq!(tpl2.len(), 1);
+        assert_eq!(tpl2[0].name, "NEW_KEY");
+
+        delete(&name).await.unwrap();
     }
 }
 

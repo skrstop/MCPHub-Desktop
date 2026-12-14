@@ -23,17 +23,15 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [
   "tray-icon",
-  "image-ico",
-  "image-png",
-  "devtools",
+    "image-png",
 ] }
+# devtools cargo feature 会在 release 构建启用检查器，禁止启用；
+# debug 构建默认自带 devtools。
 # tauri-plugin-shell intentionally absent: its injected init script opens
 # target=_blank links via pre_exec/double-fork, which crashes in
 # _malloc_fork_child with mimalloc's malloc-zone override on macOS 26.
 # External links use the `open_external_url` command (posix_spawn) instead.
-tauri-plugin-fs = "2"
 tauri-plugin-dialog = "2"
-tauri-plugin-notification = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"

@@ -374,15 +374,20 @@ pub async fn handle_search_tools(
     group_gate: Option<&GroupToolGate>,
     pinned: Option<&std::collections::HashSet<(String, String)>>,
     policy: Option<&crate::services::tool_policy::ToolPolicy>,
+    aliases: &std::collections::HashMap<String, String>,
 ) -> Result<Value, String> {
     if query.is_empty() {
         return Err("Query parameter is required and must be a string".to_string());
     }
     let settings = models::get_settings().await;
+    // 宽松客户端可能传数字字符串（上游 parseInt(String(limit)) || 10）。
     let limit_n = limit
         .as_u64()
+        .or_else(|| limit.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
         .unwrap_or(10)
-        .clamp(1, settings.max_results.max(1) as u64) as u32;
+        // 上游 parity（smartRoutingService.ts:975）：客户端 limit 钳制
+        // [1,100]，不随服务端 max_results 窗口收缩。
+        .clamp(1, 100) as u32;
 
     // When a group gate or pin filter will run post-merge, keep ALL fetched
     // candidates through the merge (merge_limit = 4x window): truncating to
@@ -413,6 +418,12 @@ pub async fn handle_search_tools(
     .map_err(|e| e.to_string())?;
     let progressive = settings.progressive_disclosure;
     let name_sep = tool_name_separator().await;
+    // Alias-aware display names: in group scope the caller passes the
+    // server → exposed-name map; unmapped servers keep their real name.
+    let display_name = |r: &crate::smart_routing::search::SmartSearchResult| {
+        let server = aliases.get(&r.server_name).map(String::as_str).unwrap_or(&r.server_name);
+        display_tool_name(&name_sep, server, &r.tool_name)
+    };
     // Origin #1286: default (title, annotations) when unset; empty list = core four only.
     let tool_fields: Vec<String> = settings
         .tool_definition_fields
@@ -511,7 +522,7 @@ pub async fn handle_search_tools(
                     .and_then(|t| t.description.as_deref())
                     .filter(|d| !d.is_empty());
                 json!({
-                    "name": display_tool_name(&name_sep, &r.server_name, &r.tool_name),
+                    "name": display_name(&r),
                     "description": live_desc
                         .or(r.metadata.as_ref()
                             .and_then(|m| m.get("description"))
@@ -524,7 +535,7 @@ pub async fn handle_search_tools(
                 })
             } else {
                 let mut entry = json!({
-                    "name": display_tool_name(&name_sep, &r.server_name, &r.tool_name),
+                    "name": display_name(&r),
                     "description": r.metadata.as_ref()
                         .and_then(|m| m.get("description"))
                         .and_then(|d| d.as_str())
@@ -682,9 +693,37 @@ fn group_tool_allowed(gate: Option<&GroupToolGate>, server: &str, tool: &str) ->
 /// Public display name for a tool: `{server}{nameSeparator}{tool}` — the same
 /// naming the /mcp endpoint uses for grouped tools, so external clients see one
 /// consistent identifier across search results, describe output and direct
-/// MCP calls.
+/// MCP calls. `exposed` 覆盖分组成员的对外名（alias 优先，见
+/// ServerFilter::display_name）——与桥接面 tools/list 命名一致，否则别名
+/// 配置下 search_tools 返回的名字在 smart_route_call 里解析不到。
 pub(crate) fn display_tool_name(sep: &str, server: &str, tool: &str) -> String {
     format!("{server}{sep}{tool}")
+}
+
+/// 分组 scope 下 server → 对外暴露名（alias 优先）的映射；非分组 scope 返回空。
+async fn exposed_names_for_scope(scope_clean: &str) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    let Some(group) = target_group(scope_clean) else {
+        return map;
+    };
+    if let Ok(groups) = crate::services::group_service::list_all().await {
+        if let Some(grp) = groups.iter().find(|gr| gr.name == group || gr.id == group) {
+            for sv in &grp.servers {
+                let Some(name) = sv.get("name").and_then(|n| n.as_str()) else {
+                    continue;
+                };
+                let alias = sv
+                    .get("alias")
+                    .and_then(|a| a.as_str())
+                    .map(str::trim)
+                    .filter(|a| !a.is_empty());
+                if let Some(a) = alias {
+                    map.insert(name.to_string(), a.to_string());
+                }
+            }
+        }
+    }
+    map
 }
 
 /// Read the configured tool-name separator (`nameSeparator`, default `-`).
@@ -701,6 +740,18 @@ pub(crate) async fn tool_name_separator() -> String {
 pub(crate) async fn resolve_tool(
     tool_name: &str,
     allowed: Option<&[String]>,
+) -> Option<(String, String)> {
+    resolve_tool_with_aliases(tool_name, allowed, &std::collections::HashMap::new()).await
+}
+
+/// 同 resolve_tool，另支持分组成员 alias 前缀（上游 routing resolver 的
+/// longest-exposed-prefix 语义）：`{alias}{sep}tool` 与 `{server}{sep}tool`
+/// 都可解析，alias 命中映射回真实 server 名。alias 与 server 名都参与
+/// 最长前缀排序，避免 `git`/`github` 型前缀抢占。
+pub(crate) async fn resolve_tool_with_aliases(
+    tool_name: &str,
+    allowed: Option<&[String]>,
+    aliases: &std::collections::HashMap<String, String>,
 ) -> Option<(String, String)> {
     let servers: Vec<String> = match allowed {
         Some(list) => list.to_vec(),
@@ -730,10 +781,21 @@ pub(crate) async fn resolve_tool(
     // Longest server name first: with prefix-stripping servers (`git` vs
     // `github`), a short name could otherwise steal a prefix match whose
     // remainder happens to collide with one of its own tools (review round 8).
-    let mut servers = servers;
-    servers.sort_by_key(|s| std::cmp::Reverse(s.len()));
-    for sn in &servers {
-        let prefix = format!("{sn}{sep}");
+    // alias 前缀同样参与最长优先（alias→server 映射回真实名）。
+    let mut candidates: Vec<(String, Option<&String>)> = servers
+        .iter()
+        .map(|s| (s.clone(), None))
+        .chain(
+            aliases
+                .iter()
+                .filter(|(a, s)| servers.contains(*s))
+                .map(|(a, s)| (a.clone(), Some(s))),
+        )
+        .collect();
+    candidates.sort_by_key(|(n, _)| std::cmp::Reverse(n.len()));
+    for (exposed, real) in &candidates {
+        let sn: &String = real.unwrap_or(exposed);
+        let prefix = format!("{exposed}{sep}");
         let prefixed = tool_name.starts_with(&prefix);
         let orig = tool_name.strip_prefix(&prefix).unwrap_or(tool_name);
         // Meta tools (smart_route_*) must never resolve onto the BUILTIN
@@ -744,12 +806,23 @@ pub(crate) async fn resolve_tool(
         // 8, 2026-10-04). A server-PREFIXED meta name targets a real
         // upstream server and is safe — only the builtin/bare branch is
         // skipped (review round 9).
-        if sn == crate::rag::service::BUILTIN_SERVER_NAME && is_meta_tool(orig) {
+        // skill_* 同样排除：技能工具在 $smart 通道没有发布模型/scope 语义
+        //（Internal 全库面），经 meta 通道解析会绕过分组投递过滤与 viewer
+        // 可见性——直接调用面已正确拒绝，meta 通道必须一致。
+        if sn == crate::rag::service::BUILTIN_SERVER_NAME
+            && (is_meta_tool(orig) || crate::services::skill_mcp_tools::is_skill_tool_name(orig))
+        {
             continue;
         }
-        if let Ok(ts) = crate::mcp::pool::list_tools_for(sn).await {
-            if ts.iter().any(|t| t.name == orig) {
-                return Some((sn.clone(), orig.to_string()));
+        // 多 server scope 只接受前缀名（round-6 契约对称性）：tools/list
+        // 只暴露 {server}{sep}{tool}，裸名可调用 list 面从未广告的工具，
+        // 且同名工具按"最长 server 名优先"可能命中与 search 推荐不同的
+        // server。单 server scope 保留裸名（无歧义）。
+        if prefixed || servers.len() == 1 {
+            if let Ok(ts) = crate::mcp::pool::list_tools_for(sn).await {
+                if ts.iter().any(|t| t.name == orig) {
+                    return Some((sn.clone(), orig.to_string()));
+                }
             }
         }
         // Sleeping (never-woken) on-demand servers hold an EMPTY pool cache —
@@ -784,6 +857,7 @@ pub async fn handle_describe_tool(
     group_tools: Option<&GroupToolGate>,
     pinned: Option<&std::collections::HashSet<(String, String)>>,
     policy: Option<&crate::services::tool_policy::ToolPolicy>,
+    aliases: &std::collections::HashMap<String, String>,
 ) -> Result<Value, String> {
     if tool_name.is_empty() {
         return Err("toolName parameter is required and must be a string".to_string());
@@ -792,7 +866,7 @@ pub async fn handle_describe_tool(
         .await
         .tool_definition_fields
         .unwrap_or_else(|| vec!["title".to_string(), "annotations".to_string()]);
-    if let Some((server, orig)) = resolve_tool(tool_name, allowed.as_deref()).await {
+    if let Some((server, orig)) = resolve_tool_with_aliases(tool_name, allowed.as_deref(), aliases).await {
         if !group_tool_allowed(group_tools, &server, &orig) {
             return Ok(text_response(json!({
                 "error": format!("Tool '{tool_name}' is not available in this group scope"),
@@ -830,8 +904,12 @@ pub async fn handle_describe_tool(
                         "metadata": {"message": "The specified tool is disabled. Use smart_route_search to discover available tools."}
                     })));
                 }
+                // 与 search/tools/list 三面统一：describe 输出名同样走
+                // alias 映射（alias 优先），否则模型按 describe 回填的名字
+                // 与 search 广告的标识不一致。
+                let display_server = aliases.get(&server).map(String::as_str).unwrap_or(&server);
                 let tool_info = json!({
-                    "name": display_tool_name(&tool_name_separator().await, &server, &t.name),
+                    "name": display_tool_name(&tool_name_separator().await, display_server, &t.name),
                     "description": t.description,
                     "inputSchema": t.input_schema,
                     "serverName": server,
@@ -892,11 +970,12 @@ pub async fn handle_call_tool(
     group_tools: Option<&GroupToolGate>,
     upstream_meta: Option<Value>,
     policy: Option<&crate::services::tool_policy::ToolPolicy>,
+    aliases: &std::collections::HashMap<String, String>,
 ) -> Result<Value, String> {
     if tool_name.is_empty() {
         return Err("toolName parameter is required".to_string());
     }
-    let Some((server, orig)) = resolve_tool(tool_name, allowed.as_deref()).await else {
+    let Some((server, orig)) = resolve_tool_with_aliases(tool_name, allowed.as_deref(), aliases).await else {
         return Err(format!("Tool not available: {tool_name}"));
     };
     if !group_tool_allowed(group_tools, &server, &orig) {
@@ -1154,16 +1233,16 @@ pub async fn call_meta_tool_builtin(
         "smart_route_search" => {
             let q = args.get("query").and_then(|v| v.as_str()).unwrap_or("");
             let limit = args.get("limit").cloned().unwrap_or(json!(10));
-            handle_search_tools(q, limit, None, None, None, policy).await
+            handle_search_tools(q, limit, None, None, None, policy, &std::collections::HashMap::new()).await
         }
         "smart_route_describe" => {
             let tn = args.get("toolName").and_then(|v| v.as_str()).unwrap_or("");
-            handle_describe_tool(tn, None, None, None, policy).await
+            handle_describe_tool(tn, None, None, None, policy, &std::collections::HashMap::new()).await
         }
         "smart_route_call" => {
             let tn = args.get("toolName").and_then(|v| v.as_str()).unwrap_or("");
             let a = args.get("arguments").cloned().unwrap_or(json!({}));
-            handle_call_tool(tn, a, None, None, None, policy).await
+            handle_call_tool(tn, a, None, None, None, policy, &std::collections::HashMap::new()).await
         }
         _ => Err(format!("Unknown meta tool: {tool_name}")),
     };

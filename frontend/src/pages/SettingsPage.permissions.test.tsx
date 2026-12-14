@@ -1,10 +1,27 @@
 // @vitest-environment jsdom
 import '@/test/settingsTestSetup';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, cleanup } from '@testing-library/react';
+import { render, cleanup, fireEvent, screen } from '@testing-library/react';
 import React from 'react';
 
 import SettingsPage from './SettingsPage';
+import { ThemeProvider } from '@/contexts/ThemeContext';
+
+// jsdom lacks matchMedia（ThemeProvider 的系统主题监听需要）
+window.matchMedia =
+  window.matchMedia ||
+  ((query: string) =>
+    ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      dispatchEvent: () => false,
+    }) as unknown as MediaQueryList);
+
 import { usePermissionCheck } from '@/components/PermissionChecker';
 import { PERMISSIONS } from '@/constants/permissions';
 import { authState, setupTauriEnv } from '@/test/settingsTestSetup';
@@ -64,11 +81,15 @@ vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('@/hooks/useSettingsData', () => ({ useSettingsData: () => h.settingsData }));
 vi.mock('@/hooks/useRagData', () => ({ useRagData: () => ({}) }));
 vi.mock('@/services/groupService', () => ({ searchGroups: (...a: unknown[]) => h.searchGroupsMock(...a) }));
-vi.mock('@/contexts/ServerContext', () => ({ useServerContext: () => ({ allServers: h.serversHolder.value }) }));
+vi.mock('@/contexts/ServerContext', () => ({ useServerContext: () => ({ allServers: h.serversHolder.value, refreshIfNeeded: () => undefined }) }));
 vi.mock('@/hooks/useGroupData', () => ({ useGroupData: () => ({ groups: h.groupsHolder.value }) }));
 vi.mock('@/utils/fetchInterceptor', () => ({ apiGet: (...a: unknown[]) => h.fetchApiGetMock(...a) }));
 vi.mock('@/components/ToolPolicyPanel', () => ({ default: (p: unknown) => h.stub('toolPolicies')(p) }));
-vi.mock('@/components/ModelVectorSettings', () => ({ default: (p: unknown) => h.stub('models')(p) }));
+vi.mock('@/components/ModelVectorSettings', () => ({
+  LocalModelSettingsSection: (p: unknown) => h.stub('models')(p),
+  VectorModelSection: (p: unknown) => h.stub('models')(p),
+  DecisionModelSection: (p: unknown) => h.stub('models')(p),
+}));
 vi.mock('@/components/settings/BearerKeysSection', () => ({ default: (p: unknown) => h.stub('bearerKeys')(p) }));
 vi.mock('@/components/settings/SmartRoutingSection', () => ({ default: (p: unknown) => h.stub('smartRouting')(p) }));
 vi.mock('@/components/settings/ToolResultCompressionSection', () => ({ default: (p: unknown) => h.stub('toolCompression')(p) }));
@@ -94,7 +115,15 @@ describe('SettingsPage 非admin权限显隐复现', () => {
   });
 
   it('高级用户预设应显示 6 个设置分区（含 toolPolicies，非 admin 亦然）', () => {
-    render(<SettingsPage />);
+    render(
+      <ThemeProvider>
+        <SettingsPage />
+      </ThemeProvider>,
+    );
+    // 右侧只渲染当前选中分组的分区：逐组展开以收集全部渲染计数
+    fireEvent.click(screen.getByText('settings.groupAccess'));
+    fireEvent.click(screen.getByText('settings.groupModels'));
+    fireEvent.click(screen.getByText('settings.groupRouting'));
     console.log('rendered sections:', JSON.stringify(h.calls));
     cleanup();
     const expected = ['bearerKeys', 'oauth', 'routing', 'smartRouting', 'models', 'toolPolicies'];

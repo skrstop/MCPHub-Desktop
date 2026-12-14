@@ -38,25 +38,26 @@ pub fn build_listing_tools(settings: &CodeModeSettings) -> Vec<Value> {
     if !settings.enabled {
         return Vec::new();
     }
+    let lang = crate::services::tool_i18n::current_tool_language();
     let schema = json!({
         "type": "object",
         "properties": {
             "code": {
                 "type": "string",
-                "description": "JavaScript source (async function body). Use `return` for the result and `await tools.call(toolName, args)` / `tools.search(query, limit?)` to invoke MCP tools. No network, filesystem, or timer APIs are available."
+                "description": crate::services::tool_i18n::code_mode_code_param_desc(&lang)
             }
         },
         "required": ["code"]
     });
     let mut tools = vec![json!({
         "name": "smart_code_execute",
-        "description": "Execute a JavaScript snippet that can search and call MCP tools via tools.search/tools.call and return a combined result. Use instead of many sequential smart_route_call round-trips when several tool results must be combined.",
+        "description": crate::services::tool_i18n::code_mode_execute_desc(&lang),
         "inputSchema": schema,
     })];
     if settings.read_only_variant_enabled {
         tools.push(json!({
             "name": "smart_code_execute_read",
-            "description": "Read-only variant of smart_code_execute: the script may only call tools whose MCP annotations declare readOnlyHint (non-destructive). Prefer this when the task only inspects data.",
+            "description": crate::services::tool_i18n::code_mode_execute_read_desc(&lang),
             "inputSchema": schema,
         }));
     }
@@ -230,6 +231,8 @@ pub struct CodeModeRequestContext {
     /// pin restriction on the scope.
     pub pinned_set: std::collections::HashSet<(String, String)>,
     pub policy: Option<Arc<crate::services::tool_policy::ToolPolicy>>,
+    /// 分组成员 alias → server 名（meta 通道命名一致性，见 meta.rs）。
+    pub aliases: std::collections::HashMap<String, String>,
 }
 
 // ─── Concurrency gate (process-wide, config-sized) ──────────────────────────
@@ -458,6 +461,7 @@ async fn bridge_search(
         shared.req.group_gate.as_ref(),
         pinned_ref,
         shared.req.policy.as_deref(),
+        &shared.req.aliases,
     )
     .await;
     let ok = res.is_ok();
@@ -532,6 +536,7 @@ async fn bridge_call(
             shared.req.group_gate.as_ref(),
             None,
             shared.req.policy.as_deref(),
+            &shared.req.aliases,
         )
         .await
     };
@@ -995,6 +1000,7 @@ pub async fn call_code_mode_builtin(
         group_gate: None,
         pinned_set: std::collections::HashSet::new(),
         policy,
+        aliases: std::collections::HashMap::new(),
     };
     match run_code(code, read_only, cm, req).await {
         Ok(r) => {
@@ -1041,6 +1047,7 @@ mod tests {
             group_gate: None,
             pinned_set: Default::default(),
             policy: None,
+            aliases: std::collections::HashMap::new(),
         }
     }
 

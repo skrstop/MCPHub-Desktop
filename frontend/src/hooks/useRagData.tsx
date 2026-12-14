@@ -540,7 +540,6 @@ const useRagDataState = () => {
   // (file-level) and `rag://upload-progress` (char-level) per doc. Triggered
   // automatically from `toggleEnabled` when `status.needsReindex` is set.
   const reindexAll = useCallback(async (): Promise<void> => {
-    console.log('[RAG] reindexAll: start (uploading=true, overlay should show)');
     setReindexing(true);
     setUploading(true);
     setUploadProgress({ current: 0, total: 0, name: '' });
@@ -549,7 +548,6 @@ const useRagDataState = () => {
     setUploadTiming({ startedAt, fileStartedAt: startedAt, fileSize: 0, tick: 0 });
     try {
       const done = await reindexAllRag();
-      console.log('[RAG] reindexAll: backend returned', done);
       await fetchDocs();
       // Success toast gives explicit feedback even if the progress overlay
       // flashed too briefly to notice (few/small docs, fast GPU, or per-doc
@@ -802,9 +800,6 @@ const useRagDataState = () => {
         }
         setUploadProgress({ current: files.length, total: files.length, name: '' });
         if (importCancelled) {
-          console.log(
-            `[RAG] import cancelled by window close — ${success} of ${files.length} file(s) imported; the rest were skipped`,
-          );
         }
         await fetchDocs();
         if (failed > 0) {

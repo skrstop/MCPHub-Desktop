@@ -1905,7 +1905,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                   <div className="mb-3">
                     <h3 className="font-medium text-gray-700">{t('settings.srSearchSection')}</h3>
                   </div>
-                  <div className="grid grid-cols-2 gap-x-6 gap-y-4">
+                  <div className="grid grid-cols-1 gap-y-4">
                     <SrSlider
                       label={t('settings.srVectorWeight')}
                       value={parseFloat(tempSmartRoutingConfig.vectorWeight) || 0}

@@ -253,6 +253,19 @@ use crate::models::server::Tool;
 pub struct HubBridge;
 
 impl HubBridge {
+
+    /// MCP Apps（origin mcpResources.ts stripMcpAppsMetadata parity）：非
+    /// Apps 能力客户端不得收到 ui 元数据（规范上面向宿主 UI 层）。
+    fn strip_mcp_apps_meta(res: &mut rmcp::model::Resource) {
+        if let Some(m) = res.meta.as_mut() {
+            m.0.remove("ui");
+            m.0.remove("ui/resourceUri");
+            if m.0.is_empty() {
+                res.meta = None;
+            }
+        }
+    }
+
     /// 2026-07-28-only per-request version (modern requests carry `_meta`
     /// protocolVersion); false on legacy sessions. Aligned with the SDK's own
     /// SEP-2322 gating (service.rs `RequestContext::protocol_version`): the
@@ -462,7 +475,12 @@ impl HubBridge {
                     // spellings whenever the prefix names a visible server,
                     // otherwise smart_route_call would refuse the toolName the
                     // search result itself handed out (single-server deployments).
-                    let prefixed = format!("{}{}{}", server, name_sep, p);
+                    let display = server_filters
+                        .iter()
+                        .find(|f| f.name == *server)
+                        .map(|f| f.display_name().to_string())
+                        .unwrap_or_else(|| server.clone());
+                    let prefixed = format!("{}{}{}", display, name_sep, p);
                     let hit = if use_prefix {
                         prefixed == tool_name
                     } else if exact_only {
@@ -666,7 +684,7 @@ impl HubBridge {
                             continue;
                         }
                         let exposed_name = if use_prefix {
-                            format!("{}{}{}", sf.name, name_sep, t.name)
+                            format!("{}{}{}", sf.display_name(), name_sep, t.name)
                         } else {
                             t.name.clone()
                         };
@@ -675,6 +693,14 @@ impl HubBridge {
                             "description": t.description.as_deref().unwrap_or(""),
                             "inputSchema": t.input_schema,
                         });
+                        // title/_meta 透传：与主分支同口径（pinned 分支此前
+                        // 丢失 title 与 MCP Apps ui hints）。
+                        if let Some(ti) = &t.title {
+                            entry["title"] = json!(ti);
+                        }
+                        if let Some(m) = &t.meta {
+                            entry["meta"] = m.clone();
+                        }
                         if !strip_2024 {
                             if let Some(a) = &t.annotations {
                                 entry["annotations"] = a.clone();
@@ -737,7 +763,7 @@ impl HubBridge {
                             continue;
                         }
                         let exposed_name = if use_prefix {
-                            format!("{}{}{}", sf.name, name_sep, t.name)
+                            format!("{}{}{}", sf.display_name(), name_sep, t.name)
                         } else {
                             t.name.clone()
                         };
@@ -746,6 +772,14 @@ impl HubBridge {
                             "description": t.description.as_deref().unwrap_or(""),
                             "inputSchema": t.input_schema,
                         });
+                        // title/_meta 透传：与主分支同口径（pinned 分支此前
+                        // 丢失 title 与 MCP Apps ui hints）。
+                        if let Some(ti) = &t.title {
+                            entry["title"] = json!(ti);
+                        }
+                        if let Some(m) = &t.meta {
+                            entry["meta"] = m.clone();
+                        }
                         if !strip_2024 {
                             if let Some(a) = &t.annotations {
                                 entry["annotations"] = a.clone();
@@ -814,7 +848,7 @@ impl HubBridge {
                     // tool name, even in multi-server groups.
                     t.name.clone()
                 } else if use_prefix {
-                    format!("{}{}{}", sf.name, name_sep, t.name)
+                    format!("{}{}{}", sf.display_name(), name_sep, t.name)
                 } else {
                     t.name.clone()
                 };
@@ -840,16 +874,29 @@ impl HubBridge {
             }
         }
         // 上游 #1587：分组技能投递（tools/both）——组路由追加三个只读技能
-        // 工具（mcphub_list_skills / mcphub_get_skill / mcphub_get_skill_file）。
-        if crate::services::skill_mcp_tools::should_expose_skill_tools(scope).await {
+        // 工具（skill_list / skill_get / skill_get_file）。
+        if crate::services::skill_mcp_tools::should_expose_skill_tools(
+            scope,
+            crate::services::skill_mcp_tools::SkillSurface::Http,
+            bearer
+                .filter(|k| k.kind == "user")
+                .map(|k| k.owner.as_str()),
+        )
+        .await
+        {
             for def in crate::services::skill_mcp_tools::skill_tool_definitions() {
                 tools.push(def);
             }
         }
         // Origin #1391: validate the full catalog before answering tools/list
         // (uniqueness + no meta-tool collision) whenever any member preserves
-        // original names. Failure surfaces as a -32603 protocol error.
-        if server_filters.iter().any(|sf| sf.preserve_tool_names) {
+        // original names OR carries an alias — alias 前缀同样可能产生重名
+        //（两个成员同 alias，或 alias 撞上另一成员真名），resolve_target 的
+        // 最长前缀匹配会按池序静默错路由。Failure surfaces as -32603.
+        if server_filters
+            .iter()
+            .any(|sf| sf.preserve_tool_names || sf.alias.as_deref().map_or(false, |a| !a.trim().is_empty()))
+        {
             let names: Vec<&str> = tools
                 .iter()
                 .filter_map(|e| e.get("name").and_then(|v| v.as_str()))
@@ -933,12 +980,12 @@ impl HubBridge {
             // not length order — first-match otherwise hijacks the target).
             let mut ordered: Vec<&ServerFilter> = server_filters.iter().collect();
             ordered.sort_by(|a, b| {
-                let la = a.name.len() + name_sep.len();
-                let lb = b.name.len() + name_sep.len();
+                let la = a.display_name().len() + name_sep.len();
+                let lb = b.display_name().len() + name_sep.len();
                 lb.cmp(&la)
             });
             for sf in ordered {
-                let prefix = format!("{}{}", sf.name, name_sep);
+                let prefix = format!("{}{}", sf.display_name(), name_sep);
                 if let Some(orig_name) = tool_name.strip_prefix(&prefix) {
                     if let Some(ref allowed_tools) = sf.tools {
                         if !allowed_tools.contains(&orig_name.to_string()) {
@@ -1037,6 +1084,12 @@ fn to_rmcp_tools(entries: &[Value]) -> Result<Vec<rmcp::model::Tool>, ErrorData>
             Some(m) => tool.with_meta(rmcp::model::MetaObject(m.clone())),
             None => tool,
         };
+        // 规范 2025-06-18 §Tools：title 透传（上游 origin 直接保留上游
+        // Tool.title；此前 hub 静默丢弃，客户端只能回退显示 name）。
+        let mut tool = tool;
+        if let Some(t) = e.get("title").and_then(|v| v.as_str()) {
+            tool.title = Some(t.to_string());
+        }
         out.push(tool);
     }
     Ok(out)
@@ -1383,6 +1436,25 @@ impl HubBridge {
             } else {
                 None
             };
+            // 分组成员 alias → server 名映射（meta 通道与桥接面 tools/list
+            // 命名一致：alias 优先前缀在 search/describe/call 三面都可解析）。
+            let meta_aliases: std::collections::HashMap<String, String> =
+                if scope_clean.starts_with("$smart/") {
+                    mcp_scope_server_filters(&scope)
+                        .await
+                        .into_iter()
+                        .filter_map(|sf| {
+                            let alias = sf
+                                .alias
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|a| !a.is_empty())?;
+                            Some((alias.to_string(), sf.name))
+                        })
+                        .collect()
+                } else {
+                    std::collections::HashMap::new()
+                };
             // Disabled-tool gate for the meta tools themselves (fail-closed):
             // the servers panel can disable smart_route_* like any other
             // builtin tool (they ride on the builtin server's tool list); a
@@ -1452,11 +1524,11 @@ impl HubBridge {
                 "smart_route_search" => {
                     let q = args.get("query").and_then(|v| v.as_str()).unwrap_or("");
                     let limit = args.get("limit").cloned().unwrap_or(json!(10));
-                    crate::smart_routing::meta::handle_search_tools(q, limit, allowed, group_gate.as_ref(), pinned_ref, policy_ref).await
+                    crate::smart_routing::meta::handle_search_tools(q, limit, allowed, group_gate.as_ref(), pinned_ref, policy_ref, &meta_aliases).await
                 }
                 "smart_route_describe" => {
                     let tn = args.get("toolName").and_then(|v| v.as_str()).unwrap_or("");
-                    crate::smart_routing::meta::handle_describe_tool(tn, allowed, group_gate.as_ref(), pinned_ref, policy_ref).await
+                    crate::smart_routing::meta::handle_describe_tool(tn, allowed, group_gate.as_ref(), pinned_ref, policy_ref, &meta_aliases).await
                 }
                 "smart_route_call" => {
                     let tn = args.get("toolName").and_then(|v| v.as_str()).unwrap_or("");
@@ -1476,7 +1548,7 @@ impl HubBridge {
                         )));
                     }
                     let tool_args = args.get("arguments").cloned().unwrap_or(json!({}));
-                    crate::smart_routing::meta::handle_call_tool(tn, tool_args, allowed, group_gate.as_ref(), Some(upstream_meta.clone()), policy_ref).await
+                    crate::smart_routing::meta::handle_call_tool(tn, tool_args, allowed, group_gate.as_ref(), Some(upstream_meta.clone()), policy_ref, &meta_aliases).await
                 }
                 "smart_code_execute" | "smart_code_execute_read" => {
                     // Code Mode (origin #1572): sandboxed JS orchestration.
@@ -1497,6 +1569,7 @@ impl HubBridge {
                             group_gate: group_gate.clone(),
                             pinned_set: pinned_set.clone(),
                             policy: policy_ref.map(|p| std::sync::Arc::new(p.clone())),
+                            aliases: meta_aliases.clone(),
                         };
                         match crate::smart_routing::code_mode::run_code(code, read_only, cm, cm_ctx)
                             .await
@@ -1574,6 +1647,10 @@ impl HubBridge {
                 &tool_name,
                 &args,
                 &scope_for_skill,
+                crate::services::skill_mcp_tools::SkillSurface::Http,
+                bearer
+                    .filter(|k| k.kind == "user")
+                    .map(|k| k.owner.as_str()),
             )
             .await
             {
@@ -1756,6 +1833,9 @@ impl HubBridge {
         }
 
         // Per-session upstream isolation: caller passes rmcp's session id.
+        // principal_user 提前解析（见下 P3-6）：per-session 隔离客户端也必须
+        // 以正确身份构建，不能拿 admin 的绑定值注入用户连接。
+        let principal_user = bearer.filter(|k| k.kind == "user").map(|k| k.owner.clone());
         let is_isolated = session_id.is_some() && pool::is_per_session_client(&sn).await;
 
         if is_isolated {
@@ -1768,6 +1848,7 @@ impl HubBridge {
                     &orig_name,
                     args.clone(),
                     elicitation.clone(),
+                    principal_user.as_deref(),
                 ),
             )
             .await;
@@ -1799,7 +1880,6 @@ impl HubBridge {
         // holds a personal grant for this server routes to a principal-
         // isolated client built with THEIR token. Admin/system keys and
         // grant-less users keep the shared pool (status quo).
-        let principal_user = bearer.filter(|k| k.kind == "user").map(|k| k.owner.clone());
         if let Some(user) = principal_user.as_deref() {
             if crate::mcp::principal_pool::needs_principal_client(user, &sn).await {
                 let start = std::time::Instant::now();
@@ -1885,27 +1965,35 @@ impl HubBridge {
     ) {
         // R43: record the calling bearer key so the per-key audit dimension
         // (activity_log.key_id/key_name) is populated on the MCP lane too.
-        let ctx = crate::services::log_service::ActivityCtx {
-            key_id: bearer.map(|k| k.id.as_str()),
-            key_name: bearer.map(|k| k.name.as_str()),
-            ..Default::default()
+        // 活动日志异步落库：不阻塞工具调用返回路径。
+        let log_key_id = bearer.map(|k| k.id.clone());
+        let log_key_name = bearer.map(|k| k.name.clone());
+        let log_result = match result {
+            Ok(r) => Ok((r.is_error, serde_json::to_value(r).ok())),
+            Err(e) => Err(e.to_string()),
         };
-        match result {
-            Ok(r) => {
-                let _ = crate::services::log_service::write_activity_ctx(
-                    ctx, server, tool, Some(duration_ms),
-                    if r.is_error { "error" } else { "success" },
-                    Some(args.clone()),
-                    serde_json::to_value(r).ok(), None, source_ip,
-                ).await;
-            }
-            Err(e) => {
-                let _ = crate::services::log_service::write_activity_ctx(
-                    ctx, server, tool, Some(duration_ms), "error",
-                    Some(args.clone()), None, Some(&crate::rag::git::scrub_credentials(&e.to_string())), source_ip,
-                ).await;
-            }
-        }
+        let log_server = server.to_string();
+        let log_tool = tool.to_string();
+        let log_args = args.clone();
+        let log_source_ip = source_ip.map(|s| s.to_string());
+        tokio::spawn(async move {
+            let ctx = crate::services::log_service::ActivityCtx {
+                key_id: log_key_id.as_deref(),
+                key_name: log_key_name.as_deref(),
+                ..Default::default()
+            };
+            let _ = match log_result {
+                Ok((is_error, output)) => crate::services::log_service::write_activity_ctx(
+                    ctx, &log_server, &log_tool, Some(duration_ms),
+                    if is_error { "error" } else { "success" },
+                    Some(log_args), output, None, log_source_ip.as_deref(),
+                ).await,
+                Err(e) => crate::services::log_service::write_activity_ctx(
+                    ctx, &log_server, &log_tool, Some(duration_ms), "error",
+                    Some(log_args), None, Some(&crate::rag::git::scrub_credentials(&e)), log_source_ip.as_deref(),
+                ).await,
+            };
+        });
     }
 
     async fn builtin_prompt_selection(&self, scope: &str) -> Option<Vec<String>> {
@@ -2022,17 +2110,15 @@ impl ServerHandler for HubBridge {
         // keeps app-only tools visible to every client. Detection
         // (mcp_apps::has_mcp_apps_capability) reads both keys too.
         crate::mcp::mcp_apps::insert_ui_extension(&mut extensions);
-        // 上游 #1587/#1606：技能扩展——任一分组启用 tools/both 投递时广告
-        // skills 扩展并声明 directoryRead（SEP-2640）。get_info 是同步 fn，
-        // 用 try_read 快照：未就绪时不广告（下次 initialize 重查）。
-        if let Some(delivery) = crate::services::skill_mcp_tools::try_any_group_delivery() {
-            if matches!(delivery.as_str(), "tools" | "both") {
-                extensions.insert(
-                    "skills".to_string(),
-                    serde_json::from_value(json!({ "directoryRead": true }))
-                        .expect("static object is a valid JsonObject"),
-                );
-            }
+        // 上游 #1587/#1606（mcpSkills.ts parity）：技能目录可用即广告 skills
+        // 扩展并声明 directoryRead（SEP-2640）；实际投递按路由/发布模型门禁
+        // （visible_skills），不在能力宣告上做模式判断。
+        if crate::services::skill_mcp_tools::skills_catalog_advertised() {
+            extensions.insert(
+                "skills".to_string(),
+                serde_json::from_value(json!({ "directoryRead": true }))
+                    .expect("static object is a valid JsonObject"),
+            );
         }
         caps.extensions = Some(extensions);
         let mut experimental = rmcp::model::ExperimentalCapabilities::new();
@@ -2522,7 +2608,7 @@ impl ServerHandler for HubBridge {
         }
         let resource_sel = self.builtin_resource_selection(&scope).await;
         let resources = crate::services::resource_service::list_all().await.unwrap_or_default();
-        let list = resources
+        let mut list: Vec<rmcp::model::Resource> = resources
             .into_iter()
             .filter(|r| r.enabled && builtin_allowed(&resource_sel, &r.uri))
             .map(|r| {
@@ -2532,6 +2618,48 @@ impl ServerHandler for HubBridge {
                 res
             })
             .collect();
+        // 上游 handleListResourcesRequestImpl parity：聚合 scope 内上游
+        // 服务器的已启用资源（Apps 能力客户端保留 _meta.ui，其余剥离——
+        // ui 元数据按规范只面向宿主 UI 层）。
+        let apps_client = context
+            .peer
+            .peer_info()
+            .map(|info| crate::mcp::mcp_apps::has_mcp_apps_capability(Some(&info.capabilities)))
+            .unwrap_or(false);
+        let filters = self.scope_filters(&scope, bearer.as_ref()).await;
+        for f in &filters {
+            if f.name == crate::rag::service::BUILTIN_SERVER_NAME {
+                continue;
+            }
+            let Ok(upstream) = crate::mcp::pool::list_upstream_resources(&f.name).await else {
+                continue;
+            };
+            for mut res in upstream {
+                // 与读取路径同口径（见下方 ui:// fallback 的门控）：分组成员
+                // 的资源白名单 + 每资源禁用开关都必须约束列表面，否则受限
+                // 分组广告全量目录（越界泄露 + list/read 矛盾）。
+                if let Some(allowed) = &f.resources {
+                    if !allowed.iter().any(|s| s == &res.uri) {
+                        continue;
+                    }
+                }
+                if let Ok(Some(cfg)) = crate::services::server_tool_config_service::get_config(
+                    &f.name,
+                    "resource",
+                    &res.uri,
+                )
+                .await
+                {
+                    if !cfg.enabled {
+                        continue;
+                    }
+                }
+                if !apps_client {
+                    Self::strip_mcp_apps_meta(&mut res);
+                }
+                list.push(res);
+            }
+        }
         let result = ListResourcesResult::with_all_items(list);
         Ok(if Self::is_2026_session(&context) {
             result
@@ -2560,6 +2688,22 @@ impl ServerHandler for HubBridge {
         // content the list hides (list/read gating parity).
         if crate::smart_routing::meta::is_smart_scope(scope.trim_start_matches('/').trim()) {
             return Err(Self::invalid_params(format!("Resource '{}' not found", uri)));
+        }
+        // SEP-2640 技能资源（skill://mcphub/<dir>/...）：上游在 resources/read
+        // 拦截技能 URI（isHostedSkillUri → readHostedSkillResource）。技能面
+        // 自带 visible_skills 门控（viewer= bearer owner），smart scope 已在
+        // 上方拒绝。二进制走 base64 blob，文本走 text contents。
+        if uri.starts_with(crate::services::skill_mcp_tools::SKILL_URI_PREFIX) {
+            let viewer = bearer.filter(|k| k.kind == "user").map(|k| k.owner.clone());
+            let scope_clean = scope.trim_start_matches('/').trim().to_string();
+            let contents = crate::services::skill_mcp_tools::read_skill_resource(
+                &uri,
+                &scope_clean,
+                viewer.as_deref(),
+            )
+            .await
+            .map_err(Self::invalid_params)?;
+            return Ok(ReadResourceResult::new(vec![contents]).into());
         }
         // GHSA part 4 gates the BUILTIN lookup only — a ui:// dynamic widget
         // read must still reach the upstream fallback on non-builtin scopes
@@ -2971,6 +3115,63 @@ impl ServerHandler for HubBridge {
             return r;
         }
         // 上游 #1606（SEP-2640）：resources/directory/read —— 技能目录分页读取。
+        // 上游 mcpSkills.registerSkillHandlers：原生 skills 协议面
+        // （skills/list、skills/get）。native/both 投递 + 发布模型过滤。
+        if request.method == "skills/list" || request.method == "skills/get" {
+            let params = request.params.clone().unwrap_or(Value::Null);
+            let key = Self::bearer_from_ctx(&_context).await?;
+            let viewer = key
+                .as_ref()
+                .filter(|k| k.kind == "user")
+                .map(|k| k.owner.clone());
+            let scope = Self::scope_from_ctx(&_context);
+            return match request.method.as_str() {
+                "skills/list" => {
+                    let cursor = params.get("cursor").and_then(|v| v.as_str());
+                    match crate::services::skill_mcp_tools::native_skills_list(
+                        &scope,
+                        viewer.as_deref(),
+                        cursor,
+                    )
+                    .await
+                    {
+                        Ok(payload) => Ok(CustomResult::new(payload)),
+                        Err(e) => Err(rmcp::ErrorData::new(
+                            if e.starts_with("Native skills are not enabled") {
+                                ErrorCode::INVALID_PARAMS
+                            } else {
+                                ErrorCode::INTERNAL_ERROR
+                            },
+                            e,
+                            None,
+                        )),
+                    }
+                }
+                _ => {
+                    let uri = params.get("uri").and_then(|v| v.as_str()).unwrap_or("");
+                    match crate::services::skill_mcp_tools::native_skills_get(
+                        uri,
+                        &scope,
+                        viewer.as_deref(),
+                    )
+                    .await
+                    {
+                        Ok(payload) => Ok(CustomResult::new(payload)),
+                        Err(e) => Err(rmcp::ErrorData::new(
+                            if e == "Unknown Skill or resource"
+                                || e.starts_with("Native skills are not enabled")
+                            {
+                                ErrorCode::INVALID_PARAMS
+                            } else {
+                                ErrorCode::INTERNAL_ERROR
+                            },
+                            e,
+                            None,
+                        )),
+                    }
+                }
+            };
+        }
         if request.method == "resources/directory/read" {
             let params = request.params.clone().unwrap_or(Value::Null);
             let uri = params.get("uri").and_then(|v| v.as_str()).unwrap_or("");
@@ -2979,7 +3180,20 @@ impl ServerHandler for HubBridge {
             if let Err(e) = Self::bearer_from_ctx(&_context).await {
                 return Err(e);
             }
-            return match crate::services::skill_mcp_tools::read_skill_directory(uri, cursor).await {
+            // 发布模型门禁：按当前路由 scope 过滤可枚举的技能（BUG 12）。
+            let scope = Self::scope_from_ctx(&_context);
+            let key = Self::bearer_from_ctx(&_context).await?;
+            return match crate::services::skill_mcp_tools::read_skill_directory(
+                uri,
+                cursor,
+                &scope,
+                crate::services::skill_mcp_tools::SkillSurface::Http,
+                key.as_ref()
+                    .filter(|k| k.kind == "user")
+                    .map(|k| k.owner.as_str()),
+            )
+            .await
+            {
                 Ok(payload) => Ok(CustomResult::new(payload)),
                 Err(e) => Err(rmcp::ErrorData::new(
                     if e == "Invalid cursor" { ErrorCode::INVALID_PARAMS } else { ErrorCode::INTERNAL_ERROR },
