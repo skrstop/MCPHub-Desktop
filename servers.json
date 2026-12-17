@@ -93809,5 +93809,106 @@
       }
     ],
     "is_official": true
+  },
+  "health-vietnam": {
+    "name": "health-vietnam",
+    "display_name": "Health Vietnam MCP Server",
+    "description": "Free, read-only, zero-auth Streamable HTTP MCP server providing 11 tools across 41 clinical/nutrition calculators (16 core WHO Asia-Pacific tools), 38 health quiz methodologies, ICD-10/WHO ATC hubs, evidence-based health articles, and 3,400+ Vietnam healthcare jobs + 2026 Law 109/2025 salary/PIT calculator. Informational only; do not send identifiable personal health info.",
+    "repository": {
+      "type": "git",
+      "url": "https://github.com/healthvietnam/healthvietnam.com"
+    },
+    "homepage": "https://healthvietnam.com",
+    "author": {
+      "name": "Health Vietnam",
+      "url": "https://github.com/healthvietnam"
+    },
+    "license": "CC-BY-4.0",
+    "categories": [
+      "Knowledge Base",
+      "Web Services"
+    ],
+    "tags": [
+      "health",
+      "medical",
+      "clinical-calculators",
+      "nutrition",
+      "vietnam",
+      "remote",
+      "read-only",
+      "zero-auth"
+    ],
+    "tools": [
+      {
+        "name": "search_medical_guides",
+        "description": "Search evidence-based medical articles across active site languages using hybrid FTS5 and semantic search."
+      },
+      {
+        "name": "get_medical_knowledge_graph",
+        "description": "Retrieve a 2-level read-only medical knowledge graph around an article, topic, ICD-10, ATC, or vaccine hub."
+      },
+      {
+        "name": "search_medical_hubs",
+        "description": "Look up standardized ICD-10 condition hubs, WHO ATC drug hubs, and vaccine hubs."
+      },
+      {
+        "name": "list_health_topics",
+        "description": "List primary medical specialties, subcategories, article counts, and canonical URLs by language."
+      },
+      {
+        "name": "recommend_clinical_tools",
+        "description": "Recommend matching clinical calculators or screeners from all 41 tools based on a natural-language question."
+      },
+      {
+        "name": "calculate_health_metric",
+        "description": "Run deterministic formulas across 41 validated calculators and screeners (WHO-APAC BMI, ASCVD, eGFR, FIB-4, MELD, etc.)."
+      },
+      {
+        "name": "get_clinical_methodology",
+        "description": "Get the complete clinical methodology dossier, citations, and Vietnam WHO-APAC adaptations for a calculator."
+      },
+      {
+        "name": "get_health_quiz_methodology",
+        "description": "Get the deterministic scoring methodology for any of the 38 HealthVietnam health quizzes."
+      },
+      {
+        "name": "calculate_vn_salary_benefits",
+        "description": "Compute Vietnam 2026 healthcare salary, 5-bracket PIT (Law 109/2025), and BHXH/BHYT/BHTN deductions."
+      },
+      {
+        "name": "search_healthcare_jobs",
+        "description": "Search 3,400+ live Vietnam healthcare job openings, 2,000+ employers, and 40 standard JDs."
+      },
+      {
+        "name": "get_career_knowledge_graph",
+        "description": "Traverse the healthcare Career Knowledge Graph linking jobs, employers, JDs, salaries, and guides."
+      }
+    ],
+    "installations": {
+      "http": {
+        "type": "http",
+        "url": "https://healthvietnam.com/mcp",
+        "description": "Hosted read-only Streamable HTTP endpoint (no API key or OAuth required).",
+        "recommended": true
+      }
+    },
+    "examples": [
+      {
+        "title": "Compute WHO-APAC BMI & BMR",
+        "description": "Run a deterministic calculation with Asia-Pacific thresholds",
+        "prompt": "Calculate BMI and BMR for height 170 cm, weight 68 kg, age 34, male using Health Vietnam WHO-APAC cutoffs."
+      },
+      {
+        "title": "Inspect clinical methodology",
+        "description": "Review formula details and citations before interpreting a score",
+        "prompt": "Show the clinical methodology and Asia-Pacific threshold references for the eGFR CKD-EPI 2021 calculator."
+      },
+      {
+        "title": "Search Vietnam medical guides",
+        "description": "Find multilingual preventive health articles and ICD-10 hubs",
+        "prompt": "Search Health Vietnam medical guides in English for hypertension prevention and list related ICD-10 hubs."
+      }
+    ],
+    "is_official": true
   }
 }
