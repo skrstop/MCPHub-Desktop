@@ -93813,7 +93813,7 @@
   "health-vietnam": {
     "name": "health-vietnam",
     "display_name": "Health Vietnam MCP Server",
-    "description": "Free, read-only, zero-auth Streamable HTTP MCP server providing 11 tools across 41 clinical/nutrition calculators (16 core WHO Asia-Pacific tools), 38 health quiz methodologies, ICD-10/WHO ATC hubs, evidence-based health articles, and 3,400+ Vietnam healthcare jobs + 2026 Law 109/2025 salary/PIT calculator. Informational only; do not send identifiable personal health info.",
+    "description": "Free, read-only, zero-auth Streamable HTTP MCP server providing 12 tools across 60 clinical/nutrition calculators (WHO Asia-Pacific & international guidelines), 52 health quiz methodologies, ICD-10/WHO ATC hubs, evidence-based health articles, 134,700+ Vietnam medical & BHYT facilities, and Vietnam healthcare jobs + 2026 Law 109/2025 salary/PIT calculator. Informational only; do not send identifiable personal health info.",
     "repository": {
       "type": "git",
       "url": "https://github.com/healthvietnam/healthvietnam.com"
@@ -93857,23 +93857,27 @@
       },
       {
         "name": "recommend_clinical_tools",
-        "description": "Recommend matching clinical calculators or screeners from all 41 tools based on a natural-language question."
+        "description": "Recommend matching clinical calculators or screeners from all 60 tools based on a natural-language question or lab keys."
       },
       {
         "name": "calculate_health_metric",
-        "description": "Run deterministic formulas across 41 validated calculators and screeners (WHO-APAC BMI, ASCVD, eGFR, FIB-4, MELD, etc.)."
+        "description": "Run deterministic formulas across 60 validated calculators and screeners (WHO-APAC BMI, AHA PREVENT 2024, CKD-EPI 2021 eGFR, FIB-4/FLI, HbA1c, lipids, pediatric dosing, etc.)."
       },
       {
         "name": "get_clinical_methodology",
-        "description": "Get the complete clinical methodology dossier, citations, and Vietnam WHO-APAC adaptations for a calculator."
+        "description": "Get the complete clinical methodology dossier, citations, and Vietnam WHO-APAC adaptations for any of the 60 calculators."
       },
       {
         "name": "get_health_quiz_methodology",
-        "description": "Get the deterministic scoring methodology for any of the 38 HealthVietnam health quizzes."
+        "description": "Search or inspect the deterministic scoring methodology across all 52 HealthVietnam health quizzes."
       },
       {
         "name": "calculate_vn_salary_benefits",
         "description": "Compute Vietnam 2026 healthcare salary, 5-bracket PIT (Law 109/2025), and BHXH/BHYT/BHTN deductions."
+      },
+      {
+        "name": "search_medical_directory",
+        "description": "Search 134,700+ Vietnam hospitals, clinics, labs, pharmacies, and 5,900+ BHYT 5-digit CSKCB codes across 34 post-2025 provinces."
       },
       {
         "name": "search_healthcare_jobs",
