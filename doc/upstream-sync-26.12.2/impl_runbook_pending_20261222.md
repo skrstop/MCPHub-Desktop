@@ -50,7 +50,7 @@
 
 > **完成基线（2026-12-23）**：Rust 869 passed / 0 failed / 31 ignored，cargo check 0 error 0 warning；tsc 0 error；vitest 148 files / 2847 tests 全绿；i18n 10 语 2829 键 PASS。新增测试：T17.5 位置凭据守卫 1、T17.2 分组解析/冲突 2、T17.4 目的地失效 1、T17.7 用户组 reconcile 1。
 >
-> **B18 完成基线（2026-12-23）**：Rust 873 passed / 0 warning；tsc 0 error；vitest 148 files / 2850 tests。新增测试：T18.1 on_demand in_flight 守卫 1 + pool prompts 缓存/路由 2、T18.2 prompt 配置消费 1。**卡内裁剪记录**：ServerCard 服务器面板的上游 prompt 行渲染（ServerInfo.prompts 仍为 builtin 专用类型）留作后续 UI 卡——写路径（toggle/description）已端到端可用，上游 prompt 经 MCP 面与 REST `GET /servers/:s/prompts`（新命令 list_server_prompts）可读。
+> **B18 完成基线（2026-12-23）**：Rust 876 passed / 0 warning；tsc 0 error；vitest 148 files / 2850 tests。新增测试：T18.1 on_demand in_flight 守卫 1 + pool prompts 缓存/路由 2 + **脚本化 E2E 3**（真实 Python MCP stdio fixture：传输层握手/prompts 往返、pool 聚合+配置门、bridge 双源组合+$smart 排除）、T18.2 prompt 配置消费 1。**卡内裁剪记录**：ServerCard 服务器面板的上游 prompt 行渲染（ServerInfo.prompts 仍为 builtin 专用类型）留作后续 UI 卡——写路径（toggle/description）已端到端可用，上游 prompt 经 MCP 面与 REST `GET /servers/:s/prompts`（新命令 list_server_prompts）可读。
 
 > 基线：上游 `77181050`；桌面 Rust 859 passed / 0 warning、前端 147 files / 2844 tests、i18n 10 语 2807 键、servers.json 404 键。
 
