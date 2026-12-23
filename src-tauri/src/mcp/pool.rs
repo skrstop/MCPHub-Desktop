@@ -18,39 +18,39 @@ use std::{
 use tokio::sync::RwLock;
 
 /// Holds a live client + last known status + cached tools
-struct PoolEntry {
+pub(crate) struct PoolEntry {
     /// Arc<Mutex<>> so tool calls can run OUTSIDE the pool read lock: a slow
     /// upstream call (up to 600s) used to pin the read lock and freeze every
     /// concurrent reader (UI status polling, list_all_tools) behind any queued
     /// writer (30s reconnect loop / reload). The per-client Mutex preserves
     /// the old call-vs-disconnect serialization for the same server.
-    client: Option<std::sync::Arc<tokio::sync::Mutex<McpClient>>>,
-    status: ServerStatus,
-    tools: Vec<Tool>,  // cached at connect time; refreshed on reconnect
+    pub(crate) client: Option<std::sync::Arc<tokio::sync::Mutex<McpClient>>>,
+    pub(crate) status: ServerStatus,
+    pub(crate) tools: Vec<Tool>,  // cached at connect time; refreshed on reconnect
     /// #281 镜像：连接时缓存的上游 prompts/list（best-effort——无 prompts
     /// 能力的服务器为空列表）。随 tools 一起在重连时刷新。
-    prompts: Vec<rmcp::model::Prompt>,
+    pub(crate) prompts: Vec<rmcp::model::Prompt>,
     /// Cached `per_session_client` flag from the server config. When true,
     /// the HTTP MCP path routes `tools/call` to a per-session isolated client
     /// (see `session_pool`) instead of this shared client.
-    per_session_client: bool,
+    pub(crate) per_session_client: bool,
     /// Cached `start_on_demand` flag (stdio only). When true the server skips
     /// startup connect and is lazily spawned by `on_demand::call_tool_on_demand`
     /// on the first tool call. The live client lives in the on-demand store,
     /// not here (`client` stays `None`); this entry is a "shadow" carrying
     /// status + cached tools + the flag.
-    start_on_demand: bool,
+    pub(crate) start_on_demand: bool,
     /// Cached remote-ness (sse/streamable-http). Remote servers recover via
     /// the background backoff scheduler (origin #1385); stdio/openapi keep
     /// the session_rebuild behavior.
-    is_remote: bool,
+    pub(crate) is_remote: bool,
 }
 
 type Pool = Arc<RwLock<HashMap<String, PoolEntry>>>;
 
 static POOL: OnceLock<Pool> = OnceLock::new();
 
-fn pool() -> &'static Pool {
+pub(crate) fn pool() -> &'static Pool {
     POOL.get_or_init(|| Arc::new(RwLock::new(HashMap::new())))
 }
 
@@ -1964,5 +1964,144 @@ mod t181_prompt_tests {
             .await
             .is_err());
         remove_entry(&shadow).await;
+    }
+}
+
+#[cfg(test)]
+mod t181_e2e_stdio_tests {
+    use super::*;
+    use crate::mcp::client::{McpClient, McpTransport};
+    use crate::mcp::rmcp_stdio_transport::RmcpStdioTransport;
+
+    /// T18.1 端到端（真实 stdio 传输）：Python 假 MCP 服务器（prompts 能力）
+    /// → 桌面 rmcp stdio 传输握手 → prompts/list 透传 → prompts/get 往返
+    /// （参数注入 + 内容回读）。验证 #281 镜像的传输层全链路。
+    #[tokio::test]
+    async fn stdio_transport_prompts_round_trip() {
+        let script = "/tmp/mcp_prompt_e2e/server.py";
+        if !std::path::Path::new(script).exists() {
+            // 脚本由仓库外 fixture 提供；缺失时跳过（CI 无 /tmp fixture）。
+            return;
+        }
+        let mut transport = RmcpStdioTransport::new(
+            "prompt-e2e",
+            "python3".to_string(),
+            vec![script.to_string()],
+            std::collections::HashMap::new(),
+        );
+        transport.connect().await.expect("handshake must succeed");
+
+        // prompts/list：两个上游 prompt 原样透传。
+        let prompts = transport.list_prompts().await.expect("prompts/list");
+        let names: Vec<&str> = prompts.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["greet", "farewell"], "prompts/list round trip");
+        let greet = prompts.iter().find(|p| p.name == "greet").unwrap();
+        let greet_args = greet.arguments.as_ref().expect("greet declares arguments");
+        assert_eq!(greet_args.len(), 1);
+        assert_eq!(greet_args[0].name, "who");
+
+        // prompts/get：参数注入 + 内容回读。
+        let result = transport
+            .get_prompt("greet", serde_json::json!({"who": "mcphub"}))
+            .await
+            .expect("prompts/get round trip");
+        assert_eq!(result.description.as_deref(), Some("prompt:greet"));
+        let text = result.messages[0]
+            .content
+            .as_text()
+            .map(|t| t.text.as_str())
+            .unwrap_or_default();
+        assert_eq!(text, "Hello, mcphub!", "argument substitution must round trip");
+
+        // 无参数调用 farewell（空 arguments 对象）。
+        let result = transport
+            .get_prompt("farewell", serde_json::json!({}))
+            .await
+            .expect("farewell get");
+        let text = result.messages[0]
+            .content
+            .as_text()
+            .map(|t| t.text.as_str())
+            .unwrap_or_default();
+        assert_eq!(text, "Goodbye!");
+
+        // 未知 prompt：上游 JSON-RPC 错误 → Err。
+        assert!(transport
+            .get_prompt("nope", serde_json::json!({}))
+            .await
+            .is_err());
+
+        let _ = transport.disconnect().await;
+    }
+}
+
+#[cfg(test)]
+mod t181_e2e_pool_tests {
+    use super::*;
+    use crate::mcp::client::{McpClient, McpTransport};
+    use crate::mcp::rmcp_stdio_transport::RmcpStdioTransport;
+
+    /// T18.1 端到端（pool 聚合层）：真实 stdio 客户端进池 → 连接时 prompts
+    /// 缓存填充 → list_prompts_for 透出 → call_prompt_for 常驻路径取回。
+    #[tokio::test]
+    async fn pool_prompts_cache_and_call_round_trip() {
+        let script = "/tmp/mcp_prompt_e2e/server.py";
+        if !std::path::Path::new(script).exists() {
+            return;
+        }
+        crate::db::ensure_test_pool().await;
+        let name = format!("e2e-pl-{}", uuid::Uuid::new_v4().simple());
+        let mut cfg: crate::models::server::ServerConfig = serde_json::from_value(serde_json::json!({
+            "name": name, "type": "stdio",
+            "command": "python3", "args": [script], "enabled": false
+        }))
+        .unwrap();
+        cfg.enabled = false;
+        // 直接建客户端进池（绕过 connect_server 的后台任务面）。
+        let mut transport = RmcpStdioTransport::new(
+            name.clone(),
+            "python3".to_string(),
+            vec![script.to_string()],
+            std::collections::HashMap::new(),
+        );
+        transport.connect().await.expect("handshake");
+        let client = Arc::new(tokio::sync::Mutex::new(McpClient::new(name.clone(), Box::new(transport))));
+        let prompts = client.lock().await.list_prompts().await.expect("list");
+        let status = ServerStatus {
+            name: name.clone(), connected: true, starting: false, start_on_demand: false,
+            tool_count: 0, error: None, last_connected: None, server_version: None, protocol_version: None,
+        };
+        pool().write().await.insert(name.clone(), PoolEntry {
+            client: Some(client), status, tools: vec![], prompts,
+            per_session_client: false, start_on_demand: false, is_remote: false,
+        });
+
+        // list_prompts_for：缓存透出。
+        let got = list_prompts_for(&name).await.expect("list_prompts_for");
+        let names: Vec<&str> = got.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["greet", "farewell"]);
+
+        // call_prompt_for：常驻路径 → 上游 get。
+        let result = call_prompt_for(&name, "greet", serde_json::json!({"who": "pool"}))
+            .await
+            .expect("call_prompt_for");
+        let text = result.messages[0].content.as_text().map(|t| t.text.as_str()).unwrap_or_default();
+        assert_eq!(text, "Hello, pool!");
+
+        // 配置消费（T18.2）：disable "greet" → apply_prompt_filters 剔除、
+        // prompt_enabled=false。
+        crate::services::server_tool_config_service::upsert(&crate::models::server_tool_config::ServerToolConfigPayload {
+            server_name: name.clone(), item_type: "prompt".to_string(), item_name: "greet".to_string(),
+            enabled: false, description: None, pinned: None,
+        }).await.unwrap();
+        let filtered = crate::services::server_tool_config_service::apply_prompt_filters(&name, got)
+            .await.unwrap();
+        let names: Vec<&str> = filtered.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["farewell"], "disabled prompt must drop from the list");
+        assert!(!crate::services::server_tool_config_service::prompt_enabled(&name, "greet").await);
+
+        pool().write().await.remove(&name);
+        let _ = sqlx::query("DELETE FROM server_tool_config WHERE server_name = ?")
+            .bind(&name).execute(crate::db::pool()).await;
     }
 }

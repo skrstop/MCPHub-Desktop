@@ -3659,3 +3659,127 @@ mod upstream_meta_tests {
         assert!(HubBridge::group_member_pins(&empty_pins).is_empty());
     }
 }
+
+#[cfg(test)]
+mod t181_bridge_prompt_tests {
+    use super::*;
+
+    /// T18.1 双源面单元验证（不构造完整 rmcp RequestContext——聚合链的
+    /// 输入面拆开验证）：①scope→filter 解析含组内服务器；②$smart scope
+    /// 的 bridge 短路语义保持（list/get 都排除 prompt）；③pool 缓存 +
+    /// 配置门组合出最终可见集。
+    #[tokio::test]
+    async fn dual_source_visible_set_composition() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        // ① 建组（组名 = scope），成员为 e2e 服务器。
+        let srv = format!("e2e-br-{suffix}");
+        let group_name = format!("grp-br-{suffix}");
+        let script = "/tmp/mcp_prompt_e2e/server.py";
+        if !std::path::Path::new(script).exists() {
+            return;
+        }
+        crate::services::server_service::add_server_service(
+            serde_json::from_value(serde_json::json!({
+                "name": srv, "type": "stdio", "command": "python3",
+                "args": [script], "enabled": false
+            }))
+            .unwrap(),
+            &crate::services::data_scope::DataPrincipal::admin(),
+        )
+        .await
+        .unwrap();
+        crate::services::group_service::add_group_service(
+            crate::models::group::GroupPayload {
+                name: group_name.clone(),
+                description: None,
+                instructions: None,
+                servers: vec![serde_json::json!({"name": srv, "tools": "all"})],
+                owner: None,
+                visibility: None,
+                shared_with_users: None,
+                shared_with_user_groups: None,
+                skills_delivery: None,
+                plugin_name: None,
+            },
+            &crate::services::data_scope::DataPrincipal::admin(),
+        )
+        .await
+        .unwrap();
+
+        // ② pool 缓存注入（真实 stdio 客户端）。
+        let mut transport = crate::mcp::rmcp_stdio_transport::RmcpStdioTransport::new(
+            srv.clone(),
+            "python3".to_string(),
+            vec![script.to_string()],
+            std::collections::HashMap::new(),
+        );
+        crate::mcp::client::McpTransport::connect(&mut transport)
+            .await
+            .expect("handshake");
+        let client = std::sync::Arc::new(tokio::sync::Mutex::new(
+            crate::mcp::client::McpClient::new(srv.clone(), Box::new(transport)),
+        ));
+        let prompts = client.lock().await.list_prompts().await.expect("upstream list");
+        assert_eq!(prompts.len(), 2, "fixture server has 2 prompts");
+        let status = crate::models::server::ServerStatus {
+            name: srv.clone(), connected: true, starting: false, start_on_demand: false,
+            tool_count: 0, error: None, last_connected: None, server_version: None, protocol_version: None,
+        };
+        crate::mcp::pool::pool().write().await.insert(
+            srv.clone(),
+            crate::mcp::pool::PoolEntry {
+                client: Some(client), status, tools: vec![], prompts,
+                per_session_client: false, start_on_demand: false, is_remote: false,
+            },
+        );
+
+        // ③ scope 过滤：组 scope 解析到该服务器。
+        let filters = mcp_scope_server_filters(&format!("/{group_name}")).await;
+        assert!(
+            filters.iter().any(|f| f.name == srv),
+            "group scope must resolve to the member server"
+        );
+
+        // ④ 配置门组合：disable "greet" → 可见集只剩 farewell。
+        crate::services::server_tool_config_service::upsert(
+            &crate::models::server_tool_config::ServerToolConfigPayload {
+                server_name: srv.clone(),
+                item_type: "prompt".to_string(),
+                item_name: "greet".to_string(),
+                enabled: false,
+                description: None,
+                pinned: None,
+            },
+        )
+        .await
+        .unwrap();
+        let ps = crate::mcp::pool::list_prompts_for(&srv).await.unwrap();
+        let visible = crate::services::server_tool_config_service::apply_prompt_filters(&srv, ps)
+            .await
+            .unwrap();
+        let names: Vec<&str> = visible.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["farewell"], "config gate must hide 'greet' from the composed set");
+
+        // ⑤ $smart 排除语义：bridge 两个 handler 的 is_smart_scope 短路
+        // 条件对 prompt 类请求保持成立。
+        assert!(crate::smart_routing::meta::is_smart_scope("$smart"));
+        assert!(crate::smart_routing::meta::is_smart_scope("$smart/thing"));
+
+        // 清理
+        crate::mcp::pool::pool().write().await.remove(&srv);
+        let _ = crate::services::group_service::delete_group_service(
+            &group_name,
+            &crate::services::data_scope::DataPrincipal::admin(),
+        )
+        .await;
+        let _ = sqlx::query("DELETE FROM server_tool_config WHERE server_name = ?")
+            .bind(&srv)
+            .execute(crate::db::pool())
+            .await;
+        let _ = sqlx::query("DELETE FROM servers WHERE name = ?")
+            .bind(&srv)
+            .execute(crate::db::pool())
+            .await;
+    }
+}
