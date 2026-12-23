@@ -184,3 +184,7 @@
 - **比对结论**：magic-hour 与上游 #1947 完全一致（T17.10 已并入，无操作）；**health-vietnam v1.2.0 采纳**——同作者比上游官方版（tools=[]）更新的实质内容（12 个真实工具定义 + arguments）；floo 远程为旧版**不采纳**（本地已是上游最新）；远程 392 键 ⊂ 本地 407 键，无远程独有条目。
 - **结果**：407 键 = 上游 main 406 条目 + health-vietnam v1.2.0（桌面目录对上游的唯一有意偏离，来源为桌面社区 PR）。market 25 passed。
 - **注意**：远程 PR 改的是根路径 servers.json（旧目录位置），桌面应用实际消费 `src-tauri/runtimes/servers.json`（market_service include_str!）——合并已落到消费路径。
+
+### T17.11 补充（2026-12-23）：分支级合并完成
+- 本地工作先以 `3c8f110` 提交（B14–B17 全量 + 目录合并 + 冒烟文档），随后 `git merge origin/main`——git 沿 servers.json 重命名（根路径 → src-tauri/runtimes/）产生唯一冲突，取 ours（本地 407 键已含远程全部内容）解决；根路径 servers.json 随重命名删除，**双目录并存问题就此消除**，后续远程目录 PR 将直接改 runtimes 路径。
+- 已推送：`9ed8638..1529329 main -> main`。合并后 market 25 passed。
