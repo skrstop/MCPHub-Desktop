@@ -97,6 +97,10 @@ const DataCleanupSection: React.FC<DataCleanupSectionProps> = ({
   // RAG 文档历史留存：与 RAG 设置页共用同一后端配置，此处为冗余入口。
   const [ragRetention, setRagRetention] = useState<number | null>(null);
   const [tempRagRetention, setTempRagRetention] = useState<number>(3);
+  // 技能历史版本留存数：与技能页「技能设置」共用同一后端配置
+  // （system-config.skillRevisionRetention），此处为冗余入口，数据联动。
+  const [skillRetention, setSkillRetention] = useState<number | null>(null);
+  const [tempSkillRetention, setTempSkillRetention] = useState<number>(5);
   // OAuth 令牌有效期/清理 TTL：与 OAuth 服务设置共用同一配置，此处为冗余入口。
   const [oauth, setOauth] = useState<OAuthLifetimeConfig>(OAUTH_DEFAULTS);
   const [tempOauth, setTempOauth] = useState<OAuthLifetimeConfig>(OAUTH_DEFAULTS);
@@ -187,6 +191,16 @@ const DataCleanupSection: React.FC<DataCleanupSectionProps> = ({
         setTempRagRetention(r);
       })
       .catch(() => {});
+    // 技能历史版本留存数在 system-config 顶层（与技能页「技能设置」同源）。
+    apiGet('/system-config')
+      .then((data) => {
+        if (cancelled || !data?.success || !data.data) return;
+        const v = Number(data.data.skillRevisionRetention);
+        const loaded = Number.isFinite(v) && v >= 1 ? v : 5;
+        setSkillRetention(loaded);
+        setTempSkillRetention(loaded);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -257,6 +271,14 @@ const DataCleanupSection: React.FC<DataCleanupSectionProps> = ({
         if (!ragRes.success) throw new Error('rag settings save failed');
         setRagRetention(tempRagRetention);
       }
+      // 技能留存数有改动时，写回 system-config（与技能页「技能设置」同一通道）。
+      if (skillRetention !== null && tempSkillRetention !== skillRetention) {
+        const scRes = await apiPut('/system-config', {
+          skillRevisionRetention: Math.max(1, Math.min(100, Math.floor(Number(tempSkillRetention) || 5))),
+        });
+        if (!scRes.success) throw new Error('system-config save failed');
+        setSkillRetention(tempSkillRetention);
+      }
       showToast(t('settings.systemConfigUpdated'));
     } catch {
       showToast(t('settings.dataCleanup.saveFailed'), 'error');
@@ -296,7 +318,8 @@ const DataCleanupSection: React.FC<DataCleanupSectionProps> = ({
     temp.mcpTaskRetentionMinutes !== config.mcpTaskRetentionMinutes ||
     JSON.stringify(tempOauth) !== JSON.stringify(oauth) ||
     JSON.stringify(tempQCache) !== JSON.stringify(qCache) ||
-    (ragRetention !== null && tempRagRetention !== ragRetention);
+    (ragRetention !== null && tempRagRetention !== ragRetention) ||
+    (skillRetention !== null && tempSkillRetention !== skillRetention);
 
   const numberField = (
     id: string,
@@ -396,6 +419,15 @@ const DataCleanupSection: React.FC<DataCleanupSectionProps> = ({
               'settings.dataCleanup.ragHistoryRetentionDescription',
               tempRagRetention,
               setTempRagRetention,
+              100,
+            )}
+            {/* 技能历史版本留存数（与技能页「技能设置」同源联动）。 */}
+            {numberField(
+              'data-cleanup-skill-retention',
+              'settings.skillConfig.revisionRetention',
+              'settings.skillConfig.revisionRetentionDescription',
+              tempSkillRetention,
+              setTempSkillRetention,
               100,
             )}
             {numberField(

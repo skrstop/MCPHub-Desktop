@@ -6,7 +6,7 @@
 //! - merged environment (inherit + runtime overrides + user env, PATH priority)
 //! - process-group spawn (Unix) + CREATE_NO_WINDOW (Windows)
 //! - stderr drain: download-progress events for npx/uvx, 32KB rolling tail
-//!   (§3.9 upstream stderr in handshake errors), 2000-char line cap
+//!   (§3.9 upstream stderr in handshake errors), 2000-byte line cap
 //! - process-tree kill on disconnect (npx/uvx wrapper children)
 //! - `serverInfo.version` capture for the update-available check
 //!
@@ -24,9 +24,8 @@ use std::sync::{
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use rmcp::model::{CallToolRequestParams, RequestMetaObject};
-use rmcp::service::{RoleClient, RunningService};use rmcp::transport::child_process::TokioChildProcess;
+use rmcp::service::{Peer, RoleClient, RunningServiceCancellationToken};use rmcp::transport::child_process::TokioChildProcess;
 use serde_json::Value;
-use tokio::io::AsyncBufReadExt;
 use tokio::process::Command;
 use std::process::Stdio;
 
@@ -170,7 +169,11 @@ pub struct RmcpStdioTransport {
     command: String,
     args: Vec<String>,
     env: HashMap<String, String>,
-    service: Option<RunningService<RoleClient, BridgeClientHandler>>,
+    peer: Option<Peer<RoleClient>>,
+    cancel_token: Option<RunningServiceCancellationToken>,
+    /// 关闭通知出口（#1806）：child 自退出 / 主动 cancel 都会让 connect 时
+    /// spawn 的 watcher 里 `waiting()` 返回，此处 send(()) 通知 on_demand。
+    closed_tx: tokio::sync::watch::Sender<()>,
     /// Per-connection elicitation relay slot (origin #1370).
     elicitation_slot: crate::mcp::elicitation::ElicitationSlot,
     elicitation_notify_slot: crate::mcp::elicitation::ElicitNotifySlot,
@@ -198,7 +201,12 @@ impl RmcpStdioTransport {
             command,
             args,
             env,
-            service: None,
+            peer: None,
+            cancel_token: None,
+            closed_tx: {
+                let (closed_tx, _) = tokio::sync::watch::channel(());
+                closed_tx
+            },
             elicitation_slot: crate::mcp::elicitation::new_slot(),
             elicitation_notify_slot: crate::mcp::elicitation::new_notify_slot(),
             pid: Mutex::new(None),
@@ -226,25 +234,27 @@ impl RmcpStdioTransport {
         let generation = self.drain_generation.clone();
         let my_gen = generation.load(Ordering::SeqCst);
         tokio::spawn(async move {
-            let mut lines = tokio::io::BufReader::new(stderr).lines();
             let mut last_emit: Option<std::time::Instant> = None;
             let mut last_pct: Option<u8> = None;
             let mut last_msg = String::new();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let shown = if line.len() > 2000 {
-                    let mut end = 2000;
-                    while !line.is_char_boundary(end) {
-                        end += 1;
-                    }
-                    &line[..end]
-                } else {
-                    &line[..]
-                };
+            // 坏行不中断：read_until 聚积原始字节、整行 lossy 解码（#1692）。
+            drain_stderr_loop(
+                tokio::io::BufReader::new(stderr),
+                |line: &str| {
+                let shown = truncate_display(line, 2000);
                 log::info!("[{}] stderr: {}", server_name, shown);
-                app_logger::log_to_db("info", &format!("[stderr] {}", shown));
+                // #1821/#1876：stderr 行显式归属所属服务器 + 唯一运行中工具
+                // （并发多工具运行时不标注，宁缺勿猜）。
+                let running_tool = crate::services::app_logger::sole_running_tool(&server_name);
+                crate::services::app_logger::log_to_db_ctx(
+                    "info",
+                    &format!("[stderr] {}", shown),
+                    Some(&server_name),
+                    running_tool.as_deref(),
+                );
                 {
                     let mut tail = stderr_tail.lock().unwrap_or_else(|p| p.into_inner());
-                    tail.push_str(&line);
+                    tail.push_str(line);
                     tail.push('\n');
                     const CAP: usize = 32_768;
                     if tail.len() > CAP {
@@ -259,8 +269,8 @@ impl RmcpStdioTransport {
                         tail.drain(..start);
                     }
                 }
-                if is_pkg_mgr && super::stdio_transport::looks_like_download_progress(&line) {
-                    let pct = super::stdio_transport::parse_progress_pct(&line);
+                if is_pkg_mgr && super::stdio_transport::looks_like_download_progress(line) {
+                    let pct = super::stdio_transport::parse_progress_pct(line);
                     let now = std::time::Instant::now();
                     let time_ok = last_emit
                         .map(|t| now.duration_since(t) >= std::time::Duration::from_millis(300))
@@ -270,23 +280,70 @@ impl RmcpStdioTransport {
                     if pct_changed || (pct.is_none() && time_ok && msg_changed) {
                         last_emit = Some(now);
                         last_pct = pct;
-                        last_msg = line.clone();
+                        last_msg = line.to_string();
                         crate::mcp::progress::emit_install_progress(&crate::mcp::progress::ServerInstallProgress {
                             server: server_name.clone(),
                             phase: "downloading".to_string(),
                             progress: pct,
-                            message: Some(line.clone()),
+                            message: Some(line.to_string()),
                         });
                     }
                 }
-            }
+                },
+            )
+            .await;
             // Suppress the warn for an intentional kill (flag set before the
             // tree is killed) or a stale drain (a reconnect already bumped the
             // generation — the fresh process owns the diagnostics now).
             if !intentional.load(Ordering::SeqCst) && generation.load(Ordering::SeqCst) == my_gen {
-                app_logger::log_to_db("warn", &format!("[{}] child stderr closed (process exited?)", server_name));
+                crate::services::app_logger::log_to_db_ctx(
+                    "warn",
+                    &format!("[{}] child stderr closed (process exited?)", server_name),
+                    Some(&server_name),
+                    None,
+                );
             }
         });
+    }
+}
+
+/// 展示截断（纯函数）。参数名是 `max_bytes` 不是 `max_chars`——现实现判的是
+/// `line.len() > 2000`（字节数），本卡沿用该字节口径。禁 byte 硬切
+/// （`&line[..n]` 在非边界处 panic）——必须 `is_char_boundary` 推进。
+fn truncate_display(line: &str, max_bytes: usize) -> &str {
+    if line.len() <= max_bytes {
+        return line;
+    }
+    let mut end = max_bytes;
+    while !line.is_char_boundary(end) {
+        end += 1;
+    }
+    &line[..end]
+}
+
+/// 逐行读取 stderr：read_until(b'\n') 聚积原始字节，整行 from_utf8_lossy 解码。
+/// 非法 UTF-8 → U+FFFD 替换（不中断循环）；IO 错误 → 记日志退出（不 panic）。
+pub(crate) async fn drain_stderr_loop<R, F>(mut reader: R, mut on_line: F)
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+    F: FnMut(&str),
+{
+    use tokio::io::AsyncBufReadExt;
+    let mut buf: Vec<u8> = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf).await {
+            Ok(0) => break, // EOF
+            Ok(_) => {
+                let line = String::from_utf8_lossy(&buf);
+                let line = line.trim_end_matches('\n').trim_end_matches('\r');
+                on_line(line);
+            }
+            Err(e) => {
+                log::warn!("[stdio] stderr read error, drain stopped: {e}");
+                break;
+            }
+        }
     }
 }
 
@@ -456,7 +513,19 @@ impl McpTransport for RmcpStdioTransport {
             self.protocol_version = Some(info.protocol_version.to_string());
         }
 
-        self.service = Some(service);
+        // #1806: keep only the Peer + cancel token; the RunningService itself
+        // is consumed by a watcher task whose `waiting()` resolves when the
+        // child exits on its own (stdio EOF → transport closed) or the token
+        // is cancelled — either way the close notification fires.
+        let peer = service.peer().clone();
+        let cancel = service.cancellation_token();
+        let closed = self.closed_tx.clone();
+        tokio::spawn(async move {
+            let _reason = service.waiting().await;
+            let _ = closed.send(());
+        });
+        self.peer = Some(peer);
+        self.cancel_token = Some(cancel);
         self.connected
             .store(true, std::sync::atomic::Ordering::SeqCst);
         app_logger::log_to_db(
@@ -489,16 +558,12 @@ impl McpTransport for RmcpStdioTransport {
             );
             super::stdio_transport::kill_process_tree_async(pid).await;
         }
-        if let Some(service) = self.service.take() {
-            // Bounded cancel: a wedged worker must not stall disconnect
-            // forever (the process tree was already killed above).
-            if tokio::time::timeout(std::time::Duration::from_secs(5), service.cancel())
-                .await
-                .is_err()
-            {
-                log::warn!("[{}] rmcp service cancel timed out (5s)", self.server_name);
-            }
+        if let Some(token) = self.cancel_token.take() {
+            // Bounded-wait semantics moved to the watcher task's `waiting()`;
+            // cancel itself is synchronous (consumes the token).
+            token.cancel();
         }
+        self.peer = None;
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         *self.pid.lock().unwrap() = None;
         Ok(())
@@ -526,8 +591,8 @@ impl McpTransport for RmcpStdioTransport {
     }
 
     async fn list_tools(&self) -> Result<Vec<Tool>> {
-        let service = self
-            .service
+        let peer = self
+            .peer
             .as_ref()
             .ok_or_else(|| anyhow!("[{}] not connected", self.server_name))?;
         // Follow pagination cursors so servers using a small page size are not
@@ -544,7 +609,7 @@ impl McpTransport for RmcpStdioTransport {
             let params = cursor
                 .clone()
                 .map(|c| rmcp::model::PaginatedRequestParams::default().with_cursor(Some(c)));
-            let result = match service.peer().list_tools(params).await {
+            let result = match peer.list_tools(params).await {
                 Ok(r) => r,
                 Err(e) => {
                     self.mark_conn_loss(&e);
@@ -620,8 +685,8 @@ impl McpTransport for RmcpStdioTransport {
         arguments: Value,
         request_meta: Option<Value>,
     ) -> Result<ToolCallResult> {
-        let service = self
-            .service
+        let peer = self
+            .peer
             .as_ref()
             .ok_or_else(|| anyhow!("[{}] not connected", self.server_name))?;
         let mut params = CallToolRequestParams::new(name.to_string());
@@ -656,14 +721,138 @@ impl McpTransport for RmcpStdioTransport {
         // CallToolResponse::Task (service/client.rs UnexpectedResponse), but a
         // 2026 upstream MAY answer a plain tools/call with a task
         // (SEP-2663 server's choice) — poll it to terminal like HTTP does.
-        let response = service
-            .peer()
+        let response = peer
             .call_tool_once(params)
             .await
             .map_err(|e| {
                 self.mark_conn_loss(&e);
                 anyhow!("tools/call failed: {}", e)
             })?;
+        // 既有响应映射（#1669 抽取：与 HTTP 传输同款契约，逐字搬移）
+        self.map_call_response_once(response).await
+    }
+
+    /// #1669 (D7): drive the input_required fulfillment loop on top of the
+    /// existing call/poll pipeline (isolated legacy-downstream calls only).
+    async fn call_tool_with_input_fulfillment(
+        &self,
+        name: &str,
+        arguments: Value,
+        relay: crate::mcp::elicitation::ElicitationRelay,
+    ) -> Result<ToolCallResult> {
+        // 与既有 call_tool_with_meta 逐字同款构造
+        let mut params = CallToolRequestParams::new(name.to_string());
+        params.arguments = Some(arguments.as_object().cloned().unwrap_or_default());
+        let host = StdioFulfillmentHost { transport: self };
+        crate::mcp::input_fulfillment::drive_call_with_input_fulfillment(
+            &host,
+            params,
+            &relay,
+            &crate::mcp::input_fulfillment::FulfillmentLimits::default(),
+        )
+        .await
+        .map_err(|e| anyhow!("{e}"))
+    }
+
+    async fn read_resource(&self, uri: &str) -> Result<Vec<rmcp::model::ResourceContents>> {
+        let peer = self
+            .peer
+            .as_ref()
+            .ok_or_else(|| anyhow!("[{}] not connected", self.server_name))?;
+        let params = rmcp::model::ReadResourceRequestParams::new(uri);
+        let result = peer
+            .read_resource(params)
+            .await
+            .map_err(|e| {
+                self.mark_conn_loss(&e);
+                anyhow!("resources/read failed: {}", e)
+            })?;
+        Ok(result.contents)
+    }
+
+    async fn list_resources(&self) -> Result<Vec<rmcp::model::Resource>> {
+        let peer = self
+            .peer
+            .as_ref()
+            .ok_or_else(|| anyhow!("[{}] not connected", self.server_name))?;
+        let result = peer
+            .list_resources(None)
+            .await
+            .map_err(|e| anyhow!("resources/list failed: {}", e))?;
+        Ok(result.resources)
+    }
+
+    fn elicitation_slot(&self) -> Option<crate::mcp::elicitation::ElicitationSlot> {
+        Some(self.elicitation_slot.clone())
+    }
+
+    fn elicitation_notify_slot(&self) -> Option<crate::mcp::elicitation::ElicitNotifySlot> {
+        Some(self.elicitation_notify_slot.clone())
+    }
+
+    fn closed_notified(&self) -> Option<tokio::sync::watch::Receiver<()>> {
+        Some(self.closed_tx.subscribe())
+    }
+}
+/// #1669：把 input_fulfillment 的三个钩子接到既有调用/轮询上（不含任何轮询实现）。
+struct StdioFulfillmentHost<'a> {
+    transport: &'a RmcpStdioTransport,
+}
+
+#[async_trait::async_trait]
+impl crate::mcp::input_fulfillment::FulfillmentHost for StdioFulfillmentHost<'_> {
+    async fn call_with_existing_pipeline(
+        &self,
+        params: rmcp::model::CallToolRequestParams,
+    ) -> Result<ToolCallResult, String> {
+        let peer = self
+            .transport
+            .peer
+            .as_ref()
+            .ok_or_else(|| format!("[{}] not connected", self.transport.server_name))?;
+        let response = peer
+            .call_tool_once(params)
+            .await
+            .map_err(|e| {
+                self.transport.mark_conn_loss(&e);
+                e.to_string()
+            })?;
+        // 既有映射（含 Task → poll_task_to_terminal、InputRequired → raw_meta 上抛）
+        self.transport.map_call_response_once(response).await.map_err(|e| e.to_string())
+    }
+
+    async fn poll_existing_task(
+        &self,
+        task_id: &str,
+        poll_interval_ms: u64,
+    ) -> Result<ToolCallResult, String> {
+        self.transport
+            .poll_task_to_terminal(task_id.to_string(), poll_interval_ms)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn update_task(
+        &self,
+        params: rmcp::model::UpdateTaskParams,
+    ) -> Result<(), rmcp::ServiceError> {
+        let peer = self
+            .transport
+            .peer
+            .as_ref()
+            .ok_or(rmcp::ServiceError::TransportClosed)?;
+        peer.update_task(params).await
+    }
+}
+impl RmcpStdioTransport {
+    /// Map a single `call_tool_once` response to a `ToolCallResult`
+    /// (extracted verbatim from the former inline match in
+    /// `call_tool_with_meta`; mirrors the HTTP transport contract):
+    /// - `Task` -> poll to terminal via tasks/get
+    /// - `InputRequired` -> raw_meta carries resultType/inputRequests so the
+    ///   fulfillment layer / dispatcher can promote them
+    /// - `Complete` -> plain mapping
+    async fn map_call_response_once(&self, response: rmcp::model::CallToolResponse) -> Result<ToolCallResult> {
         match response {
             rmcp::model::CallToolResponse::Complete(r) => {
                 let structured_content = r.structured_content.clone().filter(|v| !v.is_null());
@@ -700,134 +889,113 @@ impl McpTransport for RmcpStdioTransport {
                 let poll_interval =
                     create.task.poll_interval_ms.unwrap_or(1000).clamp(200, 30_000);
                 let task_id = create.task.task_id.clone();
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
-                let mut transient_failures = 0u32;
-                loop {
-                    tokio::time::sleep(std::time::Duration::from_millis(poll_interval)).await;
-                    // Recheck deadline AFTER the sleep — a clamped 30s sleep
-                    // must not overshoot the deadline check.
-                    if std::time::Instant::now() > deadline {
-                        return Err(anyhow!("modern task '{}' poll timed out (10min)", task_id));
-                    }
-                    // Bounded tolerance for transient errors (review round 9).
-                    let snap = match service
-                        .peer()
-                        .get_task(rmcp::model::GetTaskParams::new(task_id.clone()))
-                        .await
-                    {
-                        Ok(s) => {
-                            transient_failures = 0;
-                            s
-                        }
-                        Err(e) => {
-                            transient_failures += 1;
-                            if transient_failures >= 3 {
-                                self.mark_conn_loss(&e);
-                                return Err(anyhow!("tasks/get failed: {}", e));
-                            }
-                            continue;
-                        }
-                    };
-                    match &snap.task.payload {
-                        rmcp::model::TaskPayload::Working => continue,
-                        rmcp::model::TaskPayload::InputRequired { input_requests } => {
-                            let mut raw = serde_json::to_value(&snap)
-                                .unwrap_or(Value::Object(Default::default()));
-                            if let Some(obj) = raw.as_object_mut() {
-                                obj.insert(
-                                    "io.modelcontextprotocol/inputRequests".to_string(),
-                                    serde_json::to_value(input_requests).unwrap_or_default(),
-                                );
-                                // Override GetTaskResult's flattened
-                                // resultType:"complete" so the bridge's MRTR
-                                // gate (resultType == "input_required") fires —
-                                // same as the direct-path InputRequired arm.
-                                obj.insert(
-                                    "io.modelcontextprotocol/resultType".to_string(),
-                                    Value::String("input_required".into()),
-                                );
-                            }
-                            return Ok(ToolCallResult {
-                                content: vec![serde_json::json!(
-                                    {"type":"text","text":"task requires input"}
-                                )],
-                                is_error: false,
-                                structured_content: None,
-                                raw_meta: Some(raw),
-                            });
-                        }
-                        rmcp::model::TaskPayload::Completed { result } => {
-                            let content = result
-                                .get("content")
-                                .and_then(|c| c.as_array())
-                                .cloned()
-                                .unwrap_or_default();
-                            let is_error = result
-                                .get("isError")
-                                .and_then(|v| v.as_bool())
-                                .unwrap_or(false);
-                            let structured_content = result
-                                .get("structuredContent")
-                                .cloned()
-                                .filter(|v| !v.is_null());
-                            let raw_meta = result.get("_meta").cloned().filter(|v| !v.is_null());
-                            return Ok(ToolCallResult { content, is_error, structured_content, raw_meta });
-                        }
-                        rmcp::model::TaskPayload::Failed { error } => {
-                            let msg = error
-                                .get("message")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("upstream task failed");
-                            return Err(anyhow!("modern task failed: {}", msg));
-                        }
-                        rmcp::model::TaskPayload::Cancelled => {
-                            return Err(anyhow!("modern task '{}' was cancelled", task_id));
-                        }
-                        _ => return Err(anyhow!("unknown task status")),
-                    }
-                }
+                self.poll_task_to_terminal(task_id, poll_interval).await
             }
             _ => Err(anyhow!("unexpected call_tool response")),
         }
     }
 
-    async fn read_resource(&self, uri: &str) -> Result<Vec<rmcp::model::ResourceContents>> {
-        let service = self
-            .service
+    /// Poll an existing task to a terminal state via `tasks/get`
+    /// (extracted verbatim from the former inline loop in
+    /// `call_tool_with_meta`: 10 min deadline, upstream pollInterval,
+    /// 3 transient-failure tolerance).
+    async fn poll_task_to_terminal(
+        &self,
+        task_id: String,
+        poll_interval_ms: u64,
+    ) -> Result<ToolCallResult> {
+        let peer = self
+            .peer
             .as_ref()
             .ok_or_else(|| anyhow!("[{}] not connected", self.server_name))?;
-        let params = rmcp::model::ReadResourceRequestParams::new(uri);
-        let result = service
-            .peer()
-            .read_resource(params)
-            .await
-            .map_err(|e| {
-                self.mark_conn_loss(&e);
-                anyhow!("resources/read failed: {}", e)
-            })?;
-        Ok(result.contents)
+        let poll_interval = poll_interval_ms.clamp(200, 30_000);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+        let mut transient_failures = 0u32;
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(poll_interval)).await;
+            // Recheck deadline AFTER the sleep — a clamped 30s sleep
+            // must not overshoot the deadline check.
+            if std::time::Instant::now() > deadline {
+                return Err(anyhow!("modern task '{}' poll timed out (10min)", task_id));
+            }
+            // Bounded tolerance for transient errors (review round 9).
+            let snap = match peer
+                .get_task(rmcp::model::GetTaskParams::new(task_id.clone()))
+                .await
+            {
+                Ok(s) => {
+                    transient_failures = 0;
+                    s
+                }
+                Err(e) => {
+                    transient_failures += 1;
+                    if transient_failures >= 3 {
+                        self.mark_conn_loss(&e);
+                        return Err(anyhow!("tasks/get failed: {}", e));
+                    }
+                    continue;
+                }
+            };
+            match &snap.task.payload {
+                rmcp::model::TaskPayload::Working => continue,
+                rmcp::model::TaskPayload::InputRequired { input_requests } => {
+                    let mut raw = serde_json::to_value(&snap)
+                        .unwrap_or(Value::Object(Default::default()));
+                    if let Some(obj) = raw.as_object_mut() {
+                        obj.insert(
+                            "io.modelcontextprotocol/inputRequests".to_string(),
+                            serde_json::to_value(input_requests).unwrap_or_default(),
+                        );
+                        // Override GetTaskResult's flattened
+                        // resultType:"complete" so the bridge's MRTR
+                        // gate (resultType == "input_required") fires —
+                        // same as the direct-path InputRequired arm.
+                        obj.insert(
+                            "io.modelcontextprotocol/resultType".to_string(),
+                            Value::String("input_required".into()),
+                        );
+                    }
+                    return Ok(ToolCallResult {
+                        content: vec![serde_json::json!(
+                            {"type":"text","text":"task requires input"}
+                        )],
+                        is_error: false,
+                        structured_content: None,
+                        raw_meta: Some(raw),
+                    });
+                }
+                rmcp::model::TaskPayload::Completed { result } => {
+                    let content = result
+                        .get("content")
+                        .and_then(|c| c.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                    let is_error = result
+                        .get("isError")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let structured_content = result
+                        .get("structuredContent")
+                        .cloned()
+                        .filter(|v| !v.is_null());
+                    let raw_meta = result.get("_meta").cloned().filter(|v| !v.is_null());
+                    return Ok(ToolCallResult { content, is_error, structured_content, raw_meta });
+                }
+                rmcp::model::TaskPayload::Failed { error } => {
+                    let msg = error
+                        .get("message")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("upstream task failed");
+                    return Err(anyhow!("modern task failed: {}", msg));
+                }
+                rmcp::model::TaskPayload::Cancelled => {
+                    return Err(anyhow!("modern task '{}' was cancelled", task_id));
+                }
+                _ => return Err(anyhow!("unknown task status")),
+            }
+        }
     }
 
-    async fn list_resources(&self) -> Result<Vec<rmcp::model::Resource>> {
-        let service = self
-            .service
-            .as_ref()
-            .ok_or_else(|| anyhow!("[{}] not connected", self.server_name))?;
-        let result = service
-            .peer()
-            .list_resources(None)
-            .await
-            .map_err(|e| anyhow!("resources/list failed: {}", e))?;
-        Ok(result.resources)
-    }
-
-    fn elicitation_slot(&self) -> Option<crate::mcp::elicitation::ElicitationSlot> {
-        Some(self.elicitation_slot.clone())
-    }
-
-    fn elicitation_notify_slot(&self) -> Option<crate::mcp::elicitation::ElicitNotifySlot> {
-        Some(self.elicitation_notify_slot.clone())
-    }
 }
 
 impl RmcpStdioTransport {
@@ -915,5 +1083,47 @@ mod tests {
         set_connected(&t);
         t.mark_conn_loss(&rmcp::ServiceError::Timeout { timeout: Duration::from_secs(60) });
         assert!(is_connected(&t));
+    }
+    // ── T3.4 stderr drain 坏行不中断 ──
+    async fn collect_lines(input: &[&[u8]]) -> Vec<String> {
+        let data: Vec<u8> = input.iter().copied().flatten().copied().collect();
+        let reader = tokio::io::BufReader::new(std::io::Cursor::new(data));
+        let mut got: Vec<String> = Vec::new();
+        drain_stderr_loop(reader, |line| got.push(line.to_string())).await;
+        got
+    }
+
+    #[tokio::test]
+    async fn drain_stderr_loop_bad_utf8_line_does_not_break() {
+        let got = collect_lines(&[b"ok-1\n", b"bad-\xFF\xFE line\n", b"ok-2\n"]).await;
+        assert_eq!(got.len(), 3, "all three lines must be delivered: {got:?}");
+        assert_eq!(got[0], "ok-1");
+        assert!(got[1].contains('\u{FFFD}'), "invalid bytes must become U+FFFD: {:?}", got[1]);
+        assert!(got[1].contains("bad-") && got[1].contains(" line"));
+        assert_eq!(got[2], "ok-2");
+    }
+
+    #[tokio::test]
+    async fn drain_stderr_loop_final_line_without_newline_is_processed() {
+        let got = collect_lines(&[b"tail-no-newline"]).await;
+        assert_eq!(got, vec!["tail-no-newline".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn drain_stderr_loop_empty_input_zero_callbacks() {
+        let got = collect_lines(&[b""]).await;
+        assert!(got.is_empty());
+    }
+
+    #[test]
+    fn truncate_display_is_byte_capped_and_boundary_safe() {
+        assert_eq!(truncate_display("short", 2000), "short");
+        let ascii = "a".repeat(3000);
+        assert_eq!(truncate_display(&ascii, 2000).len(), 2000);
+        // 多字节边界安全：2000 落在中文字符中间时推进到边界，不 panic。
+        let cjk = "中".repeat(1500); // 3 bytes each
+        let cut = truncate_display(&cjk, 2000);
+        assert!(cut.len() >= 2000 && cut.len() < 2003);
+        assert!(cut.chars().all(|c| c == '中'));
     }
 }

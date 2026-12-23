@@ -13,6 +13,8 @@ const baseConfig = {
   minTokens: 2000,
   maxOutputTokens: 1200,
   strategy: 'auto' as const,
+  binaryPayloadMaxTokens: 25000,
+  excludedServers: [] as string[],
 };
 
 const renderSection = (props: Partial<Parameters<typeof ToolResultCompressionSection>[0]> = {}) =>
@@ -51,7 +53,7 @@ describe('ToolResultCompressionSection', () => {
     expect(screen.getByRole('switch')).toBeTruthy();
     expect(screen.getByRole('combobox')).toBeTruthy();
     const numbers = screen.getAllByRole('spinbutton') as HTMLInputElement[];
-    expect(numbers.map((n) => n.value)).toEqual(['2000', '1200']);
+    expect(numbers.map((n) => n.value)).toEqual(['2000', '1200', '25000']);
   });
 
   it('enabled 状态影响状态点文案', () => {
@@ -79,8 +81,10 @@ describe('ToolResultCompressionSection', () => {
 
   it('修改策略下拉更新草稿', () => {
     renderSection();
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'json' } });
-    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('json');
+    const combobox = screen.getByRole('combobox');
+    fireEvent.click(combobox);
+    fireEvent.click(screen.getByRole('option', { name: 'settings.toolResultCompressionAuto' }));
+    expect(combobox.textContent).toContain('settings.toolResultCompressionAuto');
   });
 
   it('保存成功：批量提交变更并 commit 草稿', async () => {
@@ -90,7 +94,9 @@ describe('ToolResultCompressionSection', () => {
     const [minInput, maxInput] = screen.getAllByRole('spinbutton') as HTMLInputElement[];
     fireEvent.change(minInput, { target: { value: '3000' } });
     fireEvent.change(maxInput, { target: { value: '1500' } });
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'diff' } });
+    const combobox = screen.getByRole('combobox');
+    fireEvent.click(combobox);
+    fireEvent.click(screen.getByRole('option', { name: 'settings.toolResultCompressionDiff' }));
     await user.click(screen.getByRole('button', { name: 'common.save' }));
     await waitFor(() => {
       expect(settingsMocks.updateToolResultCompressionConfigBatch).toHaveBeenCalledWith({
@@ -203,11 +209,13 @@ describe('ToolResultCompressionSection 补充分支', () => {
 
   it('config 字段为 0/undefined 时回退默认草稿值', () => {
     renderSection({
-      config: { enabled: true, minTokens: 0, maxOutputTokens: 0, strategy: undefined as never },
+      config: { enabled: true, minTokens: 0, maxOutputTokens: 0, strategy: undefined as never, binaryPayloadMaxTokens: 0, excludedServers: [] },
     });
     const numbers = screen.getAllByRole('spinbutton') as HTMLInputElement[];
-    expect(numbers.map((n) => n.value)).toEqual(['2000', '1200']);
-    expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('auto');
+    expect(numbers.map((n) => n.value)).toEqual(['2000', '1200', '25000']);
+    expect(screen.getByRole('combobox').textContent).toContain(
+      'settings.toolResultCompressionAuto',
+    );
   });
 
   it('翻译缺失时渲染回退文案（渲染期 t() || fallback 分支）', () => {

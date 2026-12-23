@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Select } from '@/components/ui/Select';
 import { Group, GroupFormData, Server, IGroupServerConfig, Skill } from '@/types';
 import { useGroupData } from '@/hooks/useGroupData';
 import { useServerData } from '@/hooks/useServerData';
@@ -299,21 +300,22 @@ const EditGroupForm = ({ group, onEdit, onCancel }: EditGroupFormProps) => {
                 >
                   {t('server.visibility')}
                 </label>
-                <select
+                <Select
                   id="group-visibility"
                   value={formData.visibility ?? 'private'}
-                  onChange={(e) =>
+                  onChange={(nextValue) =>
                     setFormData((prev) => ({
                       ...prev,
-                      visibility: e.target.value as 'private' | 'group' | 'public',
+                      visibility: nextValue as 'private' | 'group' | 'public',
                     }))
                   }
-                  className="w-full border border-[var(--hub-line)] bg-[var(--hub-surface)] rounded-md px-3 py-2 text-[var(--hub-ink)] focus:outline-none focus:border-[var(--hub-ink-2)]"
-                >
-                  <option value="private">{t('server.visibilityPrivate')}</option>
-                  <option value="group">{t('server.visibilityGroup')}</option>
-                  <option value="public">{t('server.visibilityPublic')}</option>
-                </select>
+                  className="w-full"
+                  options={[
+                    { value: 'private', label: t('server.visibilityPrivate') },
+                    { value: 'group', label: t('server.visibilityGroup') },
+                    { value: 'public', label: t('server.visibilityPublic') },
+                  ]}
+                />
                 <p className="mt-1 text-xs text-[var(--hub-ink-3)]">{t('server.visibilityHint')}</p>
               </div>
 

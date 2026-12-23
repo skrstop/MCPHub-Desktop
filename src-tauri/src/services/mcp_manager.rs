@@ -137,7 +137,8 @@ pub async fn start_all(app: &AppHandle) -> Result<()> {
         }
     });
 
-    // Origin #1385: disconnected REMOTE (sse/streamable-http) servers ALWAYS
+    // Origin #1385 + #1764: disconnected REMOTE (sse/streamable-http) and
+    // always-on stdio servers ALWAYS
     // auto-reconnect in the background with exponential backoff + equal
     // jitter — independent of enableSessionRebuild (which above keeps
     // governing stdio/openapi rebuilds only).
@@ -166,7 +167,11 @@ pub async fn start_all(app: &AppHandle) -> Result<()> {
             // recording a failure, and sweeps entries for servers that left
             // the pool (deleted/disabled) unless an attempt is in flight.
             let remote_disconnected = pool::disconnected_remote_servers().await;
-            for name in &remote_disconnected {
+            // #1764 parity: always-on stdio servers that lost an established
+            // connection join the same recovery schedule (startup failures —
+            // never-connected — are excluded by the seed filter).
+            let stdio_disconnected = pool::disconnected_always_on_stdio_servers().await;
+            for name in remote_disconnected.iter().chain(stdio_disconnected.iter()) {
                 recovery::ensure_scheduled(name).await;
                 recovery::reschedule_stalled(name).await;
             }
@@ -174,7 +179,12 @@ pub async fn start_all(app: &AppHandle) -> Result<()> {
             // cancellation) — otherwise the entry stays `attempting` forever
             // and that server never auto-reconnects again.
             recovery::reclaim_stalled().await;
-            recovery::sweep(&remote_disconnected).await;
+            let all_recoverable: Vec<String> = remote_disconnected
+                .iter()
+                .chain(stdio_disconnected.iter())
+                .cloned()
+                .collect();
+            recovery::sweep(&all_recoverable).await;
             let due = recovery::take_due().await;
             for name in due {
                 tokio::spawn(async move {
@@ -190,7 +200,10 @@ pub async fn start_all(app: &AppHandle) -> Result<()> {
                     };
                     if !cfg.enabled
                         || cfg.start_on_demand.unwrap_or(false)
-                        || !matches!(cfg.server_type, ServerType::Sse | ServerType::StreamableHttp)
+                        || !matches!(
+                            cfg.server_type,
+                            ServerType::Sse | ServerType::StreamableHttp | ServerType::Stdio
+                        )
                     {
                         recovery::clear(&name).await;
                         return;

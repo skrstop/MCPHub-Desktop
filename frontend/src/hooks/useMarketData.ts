@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MarketServer, ApiResponse, ServerConfig } from '@/types';
+import { getMarketInstallConfig } from '../utils/marketInstallation';
 import { apiGet, apiPost } from '../utils/fetchInterceptor';
 import {
   getInitialMarketPerPage,
@@ -284,18 +285,11 @@ export const useMarketData = (externalServersPerPage?: number) => {
   const installServer = useCallback(
     async (server: MarketServer, customConfig: ServerConfig) => {
       try {
-        const installType = server.installations?.npm
-          ? 'npm'
-          : Object.keys(server.installations || {}).length > 0
-            ? Object.keys(server.installations)[0]
-            : null;
-
-        if (!installType || !server.installations?.[installType]) {
+        const installation = getMarketInstallConfig(server.installations);
+        if (!installation) {
           setError(t('market.noInstallationMethod'));
           return false;
         }
-
-        const installation = server.installations[installType];
 
         // Prepare server configuration, merging with customConfig
         const serverConfig = {

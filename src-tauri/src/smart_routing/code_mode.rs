@@ -25,6 +25,108 @@ use super::meta::GroupToolGate;
 /// Wall-clock cap for a single inner bridge call (upstream tool hang guard).
 const BRIDGE_CALL_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// 从运行预算中预留的余量（上游 TOOL_CALL_DEADLINE_RESERVE_MS parity）。
+const TOOL_CALL_DEADLINE_RESERVE_MS: u64 = 100;
+/// 无显式 timeoutMs 时的默认请求上限（沿用既有 BRIDGE_CALL_TIMEOUT 语义）。
+const BRIDGE_CALL_TIMEOUT_MS: u64 = 120_000;
+
+/// 计算单次 tools.call 的生效 deadline（纯函数）。
+/// 公式：remaining = run_budget_ms − (now − run_started_at)
+///       call_deadline = remaining − TOOL_CALL_DEADLINE_RESERVE_MS
+///       effective = min(requested.unwrap_or(BRIDGE_CALL_TIMEOUT_MS), call_deadline)
+/// effective == 0（预算耗尽）→ None（调用方抛 tool_timeout「未发起调用」）。
+pub fn compute_call_deadline(
+    requested_ms: Option<u64>,
+    run_started_at: Instant,
+    run_budget_ms: u64,
+    now: Instant,
+) -> Option<Duration> {
+    let elapsed = now.duration_since(run_started_at).as_millis() as u64;
+    let remaining = run_budget_ms.saturating_sub(elapsed);
+    let call_deadline = remaining.saturating_sub(TOOL_CALL_DEADLINE_RESERVE_MS);
+    let effective = requested_ms.unwrap_or(BRIDGE_CALL_TIMEOUT_MS).min(call_deadline);
+    if effective == 0 {
+        None
+    } else {
+        Some(Duration::from_millis(effective))
+    }
+}
+
+/// #1865：JSON 形态的 options 解析（与 JsValue 版同语义）。
+fn parse_tool_call_timeout_ms_value(opts: &Value) -> Result<Option<u64>, String> {
+    const MSG: &str = "tools.call option timeoutMs must be a positive number of milliseconds";
+    match opts.get("timeoutMs") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => {
+            let ms = v.as_f64().ok_or(MSG.to_string())?;
+            if !ms.is_finite() || ms <= 0.0 {
+                return Err(MSG.to_string());
+            }
+            Ok(Some(ms.floor() as u64))
+        }
+    }
+}
+
+/// #1867：describe 共享解析——resolve + pin 门（与 bridge_call 同源），
+/// 返回 { name, description, inputSchema, annotations? }；不执行、不计预算。
+async fn bridge_describe(
+    shared: &Arc<Shared>,
+    tool_name: String,
+) -> Result<Value, CodeModeError> {
+    let started = Instant::now();
+    let summary = |ok: bool, error: Option<String>| CodeModeToolCallSummary {
+        name: format!("tools.describe:{tool_name}"),
+        ok,
+        duration_ms: started.elapsed().as_millis() as u64,
+        error,
+    };
+    let Some((server, orig)) =
+        super::meta::resolve_tool(&tool_name, shared.req.allowed.as_deref()).await
+    else {
+        let e = format!("Tool not available: {tool_name}");
+        shared
+            .tool_calls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(summary(false, Some(e.clone())));
+        return Err(CodeModeError::new(CodeModeErrorKind::UnknownTool, e));
+    };
+    if !pin_gate_allows(&shared.req.pinned_set, &server, &orig) {
+        let e = format!("Tool '{tool_name}' is not a pinned tool of this $smart scope");
+        shared
+            .tool_calls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(summary(false, Some(e.clone())));
+        return Err(CodeModeError::new(CodeModeErrorKind::BridgeError, e));
+    }
+    let listed = crate::mcp::pool::list_tools_for(&server).await.ok();
+    let tool = listed.as_ref().and_then(|ts| ts.iter().find(|t| t.name == orig));
+    let Some(tool) = tool else {
+        let e = format!("Tool not available: {tool_name}");
+        shared
+            .tool_calls
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(summary(false, Some(e.clone())));
+        return Err(CodeModeError::new(CodeModeErrorKind::UnknownTool, e));
+    };
+    let mut out = json!({
+        "name": tool_name,
+        "description": tool.description,
+        "inputSchema": tool.input_schema,
+    });
+    if let Some(ann) = &tool.annotations {
+        out["annotations"] = json!(ann);
+    }
+    shared
+        .tool_calls
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .push(summary(true, None));
+    Ok(out)
+}
+
 pub const CODE_MODE_TOOL_NAMES: [&str; 2] = ["smart_code_execute", "smart_code_execute_read"];
 
 pub fn is_code_mode_tool(name: &str) -> bool {
@@ -76,6 +178,8 @@ pub struct CodeModeSettings {
     pub cpu_timeout_ms: u32,
     pub memory_limit_mb: u32,
     pub max_tool_calls: u32,
+    /// #1864：tools.search 独立预算（与 tools.call 分开计数）。
+    pub max_search_calls: u32,
     pub max_source_bytes: u32,
     pub max_log_bytes: u32,
     pub max_tool_result_bytes: u32,
@@ -88,25 +192,27 @@ impl Default for CodeModeSettings {
         Self {
             enabled: false,
             read_only_variant_enabled: true,
-            timeout_ms: 30_000,
+            timeout_ms: 55_000,
             cpu_timeout_ms: 5_000,
             memory_limit_mb: 32,
-            max_tool_calls: 20,
+            max_tool_calls: 50,
+            max_search_calls: 10,
             max_source_bytes: 32_768,
             max_log_bytes: 16_384,
             max_tool_result_bytes: 524_288,
             max_output_bytes: 65_536,
-            max_concurrent_runs: 4,
+            max_concurrent_runs: 8,
         }
     }
 }
 
 /// (field, min, max) bounds — origin CODE_MODE_LIMIT_BOUNDS.
-const BOUNDS: [(&str, u32, u32); 9] = [
-    ("timeoutMs", 500, 120_000),
+const BOUNDS: [(&str, u32, u32); 10] = [
+    ("timeoutMs", 500, 300_000),
     ("cpuTimeoutMs", 100, 30_000),
     ("memoryLimitMb", 4, 256),
     ("maxToolCalls", 1, 100),
+    ("maxSearchCalls", 1, 100),
     ("maxSourceBytes", 256, 262_144),
     ("maxLogBytes", 256, 131_072),
     ("maxToolResultBytes", 4_096, 4_194_304),
@@ -118,10 +224,11 @@ impl CodeModeSettings {
     /// Read-time clamp (models.rs clamp pattern): a hand-edited config can
     /// never push a limit outside its bounds.
     pub fn normalized(mut self) -> Self {
-        self.timeout_ms = self.timeout_ms.clamp(500, 120_000);
+        self.timeout_ms = self.timeout_ms.clamp(500, 300_000);
         self.cpu_timeout_ms = self.cpu_timeout_ms.clamp(100, 30_000);
         self.memory_limit_mb = self.memory_limit_mb.clamp(4, 256);
         self.max_tool_calls = self.max_tool_calls.clamp(1, 100);
+        self.max_search_calls = self.max_search_calls.clamp(1, 100);
         self.max_source_bytes = self.max_source_bytes.clamp(256, 262_144);
         self.max_log_bytes = self.max_log_bytes.clamp(256, 131_072);
         self.max_tool_result_bytes = self.max_tool_result_bytes.clamp(4_096, 4_194_304);
@@ -162,6 +269,9 @@ pub enum CodeModeErrorKind {
     OutputTooLarge,
     GuestError,
     BridgeError,
+    ToolTimeout,
+    /// #1867：tools.describe 对作用域外工具（上游 "unknown_tool"）。
+    UnknownTool,
 }
 
 impl CodeModeErrorKind {
@@ -178,7 +288,33 @@ impl CodeModeErrorKind {
             Self::OutputTooLarge => "output_too_large",
             Self::GuestError => "guest_error",
             Self::BridgeError => "bridge_error",
+            Self::ToolTimeout => "tool_timeout",
+            Self::UnknownTool => "unknown_tool",
         }
+    }
+
+    /// 由文档化 kind 字符串反查（as_str 逆表；加 kind = enum 加变体 + 两表加行）。
+    pub fn from_kind_str(s: &str) -> Option<Self> {
+        Self::all_kinds()
+            .into_iter()
+            .find(|k| k.as_str() == s)
+    }
+
+    fn all_kinds() -> [Self; 12] {
+        [
+            Self::Disabled,
+            Self::ConcurrencyLimit,
+            Self::SourceTooLarge,
+            Self::Timeout,
+            Self::CpuTimeout,
+            Self::Memory,
+            Self::ToolCallLimit,
+            Self::ToolResultTooLarge,
+            Self::OutputTooLarge,
+            Self::GuestError,
+            Self::BridgeError,
+            Self::ToolTimeout,
+        ]
     }
 }
 
@@ -186,11 +322,18 @@ impl CodeModeErrorKind {
 pub struct CodeModeError {
     pub kind: CodeModeErrorKind,
     pub message: String,
+    /// #1863：tools.checkpoint 保存的部分结果——run 失败（含超时）时随错误带出。
+    pub partial: Option<Value>,
 }
 
 impl CodeModeError {
     pub fn new(kind: CodeModeErrorKind, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into() }
+        Self { kind, message: message.into(), partial: None }
+    }
+
+    pub fn with_partial(mut self, partial: Option<Value>) -> Self {
+        self.partial = partial;
+        self
     }
 }
 
@@ -306,12 +449,18 @@ struct Shared {
     truncated_logs: Mutex<bool>,
     tool_calls: Mutex<Vec<CodeModeToolCallSummary>>,
     tool_call_count: Mutex<usize>,
+    /// #1864：tools.search 独立计数。
+    search_call_count: Mutex<usize>,
+    /// #1863：tools.checkpoint 最新一次保存的部分结果。
+    checkpoint: Mutex<Option<Value>>,
     cpu: Mutex<CpuTracker>,
     /// R34: set when the wall-clock timeout fires. `spawn_blocking` tasks
     /// cannot be aborted, so without this the sandbox keeps issuing REAL
     /// upstream tool calls (including writes) after the caller already saw
     /// Timeout. `bridge_entry` refuses further dispatches once set.
     cancelled: std::sync::atomic::AtomicBool,
+    /// Per-call deadline 基准（#1613）：run_code 构造时记录。
+    run_started_at: Instant,
 }
 
 impl Shared {
@@ -440,11 +589,38 @@ fn pin_gate_allows(
     pinned_set.contains(&(server.to_string(), tool.to_string()))
 }
 
+/// #1720: tools.search options 解析——仅接受 tags/servers 两键，未知键拒绝
+/// （沙箱内静默忽略会让 guest 以为过滤生效）。
+fn parse_search_options(options: Option<&serde_json::Value>) -> Result<super::meta::SearchFilters, CodeModeError> {
+    let Some(root) = options else {
+        return Ok(super::meta::SearchFilters::default());
+    };
+    let Some(obj) = root.as_object() else {
+        return Err(CodeModeError::new(
+            CodeModeErrorKind::BridgeError,
+            "options must be an object with optional tags/servers arrays".to_string(),
+        ));
+    };
+    for key in obj.keys() {
+        if key != "tags" && key != "servers" {
+            return Err(CodeModeError::new(
+                CodeModeErrorKind::BridgeError,
+                format!("Unknown search option: {key}"),
+            ));
+        }
+    }
+    // tags/servers 校验复用 meta::search_filters_from_args 同源语义（字符串数组）。
+    super::meta::search_filters_from_args(root)
+        .map_err(|msg| CodeModeError::new(CodeModeErrorKind::BridgeError, msg))
+}
+
 async fn bridge_search(
     shared: &Arc<Shared>,
     query: String,
     limit: Value,
+    options: Option<serde_json::Value>,
 ) -> Result<Value, CodeModeError> {
+    let filters = parse_search_options(options.as_ref())?;
     let started = Instant::now();
     // Pin parity for inner searches (list/call symmetry): on a scope with
     // pins, search results must be filtered to the pinned set — otherwise
@@ -462,6 +638,7 @@ async fn bridge_search(
         pinned_ref,
         shared.req.policy.as_deref(),
         &shared.req.aliases,
+        &filters,
     )
     .await;
     let ok = res.is_ok();
@@ -473,6 +650,16 @@ async fn bridge_search(
         error,
     });
     res.map_err(|e| CodeModeError::new(CodeModeErrorKind::BridgeError, e))
+}
+
+/// 只读拒发文案（纯函数：无 IO / 无 AppHandle / 无池依赖，可单测）。
+/// metadata_missing=true → 元数据拿不到（fail-closed）；false → 元数据在但非只读。
+pub(crate) fn read_only_refusal_message(tool_name: &str, metadata_missing: bool) -> String {
+    if metadata_missing {
+        format!("Tool '{tool_name}' metadata is unavailable, so smart_code_execute_read cannot verify it is read-only")
+    } else {
+        format!("Tool '{tool_name}' is not read-only and cannot be called via smart_code_execute_read")
+    }
 }
 
 async fn bridge_call(
@@ -503,18 +690,16 @@ async fn bridge_call(
         return Err(CodeModeError::new(CodeModeErrorKind::BridgeError, e));
     }
     if shared.read_only {
-        let annotations = crate::mcp::pool::list_tools_for(&server)
-            .await
-            .ok()
-            .and_then(|ts| {
-                ts.iter()
-                    .find(|t| t.name == orig)
-                    .and_then(|t| t.annotations.clone())
-            });
+        let listed = crate::mcp::pool::list_tools_for(&server).await.ok();
+        let annotations = listed.as_ref().and_then(|ts| {
+            ts.iter()
+                .find(|t| t.name == orig)
+                .and_then(|t| t.annotations.clone())
+        });
+        // 元数据拿不到（池出错或列表里没有该工具）→ fail-closed，文案区分。
+        let metadata_missing = annotations.is_none();
         if !is_tool_read_only(annotations.as_ref()) {
-            let e = format!(
-                "Tool '{tool_name}' is not read-only and cannot be called via smart_code_execute_read"
-            );
+            let e = read_only_refusal_message(&tool_name, metadata_missing);
             shared.tool_calls.lock().unwrap_or_else(|p| p.into_inner()).push(summary(false, Some(e.clone())));
             return Err(CodeModeError::new(CodeModeErrorKind::BridgeError, e));
         }
@@ -590,8 +775,11 @@ pub async fn run_code(
         truncated_logs: Mutex::new(false),
         tool_calls: Mutex::new(Vec::new()),
         tool_call_count: Mutex::new(0),
+        search_call_count: Mutex::new(0),
+        checkpoint: Mutex::new(None),
         cpu: Mutex::new(CpuTracker::default()),
         cancelled: std::sync::atomic::AtomicBool::new(false),
+        run_started_at: Instant::now(),
     });
 
     let source = source.to_string();
@@ -635,6 +823,11 @@ pub async fn run_code(
         logs,
         truncated_logs,
         tool_calls,
+    })
+    .map_err(|e| {
+        // #1863：run 级失败（含超时）带出 checkpoint 部分结果。
+        let partial = shared.checkpoint.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        e.with_partial(partial)
     })
 }
 
@@ -735,8 +928,10 @@ fn guest_error_from_js(ctx: &Ctx<'_>, e: rquickjs::Error, shared: &Shared) -> Co
                 {
                     CodeModeError::new(CodeModeErrorKind::CpuTimeout, "CPU budget exceeded")
                 }
-                Some((name, msg)) => {
-                    CodeModeError::new(CodeModeErrorKind::GuestError, format!("{name}: {msg}"))
+                Some((name, msg)) => match CodeModeErrorKind::from_kind_str(&name) {
+                    // 已知 kind 保真，不坍缩为 GuestError（#1613）。
+                    Some(kind) => CodeModeError::new(kind, msg),
+                    None => CodeModeError::new(CodeModeErrorKind::GuestError, format!("{name}: {msg}")),
                 }
                 None => CodeModeError::new(CodeModeErrorKind::GuestError, "unknown guest error"),
             }
@@ -817,6 +1012,43 @@ fn install_globals<'js>(ctx: &Ctx<'js>, shared: &Arc<Shared>) -> rquickjs::Resul
             },
         )?,
     )?;
+    // #1867：tools.describe——与 tools.call 同一解析/授权路径（scope/pin/read-only
+    // 元数据），但只读元数据、不执行、不计入调用预算。
+    let shared_describe = shared.clone();
+    tools.set(
+        "describe",
+        Function::new(
+            ctx.clone(),
+            move |ctx: Ctx<'js>, args: Rest<JsValue<'js>>| -> rquickjs::Result<JsValue<'js>> {
+                describe_entry(&ctx, &shared_describe, &args)
+            },
+        )?,
+    )?;
+    // #1864：tools.budget()——只读预算快照，不消耗任一计数。
+    let shared_budget = shared.clone();
+    tools.set(
+        "budget",
+        Function::new(
+            ctx.clone(),
+            move |ctx: Ctx<'js>| -> rquickjs::Result<JsValue<'js>> {
+                budget_snapshot(&shared_budget)
+                    .map_err(|e| throw_code_mode_error(&ctx, &e))
+                    .and_then(|v| json_to_js(&ctx, &v))
+            },
+        )?,
+    )?;
+    // #1863：tools.checkpoint(value)——同步保存部分结果（仅保留最新）；
+    // 超输出上限抛可捕获的 output_too_large，保留先前 checkpoint。
+    let shared_checkpoint = shared.clone();
+    tools.set(
+        "checkpoint",
+        Function::new(
+            ctx.clone(),
+            move |ctx: Ctx<'js>, args: Rest<JsValue<'js>>| -> rquickjs::Result<JsValue<'js>> {
+                checkpoint_entry(&ctx, &shared_checkpoint, &args)
+            },
+        )?,
+    )?;
     globals.set("tools", tools)?;
 
     // Freeze both namespaces (origin parity: guests must not rebind them).
@@ -848,7 +1080,23 @@ fn bridge_entry<'js>(
         ));
     }
 
-    {
+    // #1864：搜索与调用分开计数——找工具的搜索不吃实际调用的预算。
+    if is_search {
+        let mut count = shared
+            .search_call_count
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        *count += 1;
+        if *count > shared.settings.max_search_calls as usize {
+            return Err(throw_code_mode_error(
+                ctx,
+                &CodeModeError::new(
+                    CodeModeErrorKind::ToolCallLimit,
+                    format!("maxSearchCalls ({}) exceeded", shared.settings.max_search_calls),
+                ),
+            ));
+        }
+    } else {
         let mut count = shared.tool_call_count.lock().unwrap_or_else(|p| p.into_inner());
         *count += 1;
         if *count > shared.settings.max_tool_calls as usize {
@@ -864,8 +1112,13 @@ fn bridge_entry<'js>(
 
     // Convert args to JSON while the Ctx is available.
     enum Dispatch {
-        Search(String, Value),
-        Call(String, Value),
+        Search(String, Value, Option<serde_json::Value>),
+        Call {
+            tool_name: String,
+            args: Value,
+            timeout_ms: Option<u64>,
+            throw_on_error: bool,
+        },
     }
     let dispatch = if is_search {
         let query = args
@@ -889,7 +1142,17 @@ fn bridge_entry<'js>(
             })?,
             _ => json!(10),
         };
-        Dispatch::Search(query, limit)
+        // #1720: 第三参 options { tags, servers }（未知键在 parse_search_options 拒绝）
+        let options = match args.get(2) {
+            Some(v) if !v.is_undefined() => Some(js_to_json(ctx, v).map_err(|e| {
+                throw_code_mode_error(
+                    ctx,
+                    &CodeModeError::new(CodeModeErrorKind::BridgeError, format!("bad options: {e}")),
+                )
+            })?),
+            _ => None,
+        };
+        Dispatch::Search(query, limit, options)
     } else {
         let tool_name = args
             .first()
@@ -926,7 +1189,36 @@ fn bridge_entry<'js>(
             })?,
             _ => json!({}),
         };
-        Dispatch::Call(tool_name, json_args)
+        // #1865：第三参 { timeoutMs?, throwOnError? }——throwOnError=false 时
+        // 失败解析为 { ok:false, error:{kind,message} } 而非 reject。
+        let (timeout_ms, throw_on_error) = match args.get(2) {
+            Some(v) if !v.is_undefined() => {
+                let opts = js_to_json(ctx, v).map_err(|e| {
+                    throw_code_mode_error(
+                        ctx,
+                        &CodeModeError::new(CodeModeErrorKind::BridgeError, format!("bad options: {e}")),
+                    )
+                })?;
+                let timeout_ms = parse_tool_call_timeout_ms_value(&opts).map_err(|msg| {
+                    throw_code_mode_error(
+                        ctx,
+                        &CodeModeError::new(CodeModeErrorKind::BridgeError, msg),
+                    )
+                })?;
+                let throw_on_error = opts
+                    .get("throwOnError")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                (timeout_ms, throw_on_error)
+            }
+            _ => (None, true),
+        };
+        Dispatch::Call {
+            tool_name,
+            args: json_args,
+            timeout_ms,
+            throw_on_error,
+        }
     };
 
     let handle = tokio::runtime::Handle::try_current().map_err(|_| {
@@ -938,32 +1230,205 @@ fn bridge_entry<'js>(
             ),
         )
     })?;
+    // #1865：throwOnError 在 dispatch 被 move 前取出。
+    let throw_on_error = match &dispatch {
+        Dispatch::Call { throw_on_error, .. } => *throw_on_error,
+        _ => true,
+    };
 
     let shared_task = shared.clone();
-    let bridged = async move {
+    // Per-call wall-clock cap (#1613): Search keeps the 120s outer cap with
+    // the `Timeout` kind; Call gets its own deadline (per-call timeoutMs
+    // clamped by the remaining run budget) with the `tool_timeout` kind. An
+    // already-dispatched upstream request is not cancelled — its result is
+    // simply dropped when the deadline fires.
+    let outcome = handle.block_on(async {
         match dispatch {
-            Dispatch::Search(q, l) => bridge_search(&shared_task, q, l).await,
-            Dispatch::Call(t, a) => bridge_call(&shared_task, t, a).await,
-        }
-    };
-    // Per-call wall-clock cap (mirrors timeout_tool_call's role on the other
-    // execution paths): a hung upstream must not pin the sandbox thread.
-    let outcome = handle
-        .block_on(async {
-            match tokio::time::timeout(BRIDGE_CALL_TIMEOUT, bridged).await {
-                Ok(inner) => inner,
-                Err(_) => Err(CodeModeError::new(
-                    CodeModeErrorKind::Timeout,
-                    format!("bridge call timed out after {}s", BRIDGE_CALL_TIMEOUT.as_secs()),
-                )),
+            Dispatch::Search(q, l, o) => {
+                // Search 无 per-call 语义：沿用既有 120s 外层帽与 Timeout kind。
+                match tokio::time::timeout(BRIDGE_CALL_TIMEOUT, bridge_search(&shared_task, q, l, o))
+                    .await
+                {
+                    Ok(inner) => inner,
+                    Err(_) => Err(CodeModeError::new(
+                        CodeModeErrorKind::Timeout,
+                        format!("bridge call timed out after {}s", BRIDGE_CALL_TIMEOUT.as_secs()),
+                    )),
+                }
             }
-        });
+            Dispatch::Call {
+                tool_name,
+                args,
+                timeout_ms,
+                throw_on_error: _,
+            } => {
+                let Some(deadline) = compute_call_deadline(
+                    timeout_ms,
+                    shared.run_started_at,
+                    shared.settings.timeout_ms as u64,
+                    Instant::now(),
+                ) else {
+                    return Err(CodeModeError::new(
+                        CodeModeErrorKind::ToolTimeout,
+                        format!(
+                            "Tool '{tool_name}' was not called: the {}ms run budget is exhausted",
+                            shared.settings.timeout_ms
+                        ),
+                    ));
+                };
+                match tokio::time::timeout(
+                    deadline,
+                    bridge_call(&shared_task, tool_name.clone(), args),
+                )
+                .await
+                {
+                    Ok(inner) => inner,
+                    Err(_) => Err(CodeModeError::new(
+                        CodeModeErrorKind::ToolTimeout,
+                        format!(
+                            "Tool '{tool_name}' did not respond within {}ms",
+                            deadline.as_millis()
+                        ),
+                    )),
+                }
+            }
+        }
+    });
     shared.settle_cpu();
 
     match outcome {
         Ok(value) => json_to_js(ctx, &value),
+        Err(e) => {
+            if !throw_on_error {
+                // #1865：失败解析为 { ok:false, error }，不中断脚本循环。
+                let payload = json!({
+                    "ok": false,
+                    "error": { "kind": e.kind.as_str(), "message": e.message },
+                });
+                return json_to_js(ctx, &payload);
+            }
+            // #1863：run 级失败带出 checkpoint 部分结果。
+            let e = if let Some(p) = shared.checkpoint.lock().unwrap_or_else(|p| p.into_inner()).clone() {
+                e.with_partial(Some(p))
+            } else {
+                e
+            };
+            Err(throw_code_mode_error(ctx, &e))
+        }
+    }
+}
+
+/// #1864：只读预算快照（不消耗任一计数）。
+fn budget_snapshot(shared: &Arc<Shared>) -> Result<Value, CodeModeError> {
+    let calls_used = *shared.tool_call_count.lock().unwrap_or_else(|p| p.into_inner());
+    let searches_used = *shared
+        .search_call_count
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let elapsed_ms = shared.run_started_at.elapsed().as_millis() as u64;
+    let timeout_ms = shared.settings.timeout_ms as u64;
+    Ok(json!({
+        "calls": {
+            "used": calls_used,
+            "limit": shared.settings.max_tool_calls,
+            "remaining": (shared.settings.max_tool_calls as u64).saturating_sub(calls_used as u64),
+        },
+        "searches": {
+            "used": searches_used,
+            "limit": shared.settings.max_search_calls,
+            "remaining": (shared.settings.max_search_calls as u64).saturating_sub(searches_used as u64),
+        },
+        "elapsedMs": elapsed_ms,
+        "remainingMs": timeout_ms.saturating_sub(elapsed_ms),
+    }))
+}
+
+/// #1867：tools.describe 入口——resolve + pin 门（与 tools.call 同源），
+/// 只读元数据返回，不执行、不计预算。
+fn describe_entry<'js>(
+    ctx: &Ctx<'js>,
+    shared: &Arc<Shared>,
+    args: &Rest<JsValue<'js>>,
+) -> rquickjs::Result<JsValue<'js>> {
+    shared.settle_cpu();
+    if shared.cancelled.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(throw_code_mode_error(
+            ctx,
+            &CodeModeError::new(
+                CodeModeErrorKind::Timeout,
+                "execution already exceeded timeoutMs; further tool calls cancelled",
+            ),
+        ));
+    }
+    let tool_name = args
+        .first()
+        .map(|v| js_to_json(ctx, v))
+        .transpose()
+        .map_err(|e| {
+            throw_code_mode_error(
+                ctx,
+                &CodeModeError::new(CodeModeErrorKind::BridgeError, format!("bad tool name: {e}")),
+            )
+        })?
+        .and_then(|v| v.as_str().map(String::from))
+        .ok_or_else(|| {
+            throw_code_mode_error(
+                ctx,
+                &CodeModeError::new(CodeModeErrorKind::BridgeError, "tools.describe requires a tool name"),
+            )
+        })?;
+
+    let handle = tokio::runtime::Handle::try_current().map_err(|_| {
+        throw_code_mode_error(
+            ctx,
+            &CodeModeError::new(
+                CodeModeErrorKind::BridgeError,
+                "no tokio runtime for bridge call",
+            ),
+        )
+    })?;
+    let shared_task = shared.clone();
+    let outcome = handle.block_on(async { bridge_describe(&shared_task, tool_name).await });
+    shared.settle_cpu();
+    match outcome {
+        Ok(value) => json_to_js(ctx, &value),
         Err(e) => Err(throw_code_mode_error(ctx, &e)),
     }
+}
+
+/// #1863：tools.checkpoint 入口——同步保存，超上限抛可捕获 output_too_large。
+fn checkpoint_entry<'js>(
+    ctx: &Ctx<'js>,
+    shared: &Arc<Shared>,
+    args: &Rest<JsValue<'js>>,
+) -> rquickjs::Result<JsValue<'js>> {
+    let value = args
+        .first()
+        .map(|v| js_to_json(ctx, v))
+        .transpose()
+        .map_err(|e| {
+            throw_code_mode_error(
+                ctx,
+                &CodeModeError::new(CodeModeErrorKind::BridgeError, format!("bad checkpoint value: {e}")),
+            )
+        })?
+        .unwrap_or(Value::Null);
+    let bytes = json_byte_size(&value);
+    if bytes > shared.settings.max_output_bytes as usize {
+        // 可捕获错误：保留先前 checkpoint（不覆盖）。
+        return Err(throw_code_mode_error(
+            ctx,
+            &CodeModeError::new(
+                CodeModeErrorKind::OutputTooLarge,
+                format!(
+                    "checkpoint exceeds maxOutputBytes ({}): {bytes} bytes",
+                    shared.settings.max_output_bytes
+                ),
+            ),
+        ));
+    }
+    *shared.checkpoint.lock().unwrap_or_else(|p| p.into_inner()) = Some(value);
+    Ok(JsValue::new_undefined(ctx.clone()))
 }
 
 // ─── Builtin "mcphub-desktop" server integration ────────────────────────────
@@ -1091,9 +1556,9 @@ mod tests {
     #[test]
     fn validate_field_bounds() {
         assert!(CodeModeSettings::validate_field("timeoutMs", 500).is_ok());
-        assert!(CodeModeSettings::validate_field("timeoutMs", 120_000).is_ok());
+        assert!(CodeModeSettings::validate_field("timeoutMs", 300_000).is_ok());
         assert!(CodeModeSettings::validate_field("timeoutMs", 499).is_err());
-        assert!(CodeModeSettings::validate_field("timeoutMs", 120_001).is_err());
+        assert!(CodeModeSettings::validate_field("timeoutMs", 300_001).is_err());
         assert!(CodeModeSettings::validate_field("nope", 1).is_err());
     }
 
@@ -1361,7 +1826,8 @@ mod tests {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _serial = LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let s = CodeModeSettings {
-            max_tool_calls: 2,
+            // #1864：搜索走独立 maxSearchCalls 预算（原共享 maxToolCalls 语义拆分）。
+            max_search_calls: 2,
             ..test_settings()
         };
         let r = run_code(
@@ -1613,10 +2079,11 @@ mod settings_boundary_tests {
         assert_eq!(
             BOUNDS,
             [
-                ("timeoutMs", 500, 120_000),
+                ("timeoutMs", 500, 300_000),
                 ("cpuTimeoutMs", 100, 30_000),
                 ("memoryLimitMb", 4, 256),
                 ("maxToolCalls", 1, 100),
+                ("maxSearchCalls", 1, 100),
                 ("maxSourceBytes", 256, 262_144),
                 ("maxLogBytes", 256, 131_072),
                 ("maxToolResultBytes", 4_096, 4_194_304),
@@ -1631,15 +2098,16 @@ mod settings_boundary_tests {
         let d = CodeModeSettings::default();
         assert!(!d.enabled);
         assert!(d.read_only_variant_enabled);
-        assert_eq!(d.timeout_ms, 30_000);
+        assert_eq!(d.timeout_ms, 55_000);
         assert_eq!(d.cpu_timeout_ms, 5_000);
         assert_eq!(d.memory_limit_mb, 32);
-        assert_eq!(d.max_tool_calls, 20);
+        assert_eq!(d.max_tool_calls, 50);
+        assert_eq!(d.max_search_calls, 10);
         assert_eq!(d.max_source_bytes, 32_768);
         assert_eq!(d.max_log_bytes, 16_384);
         assert_eq!(d.max_tool_result_bytes, 524_288);
         assert_eq!(d.max_output_bytes, 65_536);
-        assert_eq!(d.max_concurrent_runs, 4);
+        assert_eq!(d.max_concurrent_runs, 8);
     }
 
     #[test]
@@ -1662,7 +2130,7 @@ mod settings_boundary_tests {
         let s: CodeModeSettings =
             serde_json::from_value(json!({"enabled": true})).unwrap();
         assert!(s.enabled);
-        assert_eq!(s.timeout_ms, 30_000, "missing fields fall back to defaults");
+        assert_eq!(s.timeout_ms, 55_000, "missing fields fall back to defaults");
     }
 }
 
@@ -1706,7 +2174,7 @@ mod error_taxonomy_tests {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _serial = LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let s = CodeModeSettings {
-            max_tool_calls: 0.clamp(1, 1),
+            max_search_calls: 1,
             ..test_settings()
         };
         let r = run_code(
@@ -1975,5 +2443,224 @@ mod timeout_tests {
             .unwrap_err();
         assert_eq!(err.kind, CodeModeErrorKind::CpuTimeout);
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+    // ── T3.3 per-call deadline + kind 保真 ──
+    #[test]
+    fn compute_call_deadline_table() {
+        let now = Instant::now();
+        let started = now - Duration::from_millis(1_000);
+        // 显式 min 生效：requested 500 < call_deadline 9_900-100
+        assert_eq!(
+            compute_call_deadline(Some(500), started, 10_000, now),
+            Some(Duration::from_millis(500))
+        );
+        // 无显式 = 剩余 − 100
+        assert_eq!(
+            compute_call_deadline(None, started, 10_000, now),
+            Some(Duration::from_millis(8_900))
+        );
+        // 剩余 < 100 → None
+        let late = now + Duration::from_millis(9_950);
+        assert_eq!(compute_call_deadline(None, started, 10_000, late), None);
+        // 预算耗尽 → None
+        let spent = now + Duration::from_millis(20_000);
+        assert_eq!(compute_call_deadline(Some(1_000), started, 10_000, spent), None);
+    }
+
+    #[test]
+    fn parse_tool_call_timeout_ms_three_states() {
+        // 缺省
+        assert_eq!(parse_tool_call_timeout_ms_value(&Value::Null), Ok(None));
+        assert_eq!(parse_tool_call_timeout_ms_value(&json!({})), Ok(None));
+        // 合法（floor 到整毫秒）
+        assert_eq!(
+            parse_tool_call_timeout_ms_value(&json!({ "timeoutMs": 250.7 })),
+            Ok(Some(250))
+        );
+        // 非数
+        assert_eq!(
+            parse_tool_call_timeout_ms_value(&json!({ "timeoutMs": "x" })),
+            Err("tools.call option timeoutMs must be a positive number of milliseconds".to_string())
+        );
+        // 负数（注：serde_json 无法表示 NaN/∞，序列化为 null → 走缺省分支）
+        assert!(parse_tool_call_timeout_ms_value(&json!({ "timeoutMs": -1 })).is_err());
+    }
+
+    #[test]
+    fn tool_timeout_budget_exhausted_and_kind_roundtrip() {
+        // 预算耗尽：remaining - RESERVE == 0 → None（调用方据此抛「未发起调用」的 ToolTimeout）
+        let now = Instant::now();
+        let started = now - Duration::from_millis(10_000);
+        assert_eq!(compute_call_deadline(None, started, 5_000, now), None);
+        assert_eq!(compute_call_deadline(Some(1_000), started, 5_000, now), None);
+
+        // 「未发起调用」文案（与派发处 None 分支逐字一致）
+        let e = CodeModeError::new(
+            CodeModeErrorKind::ToolTimeout,
+            format!("Tool 'x' was not called: the {}ms run budget is exhausted", 5_000u32),
+        );
+        assert_eq!(e.kind, CodeModeErrorKind::ToolTimeout);
+        assert!(e.message.contains("was not called"), "must report the call was never dispatched");
+        assert!(e.to_string().contains("[code-mode:tool_timeout]"));
+
+        // kind 双向表往返（加 kind = enum 加变体 + 两表加行）
+        assert_eq!(CodeModeErrorKind::ToolTimeout.as_str(), "tool_timeout");
+        assert_eq!(CodeModeErrorKind::from_kind_str("tool_timeout"), Some(CodeModeErrorKind::ToolTimeout));
+        assert_eq!(CodeModeErrorKind::from_kind_str("timeout"), Some(CodeModeErrorKind::Timeout));
+        assert_eq!(CodeModeErrorKind::from_kind_str("nope"), None);
+        for k in [
+            CodeModeErrorKind::Disabled, CodeModeErrorKind::ConcurrencyLimit,
+            CodeModeErrorKind::SourceTooLarge, CodeModeErrorKind::Timeout,
+            CodeModeErrorKind::CpuTimeout, CodeModeErrorKind::Memory,
+            CodeModeErrorKind::ToolCallLimit, CodeModeErrorKind::ToolResultTooLarge,
+            CodeModeErrorKind::OutputTooLarge, CodeModeErrorKind::GuestError,
+            CodeModeErrorKind::BridgeError, CodeModeErrorKind::ToolTimeout,
+        ] {
+            assert_eq!(CodeModeErrorKind::from_kind_str(k.as_str()), Some(k), "round-trip broken for {k:?}");
+        }
+    }
+
+    #[test]
+    fn guest_error_from_js_preserves_known_kinds() {
+        // kind 保真经 from_kind_str：tool_timeout / tool_call_limit 不坍缩。
+        assert_eq!(
+            CodeModeErrorKind::from_kind_str("tool_timeout"),
+            Some(CodeModeErrorKind::ToolTimeout)
+        );
+        assert_eq!(
+            CodeModeErrorKind::from_kind_str("tool_call_limit"),
+            Some(CodeModeErrorKind::ToolCallLimit)
+        );
+        // 未知 name → GuestError 且消息含 "{name}: {msg}"（与 guest_error_from_js 分支一致）。
+        let name = "SomeWeirdError";
+        let msg = "boom";
+        let e = CodeModeError::new(CodeModeErrorKind::GuestError, format!("{name}: {msg}"));
+        assert_eq!(e.kind, CodeModeErrorKind::GuestError);
+        assert!(e.message.contains("SomeWeirdError: boom"));
+        assert!(CodeModeErrorKind::from_kind_str(name).is_none());
+    }
+
+    #[test]
+    fn read_only_refusal_messages_distinguish_metadata_missing() {
+        let missing = read_only_refusal_message("t", true);
+        assert!(missing.contains("metadata is unavailable"));
+        assert!(!missing.contains("is not read-only"));
+        assert!(missing.contains('t'));
+        let present = read_only_refusal_message("t", false);
+        assert!(present.contains("is not read-only"));
+        assert!(!present.contains("metadata is unavailable"));
+        assert!(present.contains('t'));
+    }
+}
+
+#[cfg(test)]
+mod t152_tests {
+    use super::tests::{test_ctx, test_settings};
+    use super::*;
+
+    /// #1864：搜索与调用分开计数——搜索超 maxSearchCalls 拒绝且不占调用预算。
+    #[tokio::test]
+    async fn search_budget_split_from_call_budget() {
+        crate::db::ensure_test_pool().await;
+        let s = CodeModeSettings {
+            max_search_calls: 1,
+            max_tool_calls: 5,
+            ..test_settings()
+        };
+        // 预算在 dispatch 前消耗：第一次搜索（无论业务成败）消耗 1；
+        // 第二次搜索在 maxSearchCalls=1 下抛 tool_call_limit（而非 bridge_error）。
+        let r = run_code(
+            "try { await tools.search('x'); } catch (e) {} try { await tools.search('x'); return 'no-limit'; } catch (e) { return 'caught:' + e.name; }",
+            false,
+            s,
+            test_ctx(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            format!("{:?}", r.value).contains("tool_call_limit"),
+            "second search must hit the search budget: {:?}",
+            r.value
+        );
+    }
+
+    /// #1864：tools.budget() 只读快照——不消耗计数，remaining 递减正确。
+    #[tokio::test]
+    async fn budget_snapshot_readonly() {
+        crate::db::ensure_test_pool().await;
+        let s = CodeModeSettings {
+            max_tool_calls: 3,
+            max_search_calls: 2,
+            ..test_settings()
+        };
+        let r = run_code(
+            "const b1 = await tools.budget(); try { await tools.search('x'); } catch (e) {} const b2 = await tools.budget(); return { b1, b2 };",
+            false,
+            s,
+            test_ctx(),
+        )
+        .await
+        .unwrap();
+        let v = &r.value;
+        assert_eq!(v["b1"]["searches"]["used"], json!(0));
+        assert_eq!(v["b1"]["searches"]["limit"], json!(2));
+        assert_eq!(v["b1"]["searches"]["remaining"], json!(2));
+        // b2 在 search 之后读取：used=1（budget 自身不消耗）
+        assert_eq!(v["b2"]["searches"]["used"], json!(1));
+        assert_eq!(v["b2"]["searches"]["remaining"], json!(1));
+        assert_eq!(v["b2"]["calls"]["used"], json!(0));
+    }
+
+    /// #1865：throwOnError=false 时失败解析为 { ok:false, error } 而非 reject。
+    #[tokio::test]
+    async fn throw_on_error_false_returns_ok_shape() {
+        crate::db::ensure_test_pool().await;
+        let s = test_settings();
+        let r = run_code(
+            "return await tools.call('no_such_tool_xyz', {}, { throwOnError: false });",
+            false,
+            s,
+            test_ctx(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.value["ok"], json!(false));
+        assert!(r.value["error"]["kind"].is_string());
+        assert!(r.value["error"]["message"].is_string());
+    }
+
+    /// #1863：tools.checkpoint 保存部分结果；run 失败时随错误带出 partial。
+    #[tokio::test]
+    async fn checkpoint_partial_survives_failure() {
+        crate::db::ensure_test_pool().await;
+        let s = test_settings();
+        let err = run_code(
+            "tools.checkpoint({ step: 1 }); throw new Error('boom');",
+            false,
+            s,
+            test_ctx(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.partial, Some(json!({ "step": 1 })));
+    }
+
+    /// #1863：checkpoint 超输出上限抛可捕获 output_too_large，保留先前值。
+    #[tokio::test]
+    async fn checkpoint_output_too_large_catchable() {
+        crate::db::ensure_test_pool().await;
+        let s = CodeModeSettings {
+            max_output_bytes: 64,
+            ..test_settings()
+        };
+        let r = run_code(
+            "tools.checkpoint({ a: 1 }); try { tools.checkpoint({ big: 'xxxx'.repeat(100) }); return 'kept'; } catch (e) { return 'caught:' + e.name; }",
+            false,
+            s,
+            test_ctx(),
+        )
+        .await
+        .unwrap();
+        assert!(format!("{:?}", r.value).contains("output_too_large"));
     }
 }

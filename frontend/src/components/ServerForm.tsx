@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { useUserGroupOptions } from '@/hooks/useUserGroupOptions';
 import { useServerContext } from '../contexts/ServerContext';
 import { getServerTagOptions, normalizeTags } from '../utils/serverTags';
 import { canInstallStdio, getServerConfigPermissionError } from '../utils/serverPermissions';
@@ -82,6 +83,8 @@ const ServerForm = ({
   const { t } = useTranslation();
   const { auth } = useAuth();
   const { allServers } = useServerContext();
+  // #1777：shareUserGroups 候选来自一等用户组（修活 AccessSection 显隐门控）
+  const { options: userGroupOptions } = useUserGroupOptions();
   const titleId = useId();
   const formId = useId();
   const contentRef = useRef<HTMLDivElement>(null);
@@ -194,6 +197,7 @@ const ServerForm = ({
     },
     perSessionClient: initialData?.config?.perSessionClient === true,
     protocolNegotiation: initialData?.config?.protocolNegotiation,
+    proxySkills: initialData?.config?.proxySkills,
     // Round-trip non-editable stored values so edits do not drop them.
     proxy: initialData?.config?.proxy,
     startOnDemand: initialData?.config?.startOnDemand === true,
@@ -247,6 +251,36 @@ const ServerForm = ({
             specHttpScheme: 'basic',
             passthroughHeaders: '',
           },
+    graphql: initialData?.config?.graphql
+      ? {
+          endpoint: initialData.config.url || '',
+          schemaInputMode: initialData.config.graphql.schemaPath ? 'path' : 'inline',
+          schema: initialData.config.graphql.schema || '',
+          schemaPath: initialData.config.graphql.schemaPath || '',
+          root: initialData.config.graphql.root || '',
+          operations: (initialData.config.graphql.operations ?? []).map((operation) => ({
+            inputMode: (operation.path ? 'path' : 'inline') as 'inline' | 'path',
+            document: operation.document || '',
+            path: operation.path || '',
+            description: operation.description || '',
+          })),
+          securityType: initialData.config.graphql.security?.type || 'none',
+          apiKeyName: initialData.config.graphql.security?.apiKey?.name || '',
+          apiKeyIn: initialData.config.graphql.security?.apiKey?.in || 'header',
+          apiKeyValue: initialData.config.graphql.security?.apiKey?.value || '',
+          httpScheme: initialData.config.graphql.security?.http?.scheme || 'bearer',
+          httpCredentials: initialData.config.graphql.security?.http?.credentials || '',
+          oauth2TokenUrl: initialData.config.graphql.security?.oauth2?.tokenUrl || '',
+          oauth2ClientId: initialData.config.graphql.security?.oauth2?.clientId || '',
+          oauth2ClientSecret: initialData.config.graphql.security?.oauth2?.clientSecret || '',
+          oauth2Token: initialData.config.graphql.security?.oauth2?.token || '',
+          openIdConnectUrl: initialData.config.graphql.security?.openIdConnect?.url || '',
+          openIdConnectToken: initialData.config.graphql.security?.openIdConnect?.token || '',
+          passthroughHeaders: initialData.config.graphql.passthroughHeaders
+            ? initialData.config.graphql.passthroughHeaders.join(', ')
+            : '',
+        }
+      : { endpoint: '', schemaInputMode: 'inline', operations: [] },
   });
 
   // Desktop adaptation: share candidates come from the user list (no
@@ -685,7 +719,9 @@ const ServerForm = ({
         ? t('server.typeStreamableHttp')
         : serverType === 'sse'
           ? t('server.typeSse')
-          : t('server.typeOpenapi');
+          : serverType === 'graphql'
+            ? t('server.typeGraphql')
+            : t('server.typeOpenapi');
 
   const activeError = error || formError;
 
@@ -777,6 +813,7 @@ const ServerForm = ({
               serverType={serverType}
               onServerTypeChange={updateServerType}
               canInstallStdio={canUseStdio}
+              isAdmin={isAdmin}
               isEdit={isEdit}
               enforceNamePattern={enforceNamePattern}
               tagSuggestions={tagSuggestions}
@@ -813,7 +850,7 @@ const ServerForm = ({
               setFormData={setFormData}
               serverType={serverType}
               isEdit={isEdit}
-              shareUserGroups={[]}
+              shareUserGroups={userGroupOptions}
               shareCandidatesLoading={shareCandidatesLoading}
               shareCandidatesError={shareCandidatesError}
               selectableShareUsers={selectableShareUsers}
@@ -830,7 +867,7 @@ const ServerForm = ({
             />
           )}
 
-          {activeTab === 'runtime' && serverType !== 'openapi' && (
+          {activeTab === 'runtime' && serverType !== 'openapi' && serverType !== 'graphql' && (
             <RuntimeSection
               formData={formData}
               setFormData={setFormData}

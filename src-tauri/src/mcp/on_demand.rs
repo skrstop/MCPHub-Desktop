@@ -49,6 +49,37 @@ const TOOLS_LIST_TIMEOUT: Duration = Duration::from_secs(60);
 /// Default idle-shutdown delay when `idle_timeout_ms` is unset (5 min).
 const DEFAULT_IDLE_MS: u64 = 300_000;
 
+/// 快路径判定（纯函数，可单测）：store 中存在该 server 的 entry 才可能复用；
+/// 返回 None → 下次调用必走慢路径冷启动（真 spawn 由人工冒烟覆盖，单测不启子进程）。
+fn reusable_entry(
+    map: &HashMap<String, OnDemandEntry>,
+    server_name: &str,
+) -> Option<(Arc<Mutex<McpClient>>, u64)> {
+    map.get(server_name).map(|e| (e.client.clone(), e.idle_ms))
+}
+
+/// #1806：exit watcher——watch future 完成（= child 自退出/连接关闭）→
+/// Arc::ptr_eq 守卫只移除本代 entry → 下次调用自然走冷启动。
+/// 锁纪律：watch.await 全程不持 store 锁；remove 在锁内幂等（tear_down 语义）。
+fn spawn_exit_watcher(
+    server_name: String,
+    client_arc: Arc<Mutex<McpClient>>,
+    watch: impl std::future::Future<Output = ()> + Send + 'static,
+) {
+    tokio::spawn(async move {
+        watch.await; // 生产=rmcp 关闭通知 future；测试=oneshot future
+        let is_current = {
+            let map = store().read().await;
+            map.get(&server_name).map(|e| Arc::ptr_eq(&e.client, &client_arc)) == Some(true)
+        };
+        if is_current {
+            let _removed = tear_down_on_demand_client(&server_name).await; // 幂等 remove
+            // 自退出 child 无需 disconnect I/O（连接已死）；如需收尾在锁外做（锁内禁 I/O）
+            log::info!("[on-demand] '{}' child exited on its own; entry removed", server_name);
+        }
+    });
+}
+
 struct OnDemandEntry {
     client: Arc<Mutex<McpClient>>,
     /// Timestamp of the last successful tool call. Captured into idle-timer
@@ -102,9 +133,7 @@ async fn ensure_on_demand_client(
     // read lock, then run the operation outside the store lock.
     {
         let map = store().read().await;
-        if let Some(entry) = map.get(server_name) {
-            let client_arc = entry.client.clone();
-            let idle_ms = entry.idle_ms;
+        if let Some((client_arc, idle_ms)) = reusable_entry(&map, server_name) {
             drop(map);
             log::debug!(
                 "[on-demand] Reusing spawned client for '{}' ({})",
@@ -190,13 +219,13 @@ async fn ensure_on_demand_client(
         .map_err(|e| {
             let msg = format!("[on-demand] Failed to load config for '{}': {}", server_name, e);
             log::error!("{}", msg);
-            app_logger::log_to_db("error", &msg);
+            crate::services::app_logger::log_to_db_ctx("error", &msg, Some(server_name), None);
             anyhow!("Failed to load config for on-demand server '{}': {}", server_name, e)
         })?
         .ok_or_else(|| {
             let msg = format!("[on-demand] Server '{}' not found", server_name);
             log::error!("{}", msg);
-            app_logger::log_to_db("error", &msg);
+            crate::services::app_logger::log_to_db_ctx("error", &msg, Some(server_name), None);
             anyhow!("Server '{}' not found for on-demand call", server_name)
         })?;
 
@@ -214,7 +243,7 @@ async fn ensure_on_demand_client(
                 server_name, e
             );
             log::warn!("{}", msg);
-            app_logger::log_to_db("warn", &msg);
+            crate::services::app_logger::log_to_db_ctx("warn", &msg, Some(server_name), None);
             // Reflect the failure on the pool placeholder so the frontend can
             // surface it (sleeping + error).
             pool::mark_on_demand_error(server_name, e.to_string()).await;
@@ -235,7 +264,7 @@ async fn ensure_on_demand_client(
                 server_name, op_label
             );
             log::warn!("{}", msg);
-            app_logger::log_to_db("warn", &msg);
+            crate::services::app_logger::log_to_db_ctx("warn", &msg, Some(server_name), None);
             let _ = client_arc.lock().await.disconnect().await;
             pool::mark_on_demand_error(server_name, "server is disabled or removed".to_string())
                 .await;
@@ -255,6 +284,14 @@ async fn ensure_on_demand_client(
             },
         );
     }
+    // #1806: child 自退出监视——rmcp transport 关闭通知（非 rmcp 传输为
+    // None → future 永不完成，不做自退出检测）。
+    let watch = {
+        let client = client_arc.lock().await;
+        let rx = client.closed_notified();
+        async move { if let Some(mut rx) = rx { let _ = rx.changed().await; } }
+    };
+    spawn_exit_watcher(server_name.to_string(), client_arc.clone(), watch);
     // Mark the pool placeholder awake so status + cached tools reflect reality.
     // Fingerprint from the cfg actually spawned (R24): never re-read the DB,
     // or a mid-cold-start edit could pair a new fingerprint with old tools.
@@ -285,7 +322,7 @@ async fn ensure_on_demand_client(
         server_name, op_label
     );
     log::info!("{}", msg);
-    app_logger::log_to_db("info", &msg);
+    crate::services::app_logger::log_to_db_ctx("info", &msg, Some(server_name), None);
 
     Ok((client_arc, idle_ms))
 }
@@ -507,7 +544,7 @@ async fn run_call(
                 e
             );
             log::warn!("{}", msg);
-            app_logger::log_to_db("warn", &msg);
+            crate::services::app_logger::log_to_db_ctx("warn", &msg, Some(server_name), None);
             Err(e)
         }
     }
@@ -618,7 +655,7 @@ async fn run_read(
                 e
             );
             log::warn!("{}", msg);
-            app_logger::log_to_db("warn", &msg);
+            crate::services::app_logger::log_to_db_ctx("warn", &msg, Some(server_name), None);
             Err(e)
         }
     }
@@ -824,7 +861,7 @@ pub async fn shutdown_on_demand_idle(server_name: &str, snapshot: Instant) {
         server_name
     );
     log::info!("{}", msg);
-    app_logger::log_to_db("info", &msg);
+    crate::services::app_logger::log_to_db_ctx("info", &msg, Some(server_name), None);
 }
 
 /// Lifecycle teardown (disable / reload / delete / update): remove the on-demand
@@ -894,11 +931,106 @@ pub async fn cleanup_all_on_demand() {
     }
     let msg = format!("[on-demand] Cleaning up {} on-demand client(s) (shutdown)", removed.len());
     log::info!("{}", msg);
-    app_logger::log_to_db("info", &msg);
+    crate::services::app_logger::log_to_db_ctx("info", &msg, None, None);
     for (name, client_arc) in removed {
         let mut client = client_arc.lock().await;
         if let Err(e) = client.disconnect().await {
             log::warn!("[on-demand] Error disconnecting client for '{}' (shutdown): {}", name, e);
         }
+    }
+}
+
+#[cfg(test)]
+mod exit_watcher_tests {
+    use super::*; // OnDemandEntry / store() / tear_down_on_demand_client / McpClient / Mutex / Arc / Instant / HashMap
+    use crate::mcp::client::McpTransport;
+    use crate::models::server::Tool;
+
+    /// 假 transport：只实现 trait 的 4 个必需方法，不做任何 I/O、不启子进程。
+    struct FakeTransport;
+
+    #[async_trait::async_trait]
+    impl McpTransport for FakeTransport {
+        async fn connect(&mut self) -> anyhow::Result<()> {
+            Ok(())
+        }
+        async fn disconnect(&mut self) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            false
+        }
+        async fn list_tools(&self) -> anyhow::Result<Vec<Tool>> {
+            Ok(Vec::new())
+        }
+    }
+
+    fn fake_client(name: &str) -> Arc<Mutex<McpClient>> {
+        Arc::new(Mutex::new(McpClient::new(name, Box::new(FakeTransport))))
+    }
+
+    fn fake_entry(client_arc: Arc<Mutex<McpClient>>) -> OnDemandEntry {
+        OnDemandEntry {
+            client: client_arc,
+            last_used: Instant::now(),
+            idle_ms: 60_000,
+            idle_handle: Mutex::new(None),
+            in_flight: 0,
+        }
+    }
+
+    async fn seed(name: &str, client_arc: Arc<Mutex<McpClient>>) {
+        store().write().await.insert(name.to_string(), fake_entry(client_arc));
+    }
+
+    /// oneshot 接收端折成 watch future（与生产同型：生产传 rmcp 关闭通知）。
+    fn exit_signal()
+    -> (tokio::sync::oneshot::Sender<()>, impl std::future::Future<Output = ()> + Send + 'static) {
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        (tx, async move { let _ = rx.await; })
+    }
+
+    #[tokio::test]
+    async fn spawn_exit_watcher_removes_entry_on_child_exit() {
+        let name = "srv-exit-removes";
+        let client_arc = fake_client(name);
+        seed(name, client_arc.clone()).await;
+        let (tx, watch) = exit_signal();
+        spawn_exit_watcher(name.to_string(), client_arc.clone(), watch);
+        tx.send(()).unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(store().read().await.get(name).is_none());
+    }
+
+    #[tokio::test]
+    async fn spawn_exit_watcher_keeps_rebuilt_entry_on_stale_exit() {
+        let name = "srv-exit-stale";
+        let old = fake_client(name);
+        seed(name, old.clone()).await;
+        let (tx, watch) = exit_signal();
+        spawn_exit_watcher(name.to_string(), old.clone(), watch);
+        // 先以新 Arc 覆盖重建 entry，再发退出信号——Arc::ptr_eq 守卫拒删。
+        let new_arc = fake_client(name);
+        seed(name, new_arc.clone()).await;
+        tx.send(()).unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let map = store().read().await;
+        let kept = map.get(name).expect("rebuilt entry must survive");
+        assert!(Arc::ptr_eq(&kept.client, &new_arc));
+    }
+
+    #[tokio::test]
+    async fn call_after_self_exit_cold_starts_new_client() {
+        let name = "srv-exit-cold";
+        let client_arc = fake_client(name);
+        seed(name, client_arc.clone()).await;
+        let (tx, watch) = exit_signal();
+        spawn_exit_watcher(name.to_string(), client_arc.clone(), watch);
+        tx.send(()).unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        // entry 已移除 → reusable_entry 返回 None → 下次调用必走冷启动。
+        let map = store().read().await;
+        assert!(reusable_entry(&map, name).is_none());
+        assert!(map.get(name).is_none());
     }
 }

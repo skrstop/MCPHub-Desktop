@@ -7,6 +7,9 @@ pub struct LogEntry {
     pub level: String,
     pub message: String,
     pub server_name: Option<String>,
+    /// 上游 #1876：工具调用期间日志归属的工具名（upstream 名无服务器前缀）。
+    #[serde(default)]
+    pub tool_name: Option<String>,
     pub created_at: String,
 }
 
@@ -90,6 +93,9 @@ pub struct LogQuery {
     pub page_size: Option<u32>,
     pub level: Option<String>,
     pub server_name: Option<String>,
+    /// 上游 #1876：按归属工具名过滤（?tool= 同构语义）。
+    #[serde(default)]
+    pub tool_name: Option<String>,
     /// 全文搜索关键词（FTS5 中/英/拼音分词匹配 message；空/缺省=不过滤）
     #[serde(default)]
     pub search: Option<String>,

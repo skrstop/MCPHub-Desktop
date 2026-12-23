@@ -1,7 +1,7 @@
 import type { ServerConfig, ServerFormData } from '../types';
 import { isValidServerName } from './serverName';
 
-export type ServerType = 'stdio' | 'sse' | 'streamable-http' | 'openapi';
+export type ServerType = 'stdio' | 'sse' | 'streamable-http' | 'openapi' | 'graphql';
 
 export type ServerFormTab = 'connection' | 'auth' | 'access' | 'runtime';
 
@@ -19,7 +19,8 @@ export interface ServerFormValidationIssue {
 }
 
 export const getAvailableServerFormTabs = (serverType: ServerType): ServerFormTab[] => {
-  if (serverType === 'openapi') {
+  // Neither source has an MCP transport, so the runtime tab has nothing to show.
+  if (serverType === 'openapi' || serverType === 'graphql') {
     return ['connection', 'auth', 'access'];
   }
   return ['connection', 'auth', 'access', 'runtime'];
@@ -50,6 +51,10 @@ export const getServerFormConfiguredTabs = ({
       Boolean(formData.openapi?.securityType && formData.openapi.securityType !== 'none') ||
       Boolean(formData.openapi?.specSecurityType && formData.openapi.specSecurityType !== 'none') ||
       Boolean(formData.openapi?.passthroughHeaders?.trim());
+  } else if (serverType === 'graphql') {
+    auth =
+      Boolean(formData.graphql?.securityType && formData.graphql.securityType !== 'none') ||
+      Boolean(formData.graphql?.passthroughHeaders?.trim());
   } else {
     const oauth = formData.oauth;
     const hasOAuth =
@@ -65,7 +70,7 @@ export const getServerFormConfiguredTabs = ({
   const access = Boolean(formData.visibility && formData.visibility !== 'private');
 
   let runtime = false;
-  if (serverType !== 'openapi') {
+  if (serverType !== 'openapi' && serverType !== 'graphql') {
     const opts = formData.options;
     const hasCustomOptions =
       (opts?.timeout !== undefined && opts.timeout !== 60000) ||
@@ -76,6 +81,7 @@ export const getServerFormConfiguredTabs = ({
       (serverType === 'sse' || serverType === 'streamable-http') &&
       Boolean(formData.keepAlive?.enabled);
     const hasLifecycle =
+      (serverType === 'streamable-http' && formData.proxySkills === false) ||
       Boolean(formData.perSessionClient) ||
       (serverType === 'stdio' && Boolean(formData.startOnDemand));
     runtime = hasCustomOptions || hasKeepAlive || hasLifecycle;
@@ -87,6 +93,95 @@ export const getServerFormConfiguredTabs = ({
     access,
     runtime,
   };
+};
+
+type GraphQLOperationForm = NonNullable<NonNullable<ServerFormData['graphql']>['operations']>[number];
+
+interface FormRule {
+  id: string;
+  /** true = 通过 */
+  test: (formData: ServerFormData, index?: number) => boolean;
+  messageKey: string;
+  focusId: (formData: ServerFormData, index?: number) => string;
+  /** 逐操作规则：对每个 operation index 依序展开 */
+  perOperation?: boolean;
+}
+
+const graphqlOperationAt = (formData: ServerFormData, index = 0): GraphQLOperationForm =>
+  formData.graphql?.operations?.[index] ?? {};
+
+const graphqlUsesFileSource = (formData: ServerFormData): boolean =>
+  formData.graphql?.schemaInputMode === 'path' ||
+  (formData.graphql?.operations ?? []).some((operation) => operation.inputMode === 'path');
+
+/** graphql 连接校验规则表：行序 = 执行序，返回首个不通过的规则。 */
+export const GRAPHQL_RULES: FormRule[] = [
+  {
+    id: 'endpoint',
+    test: (formData) => isValidHttpUrl(formData.graphql?.endpoint || ''),
+    messageKey: 'server.validationGraphQLEndpointRequired',
+    focusId: () => 'graphql-endpoint',
+  },
+  {
+    id: 'root',
+    test: (formData) => !graphqlUsesFileSource(formData) || Boolean(formData.graphql?.root?.trim()),
+    messageKey: 'server.validationGraphQLRootRequired',
+    focusId: () => 'graphql-root',
+  },
+  {
+    id: 'schemaPath',
+    test: (formData) =>
+      formData.graphql?.schemaInputMode !== 'path' || Boolean(formData.graphql?.schemaPath?.trim()),
+    messageKey: 'server.validationGraphQLSchemaPathRequired',
+    focusId: () => 'graphql-schema-path',
+  },
+  {
+    id: 'schema',
+    test: (formData) =>
+      formData.graphql?.schemaInputMode === 'path' || Boolean(formData.graphql?.schema?.trim()),
+    messageKey: 'server.validationGraphQLSchemaRequired',
+    focusId: () => 'graphql-schema',
+  },
+  {
+    id: 'operations',
+    test: (formData) => (formData.graphql?.operations?.length ?? 0) > 0,
+    messageKey: 'server.validationGraphQLOperationsRequired',
+    focusId: () => 'graphql-operations',
+  },
+  {
+    id: 'operationPath',
+    perOperation: true,
+    test: (formData, index) =>
+      graphqlOperationAt(formData, index).inputMode !== 'path' ||
+      Boolean(graphqlOperationAt(formData, index).path?.trim()),
+    messageKey: 'server.validationGraphQLOperationPathRequired',
+    focusId: (_formData, index) => `graphql-operation-${index}`,
+  },
+  {
+    id: 'operationDocument',
+    perOperation: true,
+    test: (formData, index) =>
+      graphqlOperationAt(formData, index).inputMode === 'path' ||
+      Boolean(graphqlOperationAt(formData, index).document?.trim()),
+    messageKey: 'server.validationGraphQLOperationRequired',
+    focusId: (_formData, index) => `graphql-operation-${index}`,
+  },
+];
+
+const validateGraphqlConnection = (formData: ServerFormData): ServerFormValidationIssue | null => {
+  const operationCount = formData.graphql?.operations?.length ?? 0;
+  for (const rule of GRAPHQL_RULES) {
+    if (rule.perOperation) {
+      for (let i = 0; i < operationCount; i += 1) {
+        if (!rule.test(formData, i)) {
+          return { tab: 'connection', messageKey: rule.messageKey, focusId: rule.focusId(formData, i) };
+        }
+      }
+    } else if (!rule.test(formData)) {
+      return { tab: 'connection', messageKey: rule.messageKey, focusId: rule.focusId(formData) };
+    }
+  }
+  return null;
 };
 
 export const validateServerForm = ({
@@ -161,6 +256,9 @@ export const validateServerForm = ({
         focusId: 'openapi-url',
       };
     }
+  } else if (serverType === 'graphql') {
+    const issue = validateGraphqlConnection(formData);
+    if (issue) return issue;
   }
 
   // Auth & Security validations
@@ -185,12 +283,26 @@ export const validateServerForm = ({
         };
       }
     }
+    // Mirrors the Rust rule (is_valid_slot_prefix): visible ASCII up to 64
+    // characters, not starting with a space. 改规则必须前后端同步。
+    if (
+      serverType !== 'stdio' &&
+      slot.target !== 'url' &&
+      slot.prefix &&
+      !/^[\x21-\x7e][\x20-\x7e]{0,63}$/.test(slot.prefix)
+    ) {
+      return {
+        tab: 'access',
+        messageKey: 'server.validationCredentialSlotPrefixInvalid',
+        focusId: `credential-slot-prefix-${i}`,
+      };
+    }
   }
 
   // Runtime & Advanced validations
   // Preserve unchanged stored numeric settings so editing unrelated fields
   // (e.g. description or visibility) never blocks valid persisted configs.
-  if (serverType !== 'openapi') {
+  if (serverType !== 'openapi' && serverType !== 'graphql') {
     const timeout = formData.options?.timeout;
     const isUnchangedTimeout =
       timeout !== undefined && initialConfig?.options?.timeout === timeout;

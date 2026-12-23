@@ -438,6 +438,53 @@ mod tests {
             tool("t1", serde_json::json!({"type":"object","properties":{"x":{"type":"string"}}})),
             tool("t2", serde_json::json!({"type":"object"})),
         ]));
+        // #1720 L2：同工具集但工具标签变化 → hash 变化（重嵌触发）。
+        let mut tags_map = std::collections::HashMap::new();
+        tags_map.insert("t1".to_string(), vec!["sql".to_string()]);
+        let h_tags = super::super::index::build_toolset_hash_with_tags(
+            &[tool("t1", serde_json::json!({"type":"object"})), tool("t2", serde_json::json!({"type":"object"}))],
+            &tags_map,
+        );
+        assert_ne!(
+            h_tags,
+            super::super::index::build_toolset_hash_with_tags(
+                &[tool("t1", serde_json::json!({"type":"object"})), tool("t2", serde_json::json!({"type":"object"}))],
+                &std::collections::HashMap::new(),
+            ),
+            "tool tag change must invalidate the cache"
+        );
+        // 空 map 与「两工具都空标签」map hash 相等。
+        let mut empty_tags = std::collections::HashMap::new();
+        empty_tags.insert("t1".to_string(), Vec::<String>::new());
+        empty_tags.insert("t2".to_string(), Vec::<String>::new());
+        assert_eq!(
+            super::super::index::build_toolset_hash_with_tags(
+                &[tool("t1", serde_json::json!({"type":"object"})), tool("t2", serde_json::json!({"type":"object"}))],
+                &empty_tags,
+            ),
+            super::super::index::build_toolset_hash_with_tags(
+                &[tool("t1", serde_json::json!({"type":"object"})), tool("t2", serde_json::json!({"type":"object"}))],
+                &std::collections::HashMap::new(),
+            ),
+        );
+    }
+
+    #[test]
+    fn build_toolset_hash_with_tags_change_detection() {
+        let tools = [tool("t1", serde_json::json!({"type":"object"}))];
+        let base = super::super::index::build_toolset_hash_with_tags(&tools, &std::collections::HashMap::new());
+        let mut with_tag = std::collections::HashMap::new();
+        with_tag.insert("t1".to_string(), vec!["perf".to_string()]);
+        assert_ne!(base, super::super::index::build_toolset_hash_with_tags(&tools, &with_tag));
+        // 顺序稳定：标签乱序给入 hash 不变
+        let mut reordered = std::collections::HashMap::new();
+        reordered.insert("t1".to_string(), vec!["z".to_string(), "a".to_string()]);
+        let mut sorted = std::collections::HashMap::new();
+        sorted.insert("t1".to_string(), vec!["a".to_string(), "z".to_string()]);
+        assert_eq!(
+            super::super::index::build_toolset_hash_with_tags(&tools, &reordered),
+            super::super::index::build_toolset_hash_with_tags(&tools, &sorted),
+        );
     }
 
     #[test]
@@ -463,7 +510,7 @@ mod tests {
     }
 
     fn t_desc_and_keys(t: &Tool) {
-        let text = super::super::index::tool_searchable_text(t);
+        let text = super::super::index::tool_searchable_text(t, &[]);
         assert!(text.contains("get_user"), "name must be included: {text}");
         assert!(text.contains("upstream desc"), "description must be included");
         assert!(text.contains("required"), "top-level schema keys except type/properties");

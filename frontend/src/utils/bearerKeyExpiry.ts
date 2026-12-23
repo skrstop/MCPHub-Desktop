@@ -43,7 +43,7 @@ export const getBearerKeyExpiryState = (
 
 export const formatBearerKeyLastUsed = (
   lastUsedAt: string | null | undefined,
-  t: (key: string, options?: Record<string, unknown>) => string,
+  t: import('i18next').TFunction,
   locale?: string,
   now: Date = new Date(),
 ): string => {

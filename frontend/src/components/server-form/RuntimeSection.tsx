@@ -136,6 +136,28 @@ export const RuntimeSection: React.FC<RuntimeSectionProps> = ({
             'Run periodic health checks. Disconnected remote servers always reconnect automatically with backoff.',
           )}
         >
+          {serverType === 'streamable-http' && (
+            <div className="mb-4 flex items-start justify-between gap-4">
+              <label htmlFor="proxySkills" className="min-w-0 flex-1 cursor-pointer">
+                <span className="block text-[13px] font-medium text-[var(--hub-ink)]">
+                  {t('server.proxySkills')}
+                </span>
+                <span className="mt-0.5 block text-xs text-[var(--hub-ink-3)]">
+                  {t('server.proxySkillsDescription')}
+                </span>
+              </label>
+              <Switch
+                id="proxySkills"
+                size="compact"
+                className="mt-0.5 shrink-0"
+                checked={formData.proxySkills !== false}
+                onCheckedChange={(proxySkills) => {
+                  onFieldMutated();
+                  setFormData((prev) => ({ ...prev, proxySkills }));
+                }}
+              />
+            </div>
+          )}
           <div className="flex items-center justify-between gap-4">
             <label
               htmlFor="enableKeepAlive"

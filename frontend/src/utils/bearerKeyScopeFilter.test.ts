@@ -5,7 +5,7 @@ import {
   getBearerKeyScopeFilterOptions,
 } from './bearerKeyScopeFilter';
 
-const t = (key: string, opts?: { defaultValue?: string }) => opts?.defaultValue ?? key;
+const t = ((key: string, opts?: { defaultValue?: string }) => opts?.defaultValue ?? key) as unknown as import('i18next').TFunction;
 
 const key = (over: Partial<BearerKey>): BearerKey => over as BearerKey;
 

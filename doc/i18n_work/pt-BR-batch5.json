@@ -1,0 +1,802 @@
+[
+  {
+    "key": "skills.fileCopyHelp",
+    "en": "Copy entity files to the target location; later edits do not affect the original."
+  },
+  {
+    "key": "skills.exportSummary",
+    "en": "Export {{skills}} skill(s) → {{agents}} agent(s)"
+  },
+  {
+    "key": "skills.export",
+    "en": "Export"
+  },
+  {
+    "key": "skills.exportSuccess",
+    "en": "Exported {{count}} item(s)"
+  },
+  {
+    "key": "skills.exportError",
+    "en": "Failed to export skills"
+  },
+  {
+    "key": "skills.delete",
+    "en": "Delete"
+  },
+  {
+    "key": "skills.deleteSuccess",
+    "en": "Deleted"
+  },
+  {
+    "key": "skills.deleteError",
+    "en": "Failed to delete skill"
+  },
+  {
+    "key": "skills.confirmDelete",
+    "en": "Delete Skill"
+  },
+  {
+    "key": "skills.deleteWarning",
+    "en": "Delete skill \"{{name}}\"? This removes the library copy but leaves files already exported to agents untouched."
+  },
+  {
+    "key": "skills.openFolder",
+    "en": "Open Folder"
+  },
+  {
+    "key": "skills.openingPath",
+    "en": "Opening: {{path}}"
+  },
+  {
+    "key": "skills.openPathError",
+    "en": "Failed to open folder"
+  },
+  {
+    "key": "skills.install",
+    "en": "Install"
+  },
+  {
+    "key": "skills.installDialogTitle",
+    "en": "Install Skill"
+  },
+  {
+    "key": "skills.installTargetAgents",
+    "en": "Target Agents"
+  },
+  {
+    "key": "skills.installMethod",
+    "en": "Install Method"
+  },
+  {
+    "key": "skills.currentMethod",
+    "en": "Current"
+  },
+  {
+    "key": "skills.switchTo",
+    "en": "Will switch to"
+  },
+  {
+    "key": "skills.willInstall",
+    "en": "Will install"
+  },
+  {
+    "key": "skills.installSuccess",
+    "en": "Installed"
+  },
+  {
+    "key": "skills.installError",
+    "en": "Install failed"
+  },
+  {
+    "key": "skills.deleteDialogTitle",
+    "en": "Delete Skill"
+  },
+  {
+    "key": "skills.deleteLibraryCopy",
+    "en": "Will remove library copy: {{name}}"
+  },
+  {
+    "key": "skills.deleteSymlinkMandatory",
+    "en": "Symlinks to these agents will be removed (mandatory):"
+  },
+  {
+    "key": "skills.deleteCopyOptional",
+    "en": "File copies in these agents are optional to delete:"
+  },
+  {
+    "key": "skills.deleteNoExports",
+    "en": "This skill has not been exported to any agent."
+  },
+  {
+    "key": "skills.confirmDeleteBtn",
+    "en": "Delete"
+  },
+  {
+    "key": "skills.addCustomAgent",
+    "en": "Add Custom Agent"
+  },
+  {
+    "key": "skills.customAgentName",
+    "en": "Agent name"
+  },
+  {
+    "key": "skills.customAgentNamePlaceholder",
+    "en": "e.g. MyAgent"
+  },
+  {
+    "key": "skills.customAgentPath",
+    "en": "Skills folder path"
+  },
+  {
+    "key": "skills.customAgentPathPlaceholder",
+    "en": "Pick or enter the skills directory path"
+  },
+  {
+    "key": "skills.pickFolder",
+    "en": "Pick Folder"
+  },
+  {
+    "key": "skills.customAgentNameRequired",
+    "en": "Agent name is required"
+  },
+  {
+    "key": "skills.customAgentPathRequired",
+    "en": "Folder path is required"
+  },
+  {
+    "key": "skills.customAgentAdded",
+    "en": "Custom agent added"
+  },
+  {
+    "key": "skills.customAgentAddError",
+    "en": "Failed to add custom agent"
+  },
+  {
+    "key": "skills.pickFolderError",
+    "en": "Failed to pick folder"
+  },
+  {
+    "key": "skills.agentManagement",
+    "en": "Agent Management"
+  },
+  {
+    "key": "skills.builtinAgentTag",
+    "en": "Built-in"
+  },
+  {
+    "key": "skills.customAgentTag",
+    "en": "Custom"
+  },
+  {
+    "key": "skills.deleteAgent",
+    "en": "Delete Agent"
+  },
+  {
+    "key": "skills.deleteAgentConfirm",
+    "en": "Delete this custom agent? Installed skills at its path are not removed."
+  },
+  {
+    "key": "skills.close",
+    "en": "Close"
+  },
+  {
+    "key": "skills.uninstall",
+    "en": "Uninstall"
+  },
+  {
+    "key": "skills.uninstallConfirm",
+    "en": "Uninstall this skill from {{agent}}? Removes the install (symlink or file copy) at its path."
+  },
+  {
+    "key": "skills.uninstallSuccess",
+    "en": "Uninstalled"
+  },
+  {
+    "key": "skills.uninstallError",
+    "en": "Failed to uninstall"
+  },
+  {
+    "key": "skills.installedSection",
+    "en": "Installed"
+  },
+  {
+    "key": "skills.notInstalledSection",
+    "en": "Not installed"
+  },
+  {
+    "key": "skills.noSkillsInAgent",
+    "en": "No skills found in this agent's path"
+  },
+  {
+    "key": "skills.openSkillFolder",
+    "en": "Open skill folder"
+  },
+  {
+    "key": "skills.symlinkSkill",
+    "en": "Symlink"
+  },
+  {
+    "key": "skills.symlinkSkillHint",
+    "en": "Soft-referenced skill, not importable (import from the agent holding the real directory)"
+  },
+  {
+    "key": "skills.selectFolder",
+    "en": "Select Folder"
+  },
+  {
+    "key": "skills.manualSelection",
+    "en": "Manual"
+  },
+  {
+    "key": "skills.noSkillFound",
+    "en": "No skill found (no SKILL.md)"
+  },
+  {
+    "key": "skills.manualSelectSkills",
+    "en": "Manually select skill(s)"
+  },
+  {
+    "key": "skills.discoverTitle",
+    "en": "Discover skills"
+  },
+  {
+    "key": "skills.discoverSearchPlaceholder",
+    "en": "Search skills.sh or paste a GitHub / skills.sh URL…"
+  },
+  {
+    "key": "skills.discoverInstall",
+    "en": "Install"
+  },
+  {
+    "key": "skills.discoverInstalls",
+    "en": "{{count}} installs"
+  },
+  {
+    "key": "skills.discoverNothingToInstall",
+    "en": "No importable skill found at that URL"
+  },
+  {
+    "key": "skills.visibilityPrivate",
+    "en": "Private"
+  },
+  {
+    "key": "skills.visibilityPublic",
+    "en": "Public"
+  },
+  {
+    "key": "skills.sharing",
+    "en": "Sharing"
+  },
+  {
+    "key": "skills.shareUsersPlaceholder",
+    "en": "Share with users (comma-separated usernames)"
+  },
+  {
+    "key": "skills.shareGroupsPlaceholder",
+    "en": "Share with user groups (comma-separated group names)"
+  },
+  {
+    "key": "skills.shareSaved",
+    "en": "Sharing settings saved"
+  },
+  {
+    "key": "skills.shareSaveError",
+    "en": "Failed to save sharing settings"
+  },
+  {
+    "key": "skills.allowSkillImport",
+    "en": "Allow importing skills to the shared library"
+  },
+  {
+    "key": "skills.importSourceArchive",
+    "en": "Zip archive"
+  },
+  {
+    "key": "skills.replaceHelp",
+    "en": "Importing a Skill with the same name as one you can edit replaces it right away, including published content. Files missing from the new import are removed. Publication settings are kept."
+  },
+  {
+    "key": "skills.publishGrantHint",
+    "en": "Publication is the grant: every member with access to a group can read and use this skill's published content there, regardless of share visibility (visibility only controls the dashboard catalog and the global endpoint)."
+  },
+  {
+    "key": "skills.publishGrantWarning",
+    "en": "After publishing, everyone in the group can read this skill — even if it is private or shared with specific users only."
+  },
+  {
+    "key": "users.userRole",
+    "en": "Standard user"
+  },
+  {
+    "key": "users.unsuspend",
+    "en": "Unsuspend user"
+  },
+  {
+    "key": "users.suspendedTag",
+    "en": "Suspended"
+  },
+  {
+    "key": "users.suspendError",
+    "en": "Failed to update suspension"
+  },
+  {
+    "key": "users.perm.title",
+    "en": "Fine-grained permissions"
+  },
+  {
+    "key": "users.perm.hint",
+    "en": "Per-domain access for non-admin users. Admins have full read-write access implicitly."
+  },
+  {
+    "key": "users.perm.dialogTitle",
+    "en": "User Permissions"
+  },
+  {
+    "key": "users.perm.bulkLabel",
+    "en": "Bulk apply"
+  },
+  {
+    "key": "users.perm.allReadonly",
+    "en": "All read-only"
+  },
+  {
+    "key": "users.perm.allReadwrite",
+    "en": "All read-write"
+  },
+  {
+    "key": "users.perm.saveError",
+    "en": "Failed to save permissions"
+  },
+  {
+    "key": "users.perm.cannotSuspendSelf",
+    "en": "You cannot suspend your own account"
+  },
+  {
+    "key": "users.perm.lastAdminGuard",
+    "en": "This action is not allowed on the last admin account"
+  },
+  {
+    "key": "users.perm.accountSuspended",
+    "en": "This account has been suspended"
+  },
+  {
+    "key": "users.perm.presetBasic",
+    "en": "Basic user"
+  },
+  {
+    "key": "users.perm.presetAdvanced",
+    "en": "Advanced user"
+  },
+  {
+    "key": "users.perm.presetAll",
+    "en": "Grant all"
+  },
+  {
+    "key": "users.perm.presetNone",
+    "en": "Clear"
+  },
+  {
+    "key": "users.perm.groupMenus",
+    "en": "Menus"
+  },
+  {
+    "key": "users.perm.groupSettings",
+    "en": "Settings sections"
+  },
+  {
+    "key": "users.perm.presetStandard",
+    "en": "Standard user (default)"
+  },
+  {
+    "key": "users.perm.tree.dashboard",
+    "en": "Dashboard"
+  },
+  {
+    "key": "users.perm.tree.servers",
+    "en": "Servers"
+  },
+  {
+    "key": "users.perm.tree.serversView",
+    "en": "View & search"
+  },
+  {
+    "key": "users.perm.tree.serversManage",
+    "en": "Add / edit / delete / import"
+  },
+  {
+    "key": "users.perm.tree.serversTools",
+    "en": "Tool config (enable/pin/description)"
+  },
+  {
+    "key": "users.perm.tree.serversCall",
+    "en": "Call tools & smart search"
+  },
+  {
+    "key": "users.perm.tree.groups",
+    "en": "Groups"
+  },
+  {
+    "key": "users.perm.tree.groupsView",
+    "en": "View"
+  },
+  {
+    "key": "users.perm.tree.groupsManage",
+    "en": "Add / edit / delete / import"
+  },
+  {
+    "key": "users.perm.tree.prompts",
+    "en": "Prompts"
+  },
+  {
+    "key": "users.perm.tree.promptsManage",
+    "en": "Add / edit / delete"
+  },
+  {
+    "key": "users.perm.tree.resources",
+    "en": "Resources"
+  },
+  {
+    "key": "users.perm.tree.resourcesManage",
+    "en": "Add / edit / delete"
+  },
+  {
+    "key": "users.perm.tree.skills",
+    "en": "Skills"
+  },
+  {
+    "key": "users.perm.tree.skillsView",
+    "en": "View & search"
+  },
+  {
+    "key": "users.perm.tree.skillsManage",
+    "en": "Import / export / delete / agents"
+  },
+  {
+    "key": "users.perm.tree.rag",
+    "en": "Knowledge Base"
+  },
+  {
+    "key": "users.perm.tree.ragView",
+    "en": "View & search & history"
+  },
+  {
+    "key": "users.perm.tree.ragManage",
+    "en": "Upload / delete / update / tags / settings / models / reindex"
+  },
+  {
+    "key": "users.perm.tree.decision",
+    "en": "Decision Support"
+  },
+  {
+    "key": "users.perm.tree.decisionView",
+    "en": "View & decide"
+  },
+  {
+    "key": "users.perm.tree.decisionManage",
+    "en": "Toggle / models / clear history"
+  },
+  {
+    "key": "users.perm.tree.market",
+    "en": "Market"
+  },
+  {
+    "key": "users.perm.tree.marketView",
+    "en": "Local & Registry browse"
+  },
+  {
+    "key": "users.perm.tree.marketCloud",
+    "en": "Cloud market"
+  },
+  {
+    "key": "users.perm.tree.logs",
+    "en": "Logs"
+  },
+  {
+    "key": "users.perm.tree.logsView",
+    "en": "View logs"
+  },
+  {
+    "key": "users.perm.tree.logsManage",
+    "en": "Clear logs"
+  },
+  {
+    "key": "users.perm.tree.activity",
+    "en": "Activity"
+  },
+  {
+    "key": "users.perm.tree.settings",
+    "en": "System Settings"
+  },
+  {
+    "key": "users.perm.tree.settingsRouting",
+    "en": "pages.settings.routeConfig"
+  },
+  {
+    "key": "users.perm.tree.settingsBearerKeys",
+    "en": "settings.bearerKeysSectionTitle"
+  },
+  {
+    "key": "users.perm.tree.settingsSmartRouting",
+    "en": "pages.settings.smartRouting"
+  },
+  {
+    "key": "users.perm.tree.settingsToolPolicies",
+    "en": "settings.toolPolicies.title"
+  },
+  {
+    "key": "users.perm.tree.settingsToolCompression",
+    "en": "settings.toolResultCompressionTitle"
+  },
+  {
+    "key": "users.perm.tree.settingsOauth",
+    "en": "pages.settings.oauthServer"
+  },
+  {
+    "key": "users.perm.tree.settingsMcpRouter",
+    "en": "settings.mcpRouterConfig"
+  },
+  {
+    "key": "users.perm.tree.settingsNameSeparator",
+    "en": "settings.systemSettings"
+  },
+  {
+    "key": "users.perm.tree.settingsModels",
+    "en": "settings.mvTitle"
+  },
+  {
+    "key": "users.perm.tree.settingsInstall",
+    "en": "settings.installConfig"
+  },
+  {
+    "key": "users.perm.tree.settingsExport",
+    "en": "settings.exportMcpSettings"
+  },
+  {
+    "key": "users.perm.tree.settingsDataCleanup",
+    "en": "settings.dataCleanup.title"
+  },
+  {
+    "key": "users.perm.tree.activityView",
+    "en": "View stats & records"
+  },
+  {
+    "key": "users.perm.tree.activityManage",
+    "en": "Clear activities"
+  },
+  {
+    "key": "users.perm.expandAll",
+    "en": "Expand all"
+  },
+  {
+    "key": "users.perm.collapseAll",
+    "en": "Collapse all"
+  },
+  {
+    "key": "users.usernameExists",
+    "en": "Username '{{name}}' already exists"
+  },
+  {
+    "key": "users.permissionDenied",
+    "en": "Permission denied"
+  },
+  {
+    "key": "users.adminRenameLocked",
+    "en": "System reserved account (rename disabled)"
+  },
+  {
+    "key": "users.suspendUntilPrompt",
+    "en": "Suspension duration: days (e.g. 7) or end date (e.g. 2026-12-31), empty = permanent"
+  },
+  {
+    "key": "users.suspendUntilInvalid",
+    "en": "Invalid suspension duration/date"
+  },
+  {
+    "key": "users.allowSkillImport",
+    "en": "Allow importing skills to the shared library"
+  },
+  {
+    "key": "server.resources",
+    "en": "Resources"
+  },
+  {
+    "key": "server.typeCustom",
+    "en": "Custom"
+  },
+  {
+    "key": "server.typeBuiltin",
+    "en": "Builtin"
+  },
+  {
+    "key": "server.builtinBadge",
+    "en": "Builtin"
+  },
+  {
+    "key": "server.builtinServer",
+    "en": "Built-in server (not editable/deletable)"
+  },
+  {
+    "key": "server.valueHidden",
+    "en": "Saved — hidden"
+  },
+  {
+    "key": "server.reinstallStarted",
+    "en": "Package update started..."
+  },
+  {
+    "key": "server.downloading",
+    "en": "Downloading"
+  },
+  {
+    "key": "server.updateTo",
+    "en": "Update to {{version}}"
+  },
+  {
+    "key": "server.checkStdioUpdates",
+    "en": "stdio update check"
+  },
+  {
+    "key": "server.checkStdioUpdatesStarted",
+    "en": "Checking {{count}} stdio server(s) for updates"
+  },
+  {
+    "key": "server.checkStdioUpdatesError",
+    "en": "Failed to start update check"
+  },
+  {
+    "key": "server.checkForUpdates",
+    "en": "Check for updates"
+  },
+  {
+    "key": "server.checkServerUpdateStarted",
+    "en": "Checking {{name}} for updates"
+  },
+  {
+    "key": "server.updateCheckFailed",
+    "en": "Update check failed for {{name}}"
+  },
+  {
+    "key": "server.updateAll",
+    "en": "Update all stdio ({{count}})"
+  },
+  {
+    "key": "server.updateAllConfirm",
+    "en": "This will clear the package cache and re-download dependencies for {{count}} server(s). They will restart. Continue?"
+  },
+  {
+    "key": "server.updateAllStarted",
+    "en": "Updating {{count}} server(s)"
+  },
+  {
+    "key": "server.updateAllError",
+    "en": "Failed to start update for {{count}} server(s)"
+  },
+  {
+    "key": "server.updatingAll",
+    "en": "Updating… ({{count}})"
+  },
+  {
+    "key": "server.dismissUpdates",
+    "en": "Dismiss update hints, back to check"
+  },
+  {
+    "key": "server.checkForUpdatesError",
+    "en": "Failed to check for updates"
+  },
+  {
+    "key": "server.openapi.specSecurityToggle",
+    "en": "Specification URL requires separate authentication"
+  },
+  {
+    "key": "server.openapi.specSecurityHelp",
+    "en": "Authentication for the OpenAPI specification download. Inherit uses the API auth behaviour; 'None' downloads the document anonymously; others name a credential used only for the document fetch."
+  },
+  {
+    "key": "server.oauth.connectStarted",
+    "en": "Authorization started — approve it in the browser window that just opened."
+  },
+  {
+    "key": "server.oauth.connectFailed",
+    "en": "Failed to start OAuth authorization"
+  },
+  {
+    "key": "server.oauth.disconnected",
+    "en": "OAuth disconnected"
+  },
+  {
+    "key": "server.oauth.connectSuccess",
+    "en": "OAuth authorization completed — credentials stored."
+  },
+  {
+    "key": "server.oauth.allowInsecureTokenEndpointHelpDesktop",
+    "en": "Off by default. Sends credentials and tokens to this upstream server over non-TLS. Only enable on trusted networks; HTTPS is recommended."
+  },
+  {
+    "key": "server.smartBadge",
+    "en": "Smart"
+  },
+  {
+    "key": "server.ragBadge",
+    "en": "RAG"
+  },
+  {
+    "key": "server.decisionBadge",
+    "en": "Decision"
+  },
+  {
+    "key": "server.ragBadgeTooltip",
+    "en": "RAG builtin tool: local knowledge base retrieval/file management, gated by the RAG toggle."
+  },
+  {
+    "key": "server.decisionBadgeTooltip",
+    "en": "Decision-support builtin tool, gated by the decision runtime toggle."
+  },
+  {
+    "key": "server.smartMetaRoute",
+    "en": "Smart Routing meta tools"
+  },
+  {
+    "key": "server.smartMetaTooltip",
+    "en": "Smart Routing meta tools: exposed ONLY via the /mcp/$smart endpoint — not available on regular /mcp or /api paths."
+  },
+  {
+    "key": "server.unknownError",
+    "en": "Unknown error"
+  },
+  {
+    "key": "server.smartSearch.title",
+    "en": "Relevance Search"
+  },
+  {
+    "key": "server.smartSearch.hint",
+    "en": "Hybrid (vector + keyword) search over the Smart Routing tool index. Pick a scope, type a query, and results are ranked by relevance score. Supports cross-lingual search: a Chinese query also matches English tool descriptions, and vice versa."
+  },
+  {
+    "key": "server.smartSearch.scope",
+    "en": "Scope"
+  },
+  {
+    "key": "server.smartSearch.scopeAll",
+    "en": "All servers & groups"
+  },
+  {
+    "key": "server.smartSearch.scopeGroup",
+    "en": "Group"
+  },
+  {
+    "key": "server.smartSearch.scopeServer",
+    "en": "Server"
+  },
+  {
+    "key": "server.smartSearch.queryPlaceholder",
+    "en": "Describe what you want to do…"
+  },
+  {
+    "key": "server.smartSearch.searchBtn",
+    "en": "Search"
+  },
+  {
+    "key": "server.smartSearch.results",
+    "en": "Results"
+  },
+  {
+    "key": "server.smartSearch.noResults",
+    "en": "No matching tools found."
+  },
+  {
+    "key": "server.smartSearch.score",
+    "en": "Score"
+  },
+  {
+    "key": "server.smartSearch.errMvNotRunning",
+    "en": "The embedding model is not running yet. Load it in Settings → Model & Vector, then try again."
+  },
+  {
+    "key": "server.smartSearch.errDisabled",
+    "en": "Smart Routing is not enabled. Enable it in Settings first."
+  },
+  {
+    "key": "server.smartSearch.resultsTruncated",
+    "en": "Only the top {{count}} matches are shown — refine the query to narrow the results."
+  }
+]

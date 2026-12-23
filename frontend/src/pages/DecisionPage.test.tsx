@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
 import { render, screen, waitFor, fireEvent, cleanup, within, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import '@/test/expectMatchers';
+
+beforeAll(() => {
+  Element.prototype.scrollIntoView = vi.fn();
+});
 
 // ---------------- mocks ----------------
 const tMock = vi.hoisted(() => (k: string, o?: Record<string, unknown>) => {
@@ -310,7 +314,9 @@ describe('DecisionPage', () => {
     await waitFor(() => expect(screen.getByTestId('pagination')).toBeInTheDocument());
     await userEvent.click(screen.getByTestId('page-btn-2'));
     await waitFor(() => expect(svc.listDecisionHistory).toHaveBeenCalledWith(10, 10));
-    fireEvent.change(document.getElementById('decisionPerPage')!, { target: { value: '50' } });
+    // Select 组件：点开 combobox（id 落在触发按钮上）再点 option
+    fireEvent.click(document.getElementById('decisionPerPage')!);
+    fireEvent.click(screen.getByRole('option', { name: '50' }));
     await waitFor(() => expect(svc.listDecisionHistory).toHaveBeenCalledWith(50, 0));
   });
 

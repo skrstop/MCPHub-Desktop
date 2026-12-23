@@ -1,6 +1,6 @@
 use crate::{
     auth as auth_util,
-    services::{bearer_key_service, config_service, http_server, settings_import},
+    services::{bearer_key_service, config_service, settings_import},
 };
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
@@ -11,7 +11,7 @@ use crate::commands::auth::SessionState;
 /// parity: must be a string of at most 100 chars after trimming, stored
 /// trimmed). `Ok(None)` = key absent (nothing to do). Extracted for unit
 /// testing (review round 13).
-fn validate_dashboard_name(
+pub(crate) fn validate_dashboard_name(
     config: &serde_json::Value,
 ) -> Result<Option<String>, String> {
     match config.get("dashboardName") {
@@ -25,6 +25,24 @@ fn validate_dashboard_name(
             }
             Ok(Some(trimmed.to_string()))
         }
+    }
+}
+
+/// #1711: routing.jsonBodyLimit 保存期校验（语法 = http_server::parse_body_limit_value
+/// 单一真源；范围 1kb–100mb）。非法值拒存，防「静默保存坏值」。
+pub(crate) fn validate_json_body_limit(config: &serde_json::Value) -> Result<(), String> {
+    let Some(v) = config.pointer("/routing/jsonBodyLimit") else {
+        return Ok(()); // 未传 = 不校验（存量值不锁死）
+    };
+    match v.as_str().map(crate::services::http_server::parse_body_limit_value) {
+        Some(Some(bytes))
+            if (crate::services::http_server::BODY_LIMIT_MIN_BYTES
+                ..=crate::services::http_server::BODY_LIMIT_MAX_BYTES)
+                .contains(&bytes) => Ok(()),
+        _ => Err(
+            "routing.jsonBodyLimit must be a string between 1kb and 100mb (e.g. 512kb, 1mb, 1.5mb, 0.05gb)"
+                .to_string(),
+        ),
     }
 }
 
@@ -73,11 +91,26 @@ pub async fn get_public_config() -> Result<serde_json::Value, String> {
         .and_then(|v| v.as_str())
         .unwrap_or("");
 
+    // 上游 #1840：品牌资产元数据进公共配置（sha256 作版本参数；字节经
+    // get_branding_asset_data 公共命令取）。
+    let branding_meta = |kind: crate::models::branding::BrandingAssetKind| async move {
+        crate::services::branding_service::get_metadata(kind)
+            .await
+            .ok()
+            .flatten()
+            .map(|m| serde_json::json!({ "sha256": m.sha256, "mimeType": m.mime_type }))
+    };
+    let branding = serde_json::json!({
+        "logo": branding_meta(crate::models::branding::BrandingAssetKind::Logo).await,
+        "favicon": branding_meta(crate::models::branding::BrandingAssetKind::Favicon).await,
+    });
+
     Ok(serde_json::json!({
         "skipAuth": skip_auth,
         "multiUser": multi_user,
         "permissions": permissions,
-        "dashboardName": dashboard_name
+        "dashboardName": dashboard_name,
+        "branding": branding
     }))
 }
 
@@ -151,11 +184,25 @@ pub(crate) async fn require_access_with_skip(
 
 #[tauri::command]
 pub async fn get_system_config(session: State<'_, SessionState>) -> Result<serde_json::Value, String> {
-    // Admin-gated: returns the same payload as get_settings (contains
-    // smartRouting.llmProviderApiKey-class secrets); without this gate a
-    // non-admin session could read it directly.
+    // settings 权限点可读（与 get_settings 同门）；载荷含秘密字段，非 admin
+    // 一律脱敏（T2.2：与 get_settings 收口为同一 redact_system_config_secrets）。
     require_access(&session, "settings").await?;
-    config_service::get().await.map_err(|e| e.to_string())
+    let is_admin = crate::services::data_scope::principal_from_session(&session)
+        .await
+        .map(|p| p.map(|p| p.is_admin).unwrap_or(false))
+        .unwrap_or(false);
+    let mut config = config_service::get().await.map_err(|e| e.to_string())?;
+    if !is_admin {
+        redact_system_config_secrets(&mut config);
+    }
+    // T5.2：adminMcp 返回 resolve 生效值（含 env 覆盖标记），不是原始配置。
+    let admin_mcp = crate::services::admin_mcp::settings::resolved_admin_mcp_settings().await;
+    config["adminMcp"] = serde_json::json!({
+        "enabled": admin_mcp.enabled,
+        "readOnly": admin_mcp.read_only,
+        "envOverridden": admin_mcp.env_overridden,
+    });
+    Ok(config)
 }
 
 #[tauri::command]
@@ -181,145 +228,7 @@ pub async fn update_system_config(session: State<'_, SessionState>, config: serd
             return Err("Admin access required to change authentication switches".to_string());
         }
     }
-    // 免登录模式与多用户体系互斥：开启 skipAuth 时同步关闭 multiUser
-    //（保存端清零 + is_multi_user_enabled 的行为短路双保险）。
-    let config = {
-        let mut config = config;
-        if config.pointer("/routing/skipAuth").and_then(|v| v.as_bool()) == Some(true) {
-            if let Some(r) = config.get_mut("routing").and_then(|v| v.as_object_mut()) {
-                r.insert("multiUser".to_string(), serde_json::Value::Bool(false));
-            }
-        }
-        config
-    };
-    // #1399: validate toolPolicies before persisting (origin serverController
-    // updateSystemConfig — invalid rules answer 400 with the message).
-    if let Some(tp) = config.get("toolPolicies") {
-        crate::services::tool_policy::validate_tool_policies(tp)?;
-    }
-    // #1411: validate dashboardName before persisting (origin serverController
-    // updateSystemConfig: must be a string of at most 100 chars, stored
-    // trimmed; anything else answered 400). Without this, a non-string or
-    // oversized value is transparently stored and silently ignored by
-    // get_public_config's as_str() — "saved" but never displayed.
-    let config = match validate_dashboard_name(&config) {
-        Ok(Some(trimmed)) => {
-            let mut c = config.clone();
-            c["dashboardName"] = serde_json::Value::String(trimmed);
-            c
-        }
-        Ok(None) => config,
-        Err(e) => return Err(e),
-    };
-    // httpPort 写入侧校验：非数字/越界值会被读取侧 as_u64() 静默回退默认
-    // 端口（UI 显示与实际绑定不一致），必须在保存时拒绝。
-    if let Some(p) = config.get("httpPort") {
-        let ok = p.as_u64().map(|v| (1..=65535).contains(&v)).unwrap_or(false);
-        if !ok {
-            return Err("httpPort must be an integer between 1 and 65535".to_string());
-        }
-    }
-    // Capture the PREVIOUS smartRouting.enabled so a false→true transition can
-    // pull the model + index up immediately (otherwise the user must restart
-    // the app before Smart Routing works — the UI switch implies live effect).
-    let prev_smart_enabled = config_service::get()
-        .await
-        .ok()
-        .and_then(|c| {
-            c.get("smartRouting")
-                .and_then(|r| r.get("enabled"))
-                .and_then(|v| v.as_bool())
-        })
-        .unwrap_or(false);
-
-    let result = config_service::update(&config).await.map_err(|e| e.to_string())?;
-    // Sync HTTP server state (start/stop) based on updated config
-    http_server::sync_with_config().await;
-
-    // MCP tool description language: refresh the cached resolution whenever
-    // either key is touched, and rebuild the builtin smart-index rows whenever
-    // the RESOLVED language actually changes — regardless of which key caused
-    // it (explicit toolLanguage edit, or a uiLanguage heal/write re-resolving
-    // "auto"). The refresh+compare is serialized inside
-    // `refresh_from_config_and_report_change` (concurrent config writes could
-    // otherwise interleave a stale snapshot into the detection window). The
-    // rebuild stays remove+sync as a guarantee: the skip-check hash covers
-    // inputSchema (which embeds the localized prop texts) but excludes the
-    // tool-level description, so plain sync would converge only by side
-    // effect. Untested glue — see the tool-language report's coverage note.
-    // Decision runtime device: the model cache is device-bound (a loaded
-    // instance keeps its candle Device). Invalidate on a device write so the
-    // next decide reloads on the new device (hot effect — no restart).
-    if config
-        .get("decision")
-        .and_then(|d| d.get("device"))
-        .is_some()
-    {
-        crate::services::decision_service::invalidate_model_cache().await;
-    }
-
-    let mcp_patch = config.get("mcp");
-    let tool_lang_touched = mcp_patch.and_then(|m| m.get("toolLanguage")).is_some();
-    let ui_lang_touched = mcp_patch.and_then(|m| m.get("uiLanguage")).is_some();
-    if tool_lang_touched || ui_lang_touched {
-        if crate::services::tool_i18n::refresh_from_config_and_report_change().await {
-            tauri::async_runtime::spawn(async move {
-                // 不先 remove：inputSchema 已含本地化文案 ⇒ toolset hash 必变 ⇒
-                // save 的 skip-check 必不命中，save 自身 delete+insert 是原子
-                // 替换；先 remove 反而在 save 失败时丢行（无人补回）。
-                crate::rag::service::sync_builtin_index().await;
-            });
-        }
-    }
-
-    // Smart Routing enable/disable transitions (fire-and-forget; errors logged).
-    let new_smart_enabled = result
-        .get("smartRouting")
-        .and_then(|r| r.get("enabled"))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    if !prev_smart_enabled && new_smart_enabled {
-        let Some(app) = crate::mcp::progress::get_app_handle().cloned() else {
-            log::warn!("[smart] post-enable hook skipped: app handle not ready");
-            return Ok(result);
-        };
-        tauri::async_runtime::spawn(async move {
-            match crate::mv::ensure_started("smart", &app).await {
-                Ok(_) => {
-                    // Model up — index the connected servers (skip-check makes
-                    // repeat runs cheap; no-op when already indexed).
-                    if let Err(e) = crate::smart_routing::index::reindex_all().await {
-                        log::warn!("[smart] post-enable reindex: {}", e);
-                    }
-                }
-                Err(e) => log::error!("[smart] post-enable model start failed: {:#}", e),
-            }
-        });
-    } else if !new_smart_enabled
-        && config
-            .get("smartRouting")
-            .and_then(|r| r.get("enabled"))
-            .is_some()
-    {
-        // Idempotent disable hook: fires on EVERY update whose patch sets
-        // smartRouting.enabled=false (not just prev=true transitions). A
-        // concurrent enable+disable pair both reading the same prev would
-        // otherwise lose the disable hook entirely (review round 10).
-        // release("smart") is a no-op when smart holds no consumer, so
-        // running it unconditionally here is safe. Only release when RAG
-        // isn't holding the model too. Release INSIDE a spawned task that
-        // first waits for any in-flight enable-load: a fast enable→disable
-        // would otherwise take the (still empty) runtime slot and leak the
-        // model running with zero consumers once the load completes.
-        let rag_enabled = crate::rag::service::config_enabled().await;
-        if !rag_enabled {
-            tauri::async_runtime::spawn(async move {
-                crate::mv::wait_while_initializing(std::time::Duration::from_secs(180)).await;
-                crate::mv::release("smart").await;
-            });
-        }
-    }
-    Ok(result)
+    crate::services::config_service::update_system_config_service(config).await
 }
 
 /// Returns the full settings payload expected by the frontend SettingsContext:
@@ -340,17 +249,20 @@ pub async fn get_settings(session: State<'_, SessionState>) -> Result<serde_json
     let system_config = config_service::get().await.map_err(|e| e.to_string())?;
     let mut system_config = system_config;
     if !is_admin {
-        if let Some(sr) = system_config.get_mut("smartRouting").and_then(|v| v.as_object_mut()) {
-            if sr.contains_key("llmProviderApiKey") {
-                sr.insert("llmProviderApiKey".to_string(), serde_json::Value::String("***REDACTED***".to_string()));
-            }
-        }
+        redact_system_config_secrets(&mut system_config);
     }
     let bearer_keys = if is_admin {
         bearer_key_service::list_all().await.map_err(|e| e.to_string())?
     } else {
         Vec::new()
     };
+    // T5.2：adminMcp 返回 resolve 生效值（含 env 覆盖标记），不是原始配置。
+    let admin_mcp = crate::services::admin_mcp::settings::resolved_admin_mcp_settings().await;
+    system_config["adminMcp"] = serde_json::json!({
+        "enabled": admin_mcp.enabled,
+        "readOnly": admin_mcp.read_only,
+        "envOverridden": admin_mcp.env_overridden,
+    });
     Ok(serde_json::json!({
         "systemConfig": system_config,
         "bearerKeys": bearer_keys
@@ -439,6 +351,24 @@ fn is_sensitive_flag(lower_arg: &str) -> bool {
         || flag.starts_with("secret")
         || flag.starts_with("password")
         || flag.starts_with("authorization")
+}
+
+/// 非 admin 可读 settings/systemConfig 时必须脱敏的秘密路径（JSON Pointer）。
+/// 加脱敏点 = 本表加一行。
+const SECRET_CONFIG_POINTERS: [&str; 1] = [
+    "/smartRouting/llmProviderApiKey",
+];
+const REDACTED_PLACEHOLDER: &str = "***REDACTED***";
+
+/// 就地脱敏 systemConfig 中的秘密叶子（键存在才替换，缺失不补造）。
+pub fn redact_system_config_secrets(config: &mut serde_json::Value) {
+    for pointer in SECRET_CONFIG_POINTERS {
+        if let Some(v) = config.pointer_mut(pointer) {
+            if !v.is_null() {
+                *v = serde_json::Value::String(REDACTED_PLACEHOLDER.to_string());
+            }
+        }
+    }
 }
 
 fn redact_map(map: HeaderMapCfg) -> HeaderMapCfg {
@@ -746,6 +676,34 @@ pub async fn save_settings_json(
 }
 
 #[cfg(test)]
+mod json_body_limit_tests {
+    use super::validate_json_body_limit;
+
+    /// #1711：保存期校验矩阵（语法 = parse_body_limit_value 单一真源）。
+    #[test]
+    fn validate_json_body_limit_matrix() {
+        for bad in ["0", "512", "abc", "200mb"] {
+            assert!(
+                validate_json_body_limit(&serde_json::json!({"routing": {"jsonBodyLimit": bad}})).is_err(),
+                "{bad} must be rejected"
+            );
+        }
+        // 非字符串值拒
+        assert!(validate_json_body_limit(&serde_json::json!({"routing": {"jsonBodyLimit": 1048576}})).is_err());
+        // 合法值过（含边界与小数/gb 定案）
+        for good in ["1kb", "100mb", "1.5mb", "0.05gb"] {
+            assert!(
+                validate_json_body_limit(&serde_json::json!({"routing": {"jsonBodyLimit": good}})).is_ok(),
+                "{good} must be accepted"
+            );
+        }
+        // 无该键 = 不校验
+        assert!(validate_json_body_limit(&serde_json::json!({})).is_ok());
+        assert!(validate_json_body_limit(&serde_json::json!({"routing": {}})).is_ok());
+    }
+}
+
+#[cfg(test)]
 mod dashboard_name_tests {
     use super::validate_dashboard_name;
 
@@ -796,5 +754,40 @@ mod dashboard_name_tests {
         let padded_over = format!("{}{}", " ".repeat(99), "x".repeat(101));
         let cfg = serde_json::json!({ "dashboardName": padded_over });
         assert!(validate_dashboard_name(&cfg).is_err());
+    }
+}
+
+#[cfg(test)]
+mod redact_system_config_secrets_tests {
+    use super::{redact_system_config_secrets, REDACTED_PLACEHOLDER};
+    use serde_json::json;
+
+    /// T2.2：脱敏点表驱动 4 用例（加脱敏点 = 表加一行 + 本测试加一行）。
+    #[test]
+    fn redact_system_config_secrets_table() {
+        // ① 秘密键存在 → 被替换，其余键原样
+        let mut both = json!({
+            "smartRouting": { "llmProviderApiKey": "sk-secret", "model": "gpt" },
+            "other": 1
+        });
+        redact_system_config_secrets(&mut both);
+        assert_eq!(both["smartRouting"]["llmProviderApiKey"], json!(REDACTED_PLACEHOLDER));
+        assert_eq!(both["smartRouting"]["model"], json!("gpt"), "非秘密键不得被改");
+        assert_eq!(both["other"], json!(1));
+
+        // ② 只存在其一 → 只替换该键，缺失键不补造
+        let mut one = json!({ "smartRouting": { "llmProviderApiKey": "sk-secret" } });
+        redact_system_config_secrets(&mut one);
+        assert_eq!(one["smartRouting"]["llmProviderApiKey"], json!(REDACTED_PLACEHOLDER));
+
+        // ③ 空对象 → 不补造任何键
+        let mut empty = json!({});
+        redact_system_config_secrets(&mut empty);
+        assert_eq!(empty, json!({}), "空对象不得被补造秘密键");
+
+        // ④ 键为 null → 不替换（保持 null，不补成占位符）
+        let mut nulled = json!({ "smartRouting": { "llmProviderApiKey": null } });
+        redact_system_config_secrets(&mut nulled);
+        assert!(nulled["smartRouting"]["llmProviderApiKey"].is_null(), "null 值不得被替换成占位符");
     }
 }

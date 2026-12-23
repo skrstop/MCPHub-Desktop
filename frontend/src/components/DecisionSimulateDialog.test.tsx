@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import DecisionSimulateDialog from './DecisionSimulateDialog';
+
+beforeAll(() => {
+  Element.prototype.scrollIntoView = vi.fn();
+});
 
 afterEach(cleanup);
 
@@ -114,10 +118,11 @@ describe('DecisionSimulateDialog', () => {
 
   it('切换决策类型', () => {
     render(<DecisionSimulateDialog onClose={() => {}} enabled={true} />);
-    const select = document.querySelector('select') as HTMLSelectElement;
-    expect(select.value).toBe('choice');
-    fireEvent.change(select, { target: { value: 'score' } });
-    expect(select.value).toBe('score');
+    const combobox = screen.getByRole('combobox');
+    expect(combobox.textContent).toContain('pages.decision.type_choice');
+    fireEvent.click(combobox);
+    fireEvent.click(screen.getByRole('option', { name: 'pages.decision.type_score' }));
+    expect(combobox.textContent).toContain('pages.decision.type_score');
     expect(screen.getByText('pages.decision.type_score')).toBeTruthy();
   });
 
@@ -134,8 +139,7 @@ describe('DecisionSimulateDialog', () => {
     expect((inputs[0] as unknown as HTMLTextAreaElement).value).toBe('s');
     expect(inputs[2].value).toBe('');
     expect(inputs[3].value).toBe('');
-    const select = document.querySelector('select') as HTMLSelectElement;
-    expect(select.value).toBe('score');
+    expect(screen.getByRole('combobox').textContent).toContain('pages.decision.type_score');
   });
 
   it('非 Escape 按键不关闭弹框', () => {

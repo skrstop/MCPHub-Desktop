@@ -78,3 +78,26 @@ export const localizeSmartSearchError = (
   }
   return message;
 };
+
+/** #1720 L1：构造搜索过滤参数（丢空串、trim、去重保留首见；两项都空 → undefined）。 */
+export const buildSmartSearchFilters = (
+  tags?: string[],
+  servers?: string[],
+): { tags?: string[]; servers?: string[] } | undefined => {
+  const clean = (list?: string[]): string[] | undefined => {
+    if (!list?.length) return undefined;
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const item of list) {
+      const v = item.trim();
+      if (!v || seen.has(v)) continue;
+      seen.add(v);
+      out.push(v);
+    }
+    return out.length ? out : undefined;
+  };
+  const t = clean(tags);
+  const s = clean(servers);
+  if (!t && !s) return undefined;
+  return { ...(t ? { tags: t } : {}), ...(s ? { servers: s } : {}) };
+};

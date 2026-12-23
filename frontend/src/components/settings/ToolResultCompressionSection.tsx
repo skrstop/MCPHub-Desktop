@@ -1,6 +1,7 @@
 import React from 'react';
 import { useSettingsDraft } from '@/hooks/useSettingsDraft';
 import { useTranslation } from 'react-i18next';
+import { Select } from '@/components/ui/Select';
 import { FileText } from 'lucide-react';
 import { Switch } from '@/components/ui/ToggleGroup';
 import { useToast } from '@/contexts/ToastContext';
@@ -13,6 +14,8 @@ interface ToolResultCompressionConfig {
   minTokens: number;
   maxOutputTokens: number;
   strategy: 'auto' | 'json' | 'log' | 'search' | 'diff' | 'text';
+  binaryPayloadMaxTokens: number;
+  excludedServers: string[];
 }
 
 interface ToolResultCompressionSectionProps {
@@ -21,7 +24,13 @@ interface ToolResultCompressionSectionProps {
   loading: boolean;
   config: ToolResultCompressionConfig;
   updateConfig: (
-    key: 'enabled' | 'minTokens' | 'maxOutputTokens' | 'strategy',
+    key:
+      | 'enabled'
+      | 'minTokens'
+      | 'maxOutputTokens'
+      | 'strategy'
+      | 'binaryPayloadMaxTokens'
+      | 'excludedServers',
     value: unknown,
   ) => Promise<unknown> | unknown;
   updateConfigBatch: (updates: Record<string, unknown>) => Promise<unknown> | unknown;
@@ -42,10 +51,14 @@ const ToolResultCompressionSection: React.FC<ToolResultCompressionSectionProps> 
     minTokens: string;
     maxOutputTokens: string;
     strategy: 'auto' | 'json' | 'log' | 'search' | 'diff' | 'text';
+    binaryPayloadMaxTokens: string;
+    excludedServers: string;
   }>({
     minTokens: String(config.minTokens || 2000),
     maxOutputTokens: String(config.maxOutputTokens || 1200),
     strategy: config.strategy || 'auto',
+    binaryPayloadMaxTokens: String(config.binaryPayloadMaxTokens || 25000),
+    excludedServers: (config.excludedServers || []).join(', '),
   });
 
   const parsePositiveIntegerSetting = (value: string, label: string): number | null => {
@@ -58,7 +71,7 @@ const ToolResultCompressionSection: React.FC<ToolResultCompressionSectionProps> 
   };
 
   const handleConfigChange = (
-    key: 'minTokens' | 'maxOutputTokens' | 'strategy',
+    key: 'minTokens' | 'maxOutputTokens' | 'strategy' | 'binaryPayloadMaxTokens' | 'excludedServers',
     value: string,
   ) => {
     draft.setField(key, value as any);
@@ -81,6 +94,22 @@ const ToolResultCompressionSection: React.FC<ToolResultCompressionSectionProps> 
     );
     if (maxOutputTokens === null) return;
 
+    const binaryPayloadMaxTokens = parsePositiveIntegerSetting(
+      draft.values.binaryPayloadMaxTokens,
+      t('settings.toolResultCompressionBinaryPayloadMaxTokens') || 'Binary payload limit',
+    );
+    if (binaryPayloadMaxTokens === null) return;
+
+    // excludedServers：逗号分隔 → trim / 去空 / 去重 / 截 200（与 Rust normalize 同规则）。
+    const excludedServers = Array.from(
+      new Set(
+        draft.values.excludedServers
+          .split(',')
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0),
+      ),
+    ).slice(0, 200);
+
     const updates: any = {};
     if (minTokens !== config.minTokens) {
       updates.minTokens = minTokens;
@@ -91,6 +120,12 @@ const ToolResultCompressionSection: React.FC<ToolResultCompressionSectionProps> 
     if (draft.values.strategy !== config.strategy) {
       updates.strategy = draft.values.strategy;
     }
+    if (binaryPayloadMaxTokens !== config.binaryPayloadMaxTokens) {
+      updates.binaryPayloadMaxTokens = binaryPayloadMaxTokens;
+    }
+    if (JSON.stringify(excludedServers) !== JSON.stringify(config.excludedServers || [])) {
+      updates.excludedServers = excludedServers;
+    }
 
     if (Object.keys(updates).length > 0) {
       const epoch = draft.beginSave();
@@ -100,6 +135,8 @@ const ToolResultCompressionSection: React.FC<ToolResultCompressionSectionProps> 
         minTokens: String(minTokens),
         maxOutputTokens: String(maxOutputTokens),
         strategy: draft.values.strategy,
+        binaryPayloadMaxTokens: String(binaryPayloadMaxTokens),
+        excludedServers: excludedServers.join(', '),
       }, epoch);
     } else {
       showToast(t('settings.noChanges') || 'No changes to save', 'info');
@@ -182,19 +219,20 @@ const ToolResultCompressionSection: React.FC<ToolResultCompressionSectionProps> 
                       'Auto detects JSON, logs, search output, diffs, and plain text.'}
                   </p>
                 </div>
-                <select
+                <Select
+                  className="w-full"
                   value={draft.values.strategy}
-                  onChange={(e) => handleConfigChange('strategy', e.target.value as any)}
-                  className="flex-1 mt-1 block w-full py-2 px-3 border border-gray-300 bg-white dark:bg-[var(--hub-item)] rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-select"
+                  onChange={(nextValue) => handleConfigChange('strategy', nextValue as any)}
                   disabled={loading}
-                >
-                  <option value="auto">Auto</option>
-                  <option value="json">JSON</option>
-                  <option value="log">Log</option>
-                  <option value="search">Search</option>
-                  <option value="diff">Diff</option>
-                  <option value="text">Text</option>
-                </select>
+                  options={[
+                    { value: 'auto', label: t('settings.toolResultCompressionAuto') },
+                    { value: 'json', label: 'JSON' },
+                    { value: 'log', label: t('settings.toolResultCompressionLog') },
+                    { value: 'search', label: t('settings.toolResultCompressionSearch') },
+                    { value: 'diff', label: t('settings.toolResultCompressionDiff') },
+                    { value: 'text', label: t('settings.toolResultCompressionText') },
+                  ]}
+                />
               </div>
 
               <div className="grid gap-3 md:grid-cols-2">
@@ -238,6 +276,46 @@ const ToolResultCompressionSection: React.FC<ToolResultCompressionSectionProps> 
                     disabled={loading}
                   />
                 </div>
+
+                <div className="p-3 bg-gray-50 dark:bg-[var(--hub-item)] rounded-md">
+                  <div className="mb-2">
+                    <h3 className="font-medium text-gray-700">
+                      {t('settings.toolResultCompressionBinaryPayloadMaxTokens') ||
+                        'Binary payload limit'}
+                    </h3>
+                    <p className="text-xs text-gray-500 mt-1">
+                      {t('settings.toolResultCompressionBinaryPayloadMaxTokensDescription') ||
+                        'Encoded binary payloads above this token count are refused, never cut.'}
+                    </p>
+                  </div>
+                  <input
+                    type="number"
+                    min="1"
+                    value={draft.values.binaryPayloadMaxTokens}
+                    onChange={(e) => handleConfigChange('binaryPayloadMaxTokens', e.target.value)}
+                    className="flex-1 mt-1 block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
+                    disabled={loading}
+                  />
+                </div>
+              </div>
+
+              <div className="p-3 bg-gray-50 dark:bg-[var(--hub-item)] rounded-md">
+                <div className="mb-2">
+                  <h3 className="font-medium text-gray-700">
+                    {t('settings.toolResultCompressionExcludedServers') || 'Excluded servers'}
+                  </h3>
+                  <p className="text-xs text-gray-500 mt-1">
+                    {t('settings.toolResultCompressionExcludedServersDescription') ||
+                      'Comma-separated server names whose tool results are never compressed.'}
+                  </p>
+                </div>
+                <input
+                  type="text"
+                  value={draft.values.excludedServers}
+                  onChange={(e) => handleConfigChange('excludedServers', e.target.value)}
+                  className="flex-1 mt-1 block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
+                  disabled={loading}
+                />
               </div>
             </div>
 

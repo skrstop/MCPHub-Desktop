@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Select } from '@/components/ui/Select';
 import { Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import type { ToolPolicyRule } from '../types';
 import {
@@ -192,26 +193,15 @@ const ToolPolicyPanel: React.FC<ToolPolicyPanelProps> = ({
                       </label>
                       <label className="text-sm min-w-0">
                         {t('settings.toolPolicies.effect')}
-                        <div className="relative mt-1">
-                          <select
-                            className="block w-full h-[38px] py-0 pl-3 pr-8 border border-gray-300 rounded-md form-input text-sm appearance-none"
-                            value={rule.effect}
-                            onChange={(e) => change(index, 'effect', e.target.value)}
-                          >
-                            <option value="deny">{t('settings.toolPolicies.deny')}</option>
-                            <option value="allow">{t('settings.toolPolicies.allow')}</option>
-                          </select>
-                          <svg
-                            className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--hub-ink-3)]"
-                            viewBox="0 0 20 20"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="1.5"
-                            aria-hidden="true"
-                          >
-                            <path d="M6 8l4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
-                          </svg>
-                        </div>
+                        <Select
+                          className="block w-full mt-1"
+                          value={rule.effect}
+                          onChange={(nextValue) => change(index, 'effect', nextValue)}
+                          options={[
+                            { value: 'deny', label: t('settings.toolPolicies.deny') },
+                            { value: 'allow', label: t('settings.toolPolicies.allow') },
+                          ]}
+                        />
                       </label>
                       {selectors.map((selector) => {
                         const listId = `policy-${index}-${selector}`;

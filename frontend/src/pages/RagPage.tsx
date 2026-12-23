@@ -40,8 +40,11 @@ import {
   Ban,
   History,
   GitCompare,
+  CornerUpLeft,
 } from 'lucide-react';
 import GitIcon from '@/components/icons/GitIcon';
+import { Select } from '@/components/ui/Select';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { Switch } from '@/components/ui/ToggleGroup';
 import Pagination from '@/components/ui/Pagination';
 import FileTypeRenderer from '@/components/ui/FileTypeRenderer';
@@ -56,7 +59,7 @@ import { useRagData } from '@/hooks/useRagData';
 import ReindexDialog from '@/components/ReindexDialog';
 import { useSettingsData } from '@/hooks/useSettingsData';
 import { useDomainAccess } from '@/utils/domainAccess';
-import { getRagTools, ragDocSearchPaged, ragTagSearchPaged, getOcrStatus, pickRagGitRepo, cancelRagGitPick, getGitSourceErrors, listRagExcludedPaths, setRagExcludedPaths, refreshRagSource, previewRagSourceUpdate, getRagGitCloneDir, setRagSourceAlias, listRagDocHistory, getRagDocHistory, deleteRagDocHistory, diffRagDocHistory, openRagDocHistorySource, openRagDocHistoryLocation } from '@/services/ragService';
+import { getRagTools, ragDocSearchPaged, ragTagSearchPaged, getOcrStatus, pickRagGitRepo, cancelRagGitPick, getGitSourceErrors, listRagExcludedPaths, setRagExcludedPaths, refreshRagSource, previewRagSourceUpdate, getRagGitCloneDir, setRagSourceAlias, listRagDocHistory, getRagDocHistory, deleteRagDocHistory, diffRagDocHistory, openRagDocHistorySource, openRagDocHistoryLocation, restoreRagDocHistory } from '@/services/ragService';
 import RagDocTree, { type RagDocTreeHandle } from '@/components/ui/RagDocTree';
 import { RagDoc, RagDocHistoryVersion, RagDocInfo, RagModelInfo, RagFolderScan, RagScanFile, RagPickedFile, RagSettings, RagTagStat, RagUpdateCheck, RagOcrStatus, BatchPreview, DocSource, GitSourceError } from '@/types';
 
@@ -365,6 +368,9 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
   const [historySelected, setHistorySelected] = useState<Set<number>>(new Set());
   const [historyDeleting, setHistoryDeleting] = useState(false);
   const [historyViewDoc, setHistoryViewDoc] = useState<RagDoc | null>(null);
+  // B13/T14.3 设为主版本：busy + 待确认目标。
+  const [historyRestoring, setHistoryRestoring] = useState(false);
+  const [historyRestoreTarget, setHistoryRestoreTarget] = useState<number | null>(null);
   // The history version currently open in the detail dialog — 查看源文件
   // opens THIS version's archived raw original (history/v{n}{raw_ext}),
   // never the current doc's source.
@@ -1186,6 +1192,23 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
 
   // 对比：入参 1 个版本 = 该版本 vs 当前文档（toVersion 缺省）；
   // 2 个版本 = 两个历史版本之间（旧 → 新）。结果在 DiffDialog 可视化着色。
+  // B13/T14.3 设为主版本：当前入史 + 历史上台 + 重嵌；完成后刷新历史列表。
+  const handleHistoryRestore = async (version: number) => {
+    if (!historyDoc) return;
+    setHistoryRestoring(true);
+    try {
+      await restoreRagDocHistory(historyDoc.id, version);
+      showToast(t('pages.rag.historyRestored', { version }), 'success');
+      setHistoryRestoreTarget(null);
+      const versions = await listRagDocHistory(historyDoc.id);
+      setHistoryVersions(versions);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : t('pages.rag.historyRestoreFailed'), 'error');
+    } finally {
+      setHistoryRestoring(false);
+    }
+  };
+
   const handleHistoryCompare = async (versions: number[]) => {
     /* v8 ignore next 1 — 对比按钮在选中数 ≠2 时 disabled */
     if (!historyDoc || versions.length === 0 || versions.length > 2) return;
@@ -2266,19 +2289,20 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
             </div>
             <div className="flex-[2] flex items-center justify-end gap-2 flex-shrink-0">
               <label htmlFor="ragPerPage">{t('common.itemsPerPage')}:</label>
-              <select
+              <Select
                 id="ragPerPage"
-                value={docPageSize}
-                onChange={(e) => handleDocPageSizeChange(Number(e.target.value))}
+                value={String(docPageSize)}
+                onChange={(nextValue) => handleDocPageSizeChange(Number(nextValue))}
                 disabled={pageLoading}
-                className="hub-input"
-                style={{ height: 26, width: 70, padding: '0 6px', fontSize: 12 }}
-              >
-                <option value={10}>10</option>
-                <option value={20}>20</option>
-                <option value={50}>50</option>
-                <option value={100}>100</option>
-              </select>
+                size="sm"
+                style={{ width: 70 }}
+                options={[
+                  { value: '10', label: '10' },
+                  { value: '20', label: '20' },
+                  { value: '50', label: '50' },
+                  { value: '100', label: '100' },
+                ]}
+              />
             </div>
           </div>
         </div>
@@ -2486,6 +2510,21 @@ const RagPage: React.FC = () => {  const { t } = useTranslation();
           onOpenLocation={(v) => void handleHistoryOpenLocation(v)}
           onDelete={(versions) => void handleHistoryDelete(versions)}
           onCompare={(versions) => void handleHistoryCompare(versions)}
+          onRestore={(v) => setHistoryRestoreTarget(v)}
+          restoring={historyRestoring}
+        />
+      )}
+
+      {/* B13/T14.3 设为主版本确认：当前内容将存为新历史版本（历史只增不改）。 */}
+      {historyRestoreTarget !== null && (
+        <ConfirmDialog
+          isOpen
+          onClose={() => setHistoryRestoreTarget(null)}
+          onConfirm={() => void handleHistoryRestore(historyRestoreTarget)}
+          title={t('pages.rag.historySetCurrent')}
+          message={t('pages.rag.historySetCurrentConfirm', { version: historyRestoreTarget })}
+          confirmDisabled={historyRestoring}
+          variant="info"
         />
       )}
 
@@ -4061,6 +4100,8 @@ const SearchSettingsDialog: React.FC<{
   const [chunkSize, setChunkSize] = useState(initial.chunkSize === 0 ? resolvedSize : initial.chunkSize);
   const [chunkOverlap, setChunkOverlap] = useState(initial.chunkOverlap === 0 ? resolvedOverlap : initial.chunkOverlap);
   const [chunkAuto, setChunkAuto] = useState(initial.chunkSize === 0);
+  // 分块策略（策略模式）：auto = 本地静态语义分派（当前唯一注册策略）。
+  const [chunkStrategy, setChunkStrategy] = useState(initial.chunkStrategy || 'auto');
   // Auto doc update (timed batch re-index): on/off + interval (minutes).
   // Backend clamps the interval to [60s, 86400s]; the slider works in minutes
   // ([1, 1440]) for readability and converts on save. `?? fallbacks` cover a
@@ -4127,6 +4168,22 @@ const SearchSettingsDialog: React.FC<{
             <p className="text-[12px] font-medium" style={{ color: 'var(--hub-ink-2)' }}>
               {t('pages.rag.chunkingSection')}
             </p>
+            {/* 分块策略（策略模式）：当前仅本地静态（auto）；后续模型分块等
+                新策略注册后在此下拉扩展。 */}
+            <div>
+              <p className="text-[13px] mb-1" style={{ color: 'var(--hub-ink)' }}>
+                {t('pages.rag.chunkStrategy')}
+              </p>
+              <Select
+                value={chunkStrategy}
+                onChange={(v) => setChunkStrategy(v || 'auto')}
+                options={[{ value: 'auto', label: t('pages.rag.chunkStrategyAuto') }]}
+                aria-label={t('pages.rag.chunkStrategy')}
+              />
+              <p className="mt-1 text-[12px]" style={{ color: 'var(--hub-ink-3)' }}>
+                {t('pages.rag.chunkStrategyHint')}
+              </p>
+            </div>
             <label className="flex items-center gap-2 text-[13px] cursor-pointer" style={{ color: 'var(--hub-ink)' }}>
               <input
                 type="checkbox"
@@ -4263,6 +4320,7 @@ const SearchSettingsDialog: React.FC<{
                 // Auto: send 0 so the backend resolves per loaded model.
                 chunkSize: chunkAuto ? 0 : chunkSize,
                 chunkOverlap: chunkAuto ? 0 : chunkOverlap,
+                chunkStrategy,
                 autoUpdateEnabled,
                 autoUpdateIntervalSecs: autoUpdateIntervalMin * 60,
                 docLoadChunkKb,
@@ -4990,7 +5048,10 @@ const HistoryDialog: React.FC<{
   onDelete: (versions: number[]) => void;
   /** Compare: 1 version = vs current doc; 2 versions = between the two. */
   onCompare: (versions: number[]) => void;
-}> = ({ doc, versions, loading, selected, deleting, diffLoading, onToggle, onClose, onViewDetail, onOpenLocation, onDelete, onCompare }) => {
+  /** B13/T14.3 设为主版本：当前入史 + 该历史上台（历史只增不改）。 */
+  onRestore: (version: number) => void;
+  restoring: boolean;
+}> = ({ doc, versions, loading, selected, deleting, diffLoading, onToggle, onClose, onViewDetail, onOpenLocation, onDelete, onCompare, onRestore, restoring }) => {
   const { t } = useTranslation();
   const allSelected = versions.length > 0 && versions.every((v) => selected.has(v.version));
   return (
@@ -5081,6 +5142,15 @@ const HistoryDialog: React.FC<{
                     disabled={deleting || diffLoading}
                   >
                     {diffLoading ? <Loader2 size={13} className="animate-spin" /> : <GitCompare size={13} />}
+                  </button>
+                  <button
+                    className="hub-icon-btn sm flex-shrink-0"
+                    onClick={() => onRestore(v.version)}
+                    title={t('pages.rag.historySetCurrent', '设为主版本')}
+                    disabled={deleting || restoring}
+                    style={{ color: 'var(--hub-accent)' }}
+                  >
+                    {restoring ? <Loader2 size={13} className="animate-spin" /> : <CornerUpLeft size={13} />}
                   </button>
                   <button
                     className="hub-icon-btn sm flex-shrink-0"

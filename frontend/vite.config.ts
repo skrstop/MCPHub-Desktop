@@ -3,7 +3,25 @@ import react from '@vitejs/plugin-react';
 import path from 'path';
 import tailwindcss from '@tailwindcss/vite';
 // Import the package.json to get the version
-import { readFileSync } from 'fs';
+import { readdirSync, readFileSync } from 'fs';
+
+// locales 文件名必须是规范 BCP-47（如 pt-BR，不是 pt-br）——
+// API 按仪表盘发送的精确文件名解析目录。
+for (const file of readdirSync(path.resolve(import.meta.dirname, '../locales'))) {
+  if (!file.endsWith('.json')) continue;
+  const code = path.basename(file, '.json');
+  // ⚠️ Intl.getCanonicalLocales 对**非法标签**（如 `pt br`、`zh_Hans`）直接抛 RangeError，
+  // 不返回 undefined —— 不 try/catch 的话下面那行友好改名提示永远不会触发，构建只报 RangeError。
+  let canonical: string | undefined;
+  try {
+    [canonical] = Intl.getCanonicalLocales(code);
+  } catch {
+    canonical = undefined;
+  }
+  if (canonical !== code) {
+    throw new Error(`Rename locales/${file} to locales/${canonical ?? code}.json`);
+  }
+}
 
 // Get version from tauri.conf.json (single source of truth)
 const tauriConf = JSON.parse(readFileSync(path.resolve(import.meta.dirname, '../src-tauri/tauri.conf.json'), 'utf-8'));
@@ -40,7 +58,6 @@ export default defineConfig({
             id.includes('/react-dom/') ||
             id.includes('/scheduler/') ||
             id.includes('/react-router/') ||
-            id.includes('/react-router-dom/') ||
             id.includes('/@remix-run/')
           ) {
             return 'framework-vendor';

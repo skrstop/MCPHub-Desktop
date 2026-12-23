@@ -609,7 +609,7 @@ describe('mapRestToCommand: activities', () => {
     });
     expect(mapRestToCommand('DELETE', '/activities/cleanup')).toEqual({
       command: 'cleanup_activity_logs',
-      args: { daysOld: 30 },
+      args: { daysOld: null },
     });
     expect(mapRestToCommand('GET', '/activities?page=3&pageSize=9')).toEqual({
       command: 'get_tool_activities',
@@ -717,48 +717,6 @@ describe('mapRestToCommand: registry', () => {
       args: { limit: null, cursor: null, search: null },
     });
     expect(mapRestToCommand('POST', '/registry/other')).toEqual({
-      command: '__stub__',
-      args: { __response: { success: true, data: null } },
-    });
-  });
-});
-
-describe('mapRestToCommand: cloud', () => {
-  it('maps search/list/detail/tools and rejects tool calls', () => {
-    expect(mapRestToCommand('GET', '/cloud/servers/search?query=x')).toEqual({
-      command: '__cloud_server_search__',
-      args: { query: 'x' },
-    });
-    expect(mapRestToCommand('GET', '/cloud/servers')).toEqual({
-      command: 'list_cloud_servers',
-      args: {},
-    });
-    expect(mapRestToCommand('GET', '/cloud/servers/n1/tools')).toEqual({
-      command: 'get_cloud_server_tools',
-      args: { server: 'n1' },
-    });
-    expect(mapRestToCommand('GET', '/cloud/servers/n1')).toEqual({
-      command: '__cloud_server_by_name__',
-      args: { name: 'n1' },
-    });
-    expect(mapRestToCommand('POST', '/cloud/servers/n1/tools/t/call')).toEqual({
-      command: '__stub__',
-      args: {
-        __response: {
-          success: false,
-          message: 'Tool calls for cloud (MCPRouter) servers are not supported in desktop mode',
-        },
-      },
-    });
-    expect(mapRestToCommand('GET', '/cloud/categories')).toEqual({
-      command: '__stub__',
-      args: { __response: { success: true, data: [] } },
-    });
-    expect(mapRestToCommand('GET', '/cloud/tags')).toEqual({
-      command: '__stub__',
-      args: { __response: { success: true, data: [] } },
-    });
-    expect(mapRestToCommand('GET', '/cloud/other')).toEqual({
       command: '__stub__',
       args: { __response: { success: true, data: null } },
     });
@@ -910,11 +868,11 @@ describe('mapRestToCommand: smart routing', () => {
   it('maps search with defaults', () => {
     expect(mapRestToCommand('POST', '/smart-routing/search', { query: 'q', scope: 'tools', limit: 5 })).toEqual({
       command: 'smart_routing_search',
-      args: { payload: { query: 'q', scope: 'tools', limit: 5 } },
+      args: { payload: { query: 'q', scope: 'tools', limit: 5, tags: null, servers: null } },
     });
     expect(mapRestToCommand('POST', '/smart-routing/search')).toEqual({
       command: 'smart_routing_search',
-      args: { payload: { query: '', scope: 'all', limit: undefined } },
+      args: { payload: { query: '', scope: 'all', limit: undefined, tags: null, servers: null } },
     });
   });
 });
@@ -940,6 +898,13 @@ describe('mapRestToCommand: rag', () => {
       args: {},
     });
     expect(mapRestToCommand('GET', '/rag/tools')).toEqual({ command: 'rag_tools', args: {} });
+  });
+
+  it('maps admin tools-docs route', () => {
+    expect(mapRestToCommand('GET', '/admin/tools-docs')).toEqual({
+      command: 'admin_tools_docs',
+      args: {},
+    });
   });
 
   it('maps doc history routes', () => {
@@ -1249,5 +1214,134 @@ describe('mapRestToCommand: unmapped routes', () => {
 
   it('strips query strings before matching', () => {
     expect(mapRestToCommand('GET', '/servers?x=1')).toEqual({ command: 'list_servers', args: {} });
+  });
+});
+
+describe('mapRestToCommand: #1734 daysOld validation', () => {
+  it('rejects a non-numeric daysOld', () => {
+    expect(() => mapRestToCommand('DELETE', '/activities/cleanup?daysOld=abc')).toThrow();
+    expect(() => mapRestToCommand('DELETE', '/activities/cleanup?daysOld=NaN')).toThrow();
+  });
+
+  it('rejects a fractional daysOld', () => {
+    expect(() => mapRestToCommand('DELETE', '/activities/cleanup?daysOld=2.5')).toThrow();
+  });
+
+  it('passes a valid daysOld through', () => {
+    expect(mapRestToCommand('DELETE', '/activities/cleanup?daysOld=90')).toEqual({
+      command: 'cleanup_activity_logs',
+      args: { daysOld: 90 },
+    });
+  });
+});
+
+describe('mapRestToCommand: user-groups (name-keyed)', () => {
+  it('maps GET /user-groups to list_user_groups', () => {
+    expect(mapRestToCommand('GET', '/user-groups')).toEqual({
+      command: 'list_user_groups',
+      args: {},
+    });
+  });
+
+  it('maps POST /user-groups with name/description passthrough', () => {
+    expect(mapRestToCommand('POST', '/user-groups', { name: 'eng', description: 'd' })).toEqual({
+      command: 'create_user_group',
+      args: { name: 'eng', description: 'd' },
+    });
+    expect(mapRestToCommand('POST', '/user-groups', null)).toEqual({
+      command: 'create_user_group',
+      args: { name: undefined, description: undefined },
+    });
+  });
+
+  it('maps GET /user-groups/:name to get_user_group with decoded name', () => {
+    expect(mapRestToCommand('GET', '/user-groups/dev%2Fops')).toEqual({
+      command: 'get_user_group',
+      args: { name: 'dev/ops' },
+    });
+  });
+
+  it('maps PUT /user-groups/:name to update_user_group (newName undefined when only description)', () => {
+    expect(mapRestToCommand('PUT', '/user-groups/eng', { name: 'eng2', description: 'd' })).toEqual({
+      command: 'update_user_group',
+      args: { name: 'eng', newName: 'eng2', description: 'd' },
+    });
+    expect(mapRestToCommand('PUT', '/user-groups/eng', { description: 'd' })).toEqual({
+      command: 'update_user_group',
+      args: { name: 'eng', newName: undefined, description: 'd' },
+    });
+  });
+
+  it('maps DELETE /user-groups/:name to delete_user_group', () => {
+    expect(mapRestToCommand('DELETE', '/user-groups/eng')).toEqual({
+      command: 'delete_user_group',
+      args: { name: 'eng' },
+    });
+  });
+
+  it('maps GET /user-groups/:name/members to get_user_group_members', () => {
+    expect(mapRestToCommand('GET', '/user-groups/eng/members')).toEqual({
+      command: 'get_user_group_members',
+      args: { name: 'eng' },
+    });
+  });
+
+  it('maps PUT /user-groups/:name/members with usernames (encoded name decoded)', () => {
+    expect(
+      mapRestToCommand('PUT', '/user-groups/dev%2Fops/members', { usernames: ['a', 'b'] }),
+    ).toEqual({
+      command: 'set_user_group_members',
+      args: { name: 'dev/ops', usernames: ['a', 'b'] },
+    });
+    expect(mapRestToCommand('PUT', '/user-groups/eng/members', null)).toEqual({
+      command: 'set_user_group_members',
+      args: { name: 'eng', usernames: [] },
+    });
+  });
+});
+
+describe('mapRestToCommand: hosted market catalog', () => {
+  it('maps GET /market/catalog with query params (page/pageSize 数字化)', () => {
+    expect(
+      mapRestToCommand('GET', '/market/catalog?q=git&page=2&pageSize=24'),
+    ).toEqual({
+      command: 'get_hosted_market_catalog',
+      args: { q: 'git', category: '', transport: '', page: 2, pageSize: 24 },
+    });
+    expect(mapRestToCommand('GET', '/market/catalog')).toEqual({
+      command: 'get_hosted_market_catalog',
+      args: { q: '', category: '', transport: '', page: 1, pageSize: 12 },
+    });
+  });
+
+  it('maps GET /market/catalog/categories and /featured', () => {
+    expect(mapRestToCommand('GET', '/market/catalog/categories')).toEqual({
+      command: 'get_hosted_market_categories',
+      args: {},
+    });
+    expect(mapRestToCommand('GET', '/market/catalog/featured')).toEqual({
+      command: 'get_hosted_market_featured',
+      args: {},
+    });
+  });
+
+  it('maps GET /market/catalog/:author/:name to detail (双参解码)', () => {
+    expect(mapRestToCommand('GET', '/market/catalog/author-x/name-y')).toEqual({
+      command: 'get_hosted_market_detail',
+      args: { author: 'author-x', name: 'name-y' },
+    });
+    // 编码斜杠先按段切分再解码：author 解码为 'a/b'，slug 校验由 Rust 侧拒绝
+    expect(mapRestToCommand('GET', '/market/catalog/a%2Fb/c')).toEqual({
+      command: 'get_hosted_market_detail',
+      args: { author: 'a/b', name: 'c' },
+    });
+  });
+
+  it('兜底不吞：GET /market 仍是 list_market_servers；/market/catalog 不落兜底', () => {
+    expect(mapRestToCommand('GET', '/market')).toEqual({ command: 'list_market_servers', args: {} });
+    expect(mapRestToCommand('GET', '/market/catalog')).not.toEqual({
+      command: 'list_market_servers',
+      args: {},
+    });
   });
 });

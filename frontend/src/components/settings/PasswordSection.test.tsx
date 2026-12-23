@@ -7,7 +7,7 @@ import '@/test/expectMatchers';
 
 const navigateMock = vi.hoisted(() => vi.fn());
 
-vi.mock('react-router-dom', () => ({
+vi.mock('react-router', () => ({
   useNavigate: () => navigateMock,
 }));
 

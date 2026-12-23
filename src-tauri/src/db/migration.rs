@@ -9,7 +9,7 @@ use anyhow::{anyhow, Result};
 use sqlx::{Row, SqlitePool};
 
 /// Current target schema version — bump this when adding new migrations.
-pub const TARGET_VERSION: i64 = 58;
+pub const TARGET_VERSION: i64 = 66;
 
 /// Check whether any migration is pending (schema version below target).
 /// Used by the pre-migration backup step in `db::initialize`.
@@ -272,6 +272,24 @@ pub async fn repair_schema(pool: &SqlitePool) -> Result<()> {
         add_column_if_missing(pool, "users", "user_groups", "TEXT NOT NULL DEFAULT '[]'")
             .await?;
     }
+    // v60 amendment: 两新表纳入自愈清单（部分备份恢复/手工版本戳场景表可能
+    // 缺失）。与 migrate_v60 共用 USER_GROUP_DDL，幂等。
+    for stmt in USER_GROUP_DDL {
+        // sqlx 0.9：同 migrate_v60，`*stmt` 解引用（否则 E0277 SqlSafeStr 未实现）
+        if let Err(e) = sqlx::query(*stmt).execute(pool).await {
+            log::warn!("[db] repair_schema: user group DDL failed: {e}");
+        }
+    }
+    // v61: server_tool_config.tags（版本戳已超 v61 的旧库自愈；探针防无表报错）
+    let has_stc = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='server_tool_config'",
+    )
+    .fetch_one(pool)
+    .await?
+        > 0;
+    if has_stc {
+        add_column_if_missing(pool, "server_tool_config", "tags", "TEXT").await?;
+    }
     Ok(())
 }
 
@@ -358,6 +376,14 @@ async fn apply_migration(pool: &SqlitePool, version: i64) -> Result<()> {
         56 => migrate_v56(pool).await,
         57 => migrate_v57(pool).await,
         58 => migrate_v58(pool).await,
+        59 => migrate_v59(pool).await,
+        60 => migrate_v60(pool).await,
+        61 => migrate_v61(pool).await,
+        62 => migrate_v62(pool).await,
+        63 => migrate_v63(pool).await,
+        64 => migrate_v64(pool).await,
+        65 => migrate_v65(pool).await,
+        66 => migrate_v66(pool).await,
         _ => Err(anyhow!("Unknown migration version: {}", version)),
     }
 }
@@ -2319,6 +2345,169 @@ async fn migrate_v57(pool: &SqlitePool) -> Result<()> {
     Ok(())
 }
 
+/// v58 → v59（上游 #1667 / D2③）：oauth_approvals 加 resource 维度
+/// （PK (client_id, scope) → (client_id, scope, resource)；存量行回填 ''）。
+/// oauth_tokens / oauth_codes 的 resource 列 v31 已有，不动（#1725 等价物天然覆盖）。
+/// 原子性：apply_migration 直传 &SqlitePool（无事务），故本函数自开事务——
+/// CREATE/INSERT/DROP/RENAME 四步同生共死，中途失败回滚到 v58 原表。
+async fn migrate_v59(pool: &SqlitePool) -> Result<()> {
+    // 兼容存量库缺表的情况（早期 v50 未建 oauth_approvals）：缺表则直接按新
+    // schema 建表，否则走重建回填。
+    let has_table: bool =
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='oauth_approvals'")
+            .fetch_one(pool)
+            .await?
+            > 0;
+    if !has_table {
+        sqlx::query("CREATE TABLE oauth_approvals (
+            client_id  TEXT NOT NULL,
+            scope      TEXT NOT NULL,
+            resource   TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            PRIMARY KEY (client_id, scope, resource)
+        )")
+        .execute(pool)
+        .await?;
+        log::info!("[db] migration v59: oauth_approvals missing, created with resource dimension");
+        return Ok(());
+    }
+    let mut tx = pool.begin().await?;
+    sqlx::query("CREATE TABLE oauth_approvals_v59 (
+        client_id  TEXT NOT NULL,
+        scope      TEXT NOT NULL,
+        resource   TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+        PRIMARY KEY (client_id, scope, resource)
+    )").execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO oauth_approvals_v59 (client_id, scope, resource, created_at)
+        SELECT client_id, scope, '', created_at FROM oauth_approvals").execute(&mut *tx).await?;
+    sqlx::query("DROP TABLE oauth_approvals").execute(&mut *tx).await?;
+    sqlx::query("ALTER TABLE oauth_approvals_v59 RENAME TO oauth_approvals").execute(&mut *tx).await?;
+    tx.commit().await?;
+    log::info!("[db] migration v59: oauth_approvals.resource audience dimension");
+    Ok(())
+}
+
+/// 一等用户组两表 DDL（#1777，SQLite）。migrate_v60 与 repair_schema 共用。
+/// 名字主键：user_groups.name 即业务主键；不声明外键（桌面未开
+/// PRAGMA foreign_keys），级联由 user_group_service 显式 SQL 完成。
+pub const USER_GROUP_DDL: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS user_groups (
+        name        TEXT PRIMARY KEY NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        created_at  TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        updated_at  TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        CHECK (length(name) BETWEEN 1 AND 120),
+        CHECK (length(description) <= 500)
+    )",
+    "CREATE TABLE IF NOT EXISTS user_group_memberships (
+        user_id    TEXT NOT NULL,
+        group_name TEXT NOT NULL,
+        source     TEXT NOT NULL DEFAULT 'manual',
+        granted_by TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+        PRIMARY KEY (user_id, group_name, source)
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_user_group_memberships_group
+        ON user_group_memberships (group_name)",
+];
+
+/// v59 -> v60: 一等用户组两表（#1777）。数据回填不进迁移——回填是可
+/// 重复执行的数据整理，由 user_group_service::ensure_user_groups_backfilled
+/// 每次启动幂等执行（迁移只做 DDL，分层不跨界）。
+async fn migrate_v60(pool: &SqlitePool) -> Result<()> {
+    for stmt in USER_GROUP_DDL {
+        // sqlx 0.9：`stmt` 是 `&&'static str`，不实现 SqlSafeStr —— 必须 `*stmt` 解引用
+        sqlx::query(*stmt).execute(pool).await?;
+    }
+    log::info!("[db] migration v60: user_groups + user_group_memberships");
+    Ok(())
+}
+
+/// v60 -> v61 (上游 #1720 L2 / D5): server_tool_config 增列 tags —— 工具级标签
+/// （JSON 数组文本，NULL = 无标签）。仅 add_column，无数据回填。
+async fn migrate_v61(pool: &SqlitePool) -> Result<()> {
+    add_column_if_missing(pool, "server_tool_config", "tags", "TEXT").await?;
+    log::info!("[db] migration v61: server_tool_config.tags");
+    Ok(())
+}
+
+/// v61 -> v62: GraphQL 服务器类型（上游 #1663）—— servers.graphql JSON 列
+async fn migrate_v62(pool: &SqlitePool) -> Result<()> {
+    add_column_if_missing(pool, "servers", "graphql", "TEXT").await?;
+    log::info!("[db] migration v62: added graphql column to servers");
+    Ok(())
+}
+
+/// v62 -> v63: 上游 #1787 proxySkills —— servers.proxy_skills 可空布尔列
+/// （NULL = 未设置 = streamable-http 默认启用；非 streamable-http 由服务层
+/// 归一化为 NULL）。
+async fn migrate_v63(pool: &SqlitePool) -> Result<()> {
+    add_column_if_missing(pool, "servers", "proxy_skills", "INTEGER").await?;
+    log::info!("[db] migration v63: added servers.proxy_skills column");
+    Ok(())
+}
+
+/// v63 -> v64: 上游 #1840 品牌自定义 —— branding_assets 表（kind 主键，
+/// 字节落库，禁文件系统散文件）。
+async fn migrate_v64(pool: &SqlitePool) -> Result<()> {
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS branding_assets (
+            kind TEXT PRIMARY KEY,
+            mime_type TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            width INTEGER,
+            height INTEGER,
+            data BLOB NOT NULL,
+            updated_at TEXT NOT NULL
+        )",
+    )
+    .execute(pool)
+    .await?;
+    log::info!("[db] migration v64: created branding_assets table");
+    Ok(())
+}
+
+/// v64 -> v65: 上游 #1876 日志工具归属 —— app_log 加 tool_name 列
+/// （工具调用期间日志带 tool_name；照 v56 先查后加风格）。
+async fn migrate_v65(pool: &SqlitePool) -> Result<()> {
+    let cols: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM pragma_table_info('app_log')")
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .map(|v: String| v)
+            .collect();
+    if !cols.iter().any(|x| x == "tool_name") {
+        sqlx::query("ALTER TABLE app_log ADD COLUMN tool_name TEXT")
+            .execute(pool)
+            .await?;
+    }
+    log::info!("[db] migration v65: added app_log.tool_name column");
+    Ok(())
+}
+
+/// T16.3（上游 #1883 / migration 0021）：groups +plugin_name 列（TEXT
+/// nullable）——Git 插件市场发布名；NULL = 派生自分组名。
+async fn migrate_v66(pool: &SqlitePool) -> Result<()> {
+    let cols: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM pragma_table_info('groups')")
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .map(|v: String| v)
+            .collect();
+    if !cols.iter().any(|x| x == "plugin_name") {
+        sqlx::query("ALTER TABLE groups ADD COLUMN plugin_name TEXT")
+            .execute(pool)
+            .await?;
+    }
+    log::info!("[db] migration v66: added groups.plugin_name column");
+    Ok(())
+}
+
 async fn migrate_v58(pool: &SqlitePool) -> Result<()> {
     // 上游 SkillPublication 同步：enabled（暂停/恢复发布）+ global（发布到
     // 全局端点，仅 admin 可改）。
@@ -2368,6 +2557,160 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(n, 1, "repair_schema must re-add users.user_groups");
+    }
+
+    /// v60: 一等用户组两表 + 索引存在，列名正确。
+    #[tokio::test]
+    async fn migrate_v60_creates_user_group_tables() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect in-memory sqlite");
+        run_pending(&pool).await.expect("run migrations");
+
+        for table in ["user_groups", "user_group_memberships"] {
+            let n: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name = ?",
+            )
+            .bind(table)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(n, 1, "table {table} must exist");
+        }
+        let idx: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_user_group_memberships_group'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(idx, 1, "membership group index must exist");
+
+        let group_cols: Vec<String> =
+            sqlx::query("SELECT name FROM pragma_table_info('user_groups')")
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|r| r.get::<String, _>("name"))
+                .collect();
+        for c in ["name", "description", "created_at", "updated_at"] {
+            assert!(group_cols.iter().any(|x| x == c), "user_groups missing {c}");
+        }
+        let member_cols: Vec<String> =
+            sqlx::query("SELECT name FROM pragma_table_info('user_group_memberships')")
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|r| r.get::<String, _>("name"))
+                .collect();
+        for c in ["user_id", "group_name", "source", "granted_by", "created_at", "updated_at"] {
+            assert!(member_cols.iter().any(|x| x == c), "memberships missing {c}");
+        }
+    }
+
+    /// v61: server_tool_config.tags 列存在；删列后 repair_schema 自愈回来。
+    #[tokio::test]
+    async fn migrate_v61_adds_server_tool_config_tags() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect in-memory sqlite");
+        run_pending(&pool).await.expect("run migrations");
+        let has: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pragma_table_info('server_tool_config') WHERE name='tags'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(has, 1, "v61 must add server_tool_config.tags");
+        sqlx::query("ALTER TABLE server_tool_config DROP COLUMN tags")
+            .execute(&pool)
+            .await
+            .unwrap();
+        repair_schema(&pool).await.expect("repair");
+        let has: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pragma_table_info('server_tool_config') WHERE name='tags'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(has, 1, "repair_schema must restore tags column");
+    }
+
+    /// v62: servers.graphql 列存在（上游 #1663 GraphQL 服务器类型）。
+    #[tokio::test]
+    async fn migrate_v62_adds_servers_graphql() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect in-memory sqlite");
+        run_pending(&pool).await.expect("run migrations");
+        let has: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pragma_table_info('servers') WHERE name='graphql'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(has, 1, "v62 must add servers.graphql");
+    }
+
+    /// v63: servers.proxy_skills 列存在（上游 #1787 proxySkills）。
+    #[tokio::test]
+    async fn migrate_v63_adds_servers_proxy_skills() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect in-memory sqlite");
+        run_pending(&pool).await.expect("run migrations");
+        let has: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pragma_table_info('servers') WHERE name='proxy_skills'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(has, 1, "v63 must add servers.proxy_skills");
+    }
+
+    /// v65：app_log 加 tool_name 列（#1876 工具归属）。
+    #[tokio::test]
+    async fn migrate_v65_adds_app_log_tool_name() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect in-memory sqlite");
+        run_pending(&pool).await.expect("run migrations");
+        let has: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pragma_table_info('app_log') WHERE name='tool_name'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(has, 1, "v65 must add app_log.tool_name");
+    }
+
+    /// repair_schema 自愈：两新表被删后必须重建（与 migrate_v60 共用 USER_GROUP_DDL）。
+    #[tokio::test]
+    async fn repair_schema_restores_missing_user_group_tables() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .expect("connect in-memory sqlite");
+        run_pending(&pool).await.expect("run migrations");
+        sqlx::query("DROP TABLE user_group_memberships").execute(&pool).await.unwrap();
+        sqlx::query("DROP TABLE user_groups").execute(&pool).await.unwrap();
+        repair_schema(&pool).await.expect("repair");
+        for table in ["user_groups", "user_group_memberships"] {
+            let n: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name = ?",
+            )
+            .bind(table)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(n, 1, "repair_schema must restore {table}");
+        }
     }
 
     /// v39: decision_history 表 + created_at 索引存在，且 run_pending 幂等。
@@ -3462,4 +3805,50 @@ mod tests {
         assert_eq!(at, "2026-01-02T00:00:00Z");
         run_pending(&pool).await.expect("re-run migrations idempotent");
     }
+}
+
+/// v59：oauth_approvals PK = (client_id, scope, resource) 且存量行回填 resource=''。
+#[tokio::test]
+async fn migrate_v59_adds_resource_to_oauth_approvals_pk() {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .connect("sqlite::memory:")
+        .await
+        .expect("connect in-memory sqlite");
+    run_pending(&pool).await.expect("run migrations");
+    assert_eq!(get_current_version(&pool).await.unwrap(), TARGET_VERSION);
+
+    // PK 三列（pragma_table_info 的 pk 序号 1/2/3）
+    let pk: Vec<String> = sqlx::query(
+        "SELECT name FROM pragma_table_info('oauth_approvals') WHERE pk > 0 ORDER BY pk",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|r| r.get::<String, _>("name"))
+    .collect();
+    assert_eq!(
+        pk,
+        vec!["client_id", "scope", "resource"],
+        "PK must be (client_id, scope, resource)"
+    );
+
+    // 存量/缺省行 resource=''（走 DEFAULT ''）
+    sqlx::query("INSERT INTO oauth_approvals (client_id, scope) VALUES ('c1','s1')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let resource: String = sqlx::query_scalar(
+        "SELECT resource FROM oauth_approvals WHERE client_id='c1' AND scope='s1'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(resource, "", "legacy rows must backfill resource=''");
+
+    // 同一 (client_id, scope) 在不同 resource 下可共存（PK 已含 resource 维度）
+    sqlx::query("INSERT INTO oauth_approvals (client_id, scope, resource) VALUES ('c1','s1','http://h/mcp/a')")
+        .execute(&pool)
+        .await
+        .expect("same client+scope under a different resource must insert");
 }

@@ -21,7 +21,7 @@ use std::net::IpAddr;
 /// Blocked IPv4 ranges as [start, end] inclusive u32. Ported verbatim from
 /// origin (comment preserved: CGNAT range corrected in #1294 so public
 /// 100.x/8 addresses outside 100.64/10 are NOT blocked).
-const IPV4_BLOCKED_RANGES: [(u32, u32); 9] = [
+const IPV4_BLOCKED_RANGES: [(u32, u32); 11] = [
     (0x0000_0000, 0x00ff_ffff), // 0.0.0.0/8 unspecified
     (0x0a00_0000, 0x0aff_ffff), // 10.0.0.0/8 RFC1918
     (0x6440_0000, 0x647f_ffff), // 100.64.0.0/10 CGNAT
@@ -31,6 +31,8 @@ const IPV4_BLOCKED_RANGES: [(u32, u32); 9] = [
     (0xc000_0000, 0xc000_00ff), // 192.0.0.0/24 IETF protocol assignments
     (0xc0a8_0000, 0xc0a8_ffff), // 192.168.0.0/16 RFC1918
     (0xc612_0000, 0xc613_ffff), // 198.18.0.0/15 benchmarking
+    (0xe000_0000, 0xefff_ffff), // 224.0.0.0/4 multicast (#1892)
+    (0xf000_0000, 0xffff_ffff), // 240.0.0.0/4 reserved/broadcast (#1892)
 ];
 
 fn ipv4_to_u32(ip: std::net::Ipv4Addr) -> u32 {
@@ -226,6 +228,12 @@ mod tests {
         assert!(is_blocked_ipv4("192.168.1.1".parse().unwrap()));
         assert!(!is_blocked_ipv4("8.8.8.8".parse().unwrap()));
         assert!(!is_blocked_ipv4("121.230.19.1".parse().unwrap()));
+        // #1892: multicast + reserved/broadcast 段。
+        assert!(is_blocked_ipv4("224.0.0.1".parse().unwrap()));
+        assert!(is_blocked_ipv4("239.255.255.255".parse().unwrap()));
+        assert!(is_blocked_ipv4("240.0.0.1".parse().unwrap()));
+        assert!(is_blocked_ipv4("255.255.255.255".parse().unwrap()));
+        assert!(!is_blocked_ipv4("220.1.2.3".parse().unwrap()));
     }
 
     #[test]

@@ -327,3 +327,69 @@ pub async fn set_tool_result_compression(
     .map_err(|e| e.to_string())?;
     Ok(serde_json::json!({ "success": true, "disableResultCompression": saved }))
 }
+
+/// 读工具级标签（ToolCard 标签编辑初始值）。
+/// GET /servers/:serverName/tools/:toolName/tags
+#[tauri::command]
+pub async fn get_server_tool_tags(
+    session: State<'_, SessionState>,
+    server_name: String,
+    item_name: String,
+) -> Result<Vec<String>, String> {
+    // 门禁与 update_server_item_description 一致
+    crate::commands::config::require_access(&session, "servers.tools").await?;
+    Ok(
+        server_tool_config_service::tool_tags(&server_name, "tool", &item_name)
+            .await
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default(),
+    )
+}
+
+/// 写工具级标签（normalize + 落库）。非法标签（超长）-> Err(String) 原样透出。
+/// 对齐既有 update_server_item_description：service 返回 ()、命令层回显入参。
+/// PUT /servers/:serverName/tools/:toolName/tags
+#[tauri::command]
+pub async fn update_server_tool_tags(
+    session: State<'_, SessionState>,
+    server_name: String,
+    item_name: String,
+    tags: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    // 门禁同上；归属守卫同 update_server_item_description
+    crate::commands::config::require_access(&session, "servers.tools").await?;
+    {
+        let principal = crate::services::data_scope::principal_from_session(&session)
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Some(p) = &principal {
+            if let Some(cfg) = crate::services::server_service::get_by_name(&server_name).await.map_err(|e| e.to_string())? {
+                if !crate::services::data_scope::can_edit_server(p, &cfg) {
+                    return Err("Permission denied".to_string());
+                }
+            }
+        }
+    }
+    // 上游 #1753 partial re-embedding：标签实际变更时仅重嵌该工具
+    // （fire-and-forget；失败仅记日志，不影响命令结果）。
+    let previous =
+        server_tool_config_service::tool_tags(&server_name, "tool", &item_name)
+            .await
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+    server_tool_config_service::update_tags(&server_name, "tool", &item_name, &tags)
+        .await
+        .map_err(|e| e.to_string())?;
+    if previous != tags {
+        let srv = server_name.clone();
+        let tool = item_name.clone();
+        tokio::spawn(async move {
+            if let Err(e) =
+                crate::smart_routing::index::sync_tool_embedding(&srv, &tool).await
+            {
+                log::warn!("[smart] partial tool sync '{}:{}': {}", srv, tool, e);
+            }
+        });
+    }
+    Ok(serde_json::json!({ "success": true, "tags": tags }))
+}

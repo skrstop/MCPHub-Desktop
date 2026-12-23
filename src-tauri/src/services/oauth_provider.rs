@@ -215,6 +215,8 @@ pub struct OAuthClient {
     pub owner: String,
 }
 
+// serde `default = "..."` 按路径反射调用，编译器不可见引用（dead_code 误报）。
+#[allow(dead_code)]
 fn default_client_owner() -> String {
     "admin".to_string()
 }
@@ -268,6 +270,10 @@ pub async fn register_client(
             "https" => {}
             _ => return Err(format!("redirect_uri scheme not allowed: {uri}")),
         }
+        // RFC 6749 §3.1.2：redirect endpoint 不得含 fragment（#1894）。
+        if uri.contains('#') {
+            return Err(format!("redirect_uri must not contain a fragment: {uri}"));
+        }
         if parsed.path().contains('\\') || uri.contains('\r') || uri.contains('\n') {
             return Err(format!("redirect_uri contains illegal characters: {uri}"));
         }
@@ -318,24 +324,26 @@ pub async fn list_clients() -> Result<Vec<OAuthClient>, String> {
 
 /// consent 记忆（#1461 parity）：该 client+scope 组合此前已批准 → 跳过
 /// 同意页直接发码。
-pub async fn has_approval(client_id: &str, scope: &str) -> Result<bool, String> {
+pub async fn has_approval(client_id: &str, scope: &str, resource: &str) -> Result<bool, String> {
     let n: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM oauth_approvals WHERE client_id = ? AND scope = ?",
+        "SELECT COUNT(*) FROM oauth_approvals WHERE client_id = ? AND scope = ? AND resource = ?",
     )
     .bind(client_id)
     .bind(scope)
+    .bind(resource)
     .fetch_one(pool())
     .await
     .map_err(|e| e.to_string())?;
     Ok(n > 0)
 }
 
-pub async fn record_approval(client_id: &str, scope: &str) -> Result<(), String> {
+pub async fn record_approval(client_id: &str, scope: &str, resource: &str) -> Result<(), String> {
     sqlx::query(
-        "INSERT OR IGNORE INTO oauth_approvals (client_id, scope) VALUES (?, ?)",
+        "INSERT OR IGNORE INTO oauth_approvals (client_id, scope, resource) VALUES (?, ?, ?)",
     )
     .bind(client_id)
     .bind(scope)
+    .bind(resource)
     .execute(pool())
     .await
     .map_err(|e| e.to_string())?;
@@ -670,17 +678,94 @@ pub async fn refresh_tokens(
     Ok(Some((client_id, scope, issued)))
 }
 
+/// RFC 8707 resource 校验错误（类型化；OAuth 错误码映射表驱动）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResourceUriError {
+    Missing,
+    Invalid,
+    Duplicate,
+}
+
+impl ResourceUriError {
+    /// (error, error_description) 映射表——加错误码 = enum 加变体 + 本表加行。
+    pub fn oauth_error(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::Missing => ("invalid_request", "Missing resource"),
+            Self::Invalid => ("invalid_target", "Invalid resource URI"),
+            Self::Duplicate => ("invalid_request", "resource must be a single value"),
+        }
+    }
+}
+
+/// 规范化并校验 RFC 8707 resource 指示器。trim 后保留原串做精确受众绑定。
+/// 拒绝（Invalid）：含 '#'、含反斜杠或裸大括号（#1918：`{`/`}` 走私拒，编码
+/// 形式 %7B/%7D 不受影响）、坏百分号编码（'%' 后必须跟两个十六进制位）、
+/// 任一字符 char code <= 32 或 == 127、无法解析为绝对 URL（无 scheme）。
+/// 空串（trim 后）→ Missing。
+pub fn normalize_resource_uri(value: &str) -> Result<String, ResourceUriError> {
+    let resource = value.trim();
+    if resource.is_empty() {
+        return Err(ResourceUriError::Missing);
+    }
+    if resource.contains('#')
+        || resource.contains('\\')
+        || resource.contains('{')
+        || resource.contains('}')
+    {
+        return Err(ResourceUriError::Invalid);
+    }
+    // 坏百分号扫描：'%' 后两字符须是十六进制位；用 get() 取下标防越界 panic。
+    let bytes = resource.as_bytes();
+    for i in 0..bytes.len() {
+        if bytes[i] == b'%' {
+            let ok = matches!(bytes.get(i + 1), Some(c) if c.is_ascii_hexdigit())
+                && matches!(bytes.get(i + 2), Some(c) if c.is_ascii_hexdigit());
+            if !ok {
+                return Err(ResourceUriError::Invalid);
+            }
+        }
+    }
+    if resource
+        .chars()
+        .any(|c| (c as u32) <= 32 || (c as u32) == 127)
+    {
+        return Err(ResourceUriError::Invalid);
+    }
+    match url::Url::parse(resource) {
+        Ok(u) if !u.scheme().is_empty() => Ok(resource.to_string()),
+        _ => Err(ResourceUriError::Invalid),
+    }
+}
+
+/// D2③ 豁免开关：26.12.2 = true（存量 resource='' 旧 token 放行并 log warn）；
+/// 26.12.3 置 false（硬切，旧 token 401 需重新授权——26.12.2 发布说明预告）。
+pub const LEGACY_UNBOUND_TOKEN_EXEMPT: bool = true;
+
+/// 受众比对（纯函数）：token.resource 与当前请求推导的受众精确串比对。
+pub fn audience_matches(token_resource: &str, expected: &str) -> bool {
+    if token_resource.is_empty() {
+        return LEGACY_UNBOUND_TOKEN_EXEMPT;
+    }
+    token_resource == expected
+}
+
 /// Validate an access token. Returns the (client_id, scope) on success.
-pub async fn validate_access_token(access_token: &str) -> Result<Option<(String, String)>, String> {
+/// #1667 D2③：token 受众必须与请求推导受众精确一致；`resource=''` 的存量旧
+/// token 在 `LEGACY_UNBOUND_TOKEN_EXEMPT` 生效期间放行（log warn）。
+pub async fn validate_access_token(
+    access_token: &str,
+    expected_resource: &str,
+) -> Result<Option<(String, String)>, String> {
     let hash = sha256_hex(access_token);
-    let row = sqlx::query_as::<_, (String, String, i64)>(
-        "SELECT client_id, scope, expires_at FROM oauth_tokens WHERE token_hash = ? AND kind = 'access'",
+    // 元组 4 元 (client_id, scope, resource, expires_at)，顺序与 SELECT 逐列对应。
+    let row = sqlx::query_as::<_, (String, String, String, i64)>(
+        "SELECT client_id, scope, resource, expires_at FROM oauth_tokens WHERE token_hash = ? AND kind = 'access'",
     )
     .bind(&hash)
     .fetch_optional(pool())
     .await
     .map_err(|e| e.to_string())?;
-    let Some((client_id, scope, expires_at)) = row else {
+    let Some((client_id, scope, resource, expires_at)) = row else {
         return Ok(None);
     };
     if now_epoch() > expires_at {
@@ -688,6 +773,12 @@ pub async fn validate_access_token(access_token: &str) -> Result<Option<(String,
     }
     let revoked = find_client(&client_id).await?.map(|c| c.revoked).unwrap_or(true);
     if revoked {
+        return Ok(None);
+    }
+    if !audience_matches(&resource, expected_resource) {
+        if resource.is_empty() {
+            log::warn!("[oauth] legacy unbound token accepted (exemption active)");
+        }
         return Ok(None);
     }
     Ok(Some((client_id, scope)))
@@ -875,6 +966,24 @@ mod tests {
             .await
             .is_err());
 
+        // #1894：fragment 拒（RFC 6749 §3.1.2）+ 非 http(s) 全谱系拒。
+        assert!(
+            register_client("bad", &["https://example.com/cb#frag".into()], "", false, None)
+                .await
+                .is_err()
+        );
+        assert!(
+            register_client("bad", &["https://example.com/cb?next=/h#".into()], "", false, None)
+                .await
+                .is_err()
+        );
+        for bad in ["file:///etc/passwd", "ftp://example.com/cb", "data:text/html,x"] {
+            assert!(
+                register_client("bad", &[bad.into()], "", false, None).await.is_err(),
+                "must reject {bad}"
+            );
+        }
+
         // Revoke → token validation fails.
         assert!(revoke_client(&client.client_id).await.unwrap());
         assert!(validate_client(&client.client_id, secret.as_deref()).await.is_err());
@@ -909,7 +1018,7 @@ mod tests {
         // Issue + validate access token; refresh rotates.
         let tokens = issue_tokens(&client.client_id, "srv-a", "", &cfg).await.expect("issue");
         assert_eq!(
-            validate_access_token(&tokens.access_token).await.expect("validate"),
+            validate_access_token(&tokens.access_token, "http://127.0.0.1:1/mcp/a").await.expect("validate"),
             Some((client.client_id.clone(), "srv-a".into()))
         );
         let rotated = refresh_tokens(&tokens.refresh_token, &cfg)
@@ -921,7 +1030,7 @@ mod tests {
         // family revocation + hard error (not a silent unknown-token).
         assert!(refresh_tokens(&tokens.refresh_token, &cfg).await.is_err());
         // Replay revoked the whole family — successor tokens are gone too.
-        assert!(validate_access_token(&rotated.2.access_token).await.expect("v").is_none());
+        assert!(validate_access_token(&rotated.2.access_token, "http://127.0.0.1:1/mcp/a").await.expect("v").is_none());
 
         // Scope mapping: mcp:all → unrestricted; named servers → set.
         assert!(scope_to_allowed_servers("mcp:all").await.is_none());
@@ -970,4 +1079,71 @@ mod tests {
         let (_, replay3) = refresh_owner(&rotated.2.refresh_token, &cfg).await.expect("owner3");
         assert!(!replay3);
     }
+}
+
+/// #1667 D2③：normalize_resource_uri 规则表（对齐上游 normalizeResourceUri）。
+#[test]
+fn normalize_resource_uri_rules_table() {
+    // Ok：trim 后保留原串做精确受众绑定
+    assert_eq!(
+        normalize_resource_uri("  http://127.0.0.1:23333/mcp/a  ").unwrap(),
+        "http://127.0.0.1:23333/mcp/a"
+    );
+    assert_eq!(
+        normalize_resource_uri("https://host/mcp/%2Fpath").unwrap(),
+        "https://host/mcp/%2Fpath"
+    );
+    // Missing：空串 / 纯空白
+    assert_eq!(normalize_resource_uri(""), Err(ResourceUriError::Missing));
+    assert_eq!(normalize_resource_uri("   "), Err(ResourceUriError::Missing));
+    // Invalid：'#' / 反斜杠 / 裸大括号（#1918）/ 坏百分号编码 / 控制字符 / 无 scheme
+    for bad in [
+        "http://h/a#frag",
+        "http://h/a\\b",
+        "http://h/{id}",
+        "http://h/a}b",
+        "http://h/%ZZ",
+        "http://h/%2",
+        "http://h/a\u{0001}",
+        "http://h/a\u{007f}",
+        "h/a",
+        "/mcp/a",
+    ] {
+        assert_eq!(normalize_resource_uri(bad), Err(ResourceUriError::Invalid), "must reject {bad:?}");
+    }
+    // #1918：编码形式 %7B/%7D 不受影响（上游同断言）。
+    assert_eq!(
+        normalize_resource_uri("https://mcp.example.com/%7Bid%7D").unwrap(),
+        "https://mcp.example.com/%7Bid%7D"
+    );
+    // 错误码映射表（加错误码 = enum 加变体 + 表加行）
+    assert_eq!(ResourceUriError::Missing.oauth_error(), ("invalid_request", "Missing resource"));
+    assert_eq!(ResourceUriError::Invalid.oauth_error(), ("invalid_target", "Invalid resource URI"));
+    assert_eq!(
+        ResourceUriError::Duplicate.oauth_error(),
+        ("invalid_request", "resource must be a single value")
+    );
+}
+
+/// #1667 D2③：受众比对 —— 旧 token（resource=''）豁免 + 精确串比对。
+#[test]
+fn audience_matches_legacy_exemption_and_exact() {
+    assert!(LEGACY_UNBOUND_TOKEN_EXEMPT, "26.12.2 必须保留豁免（26.12.3 才翻转）");
+    assert!(audience_matches("", "http://127.0.0.1:23333/mcp/a"));
+    assert!(audience_matches(
+        "http://127.0.0.1:23333/mcp/a",
+        "http://127.0.0.1:23333/mcp/a"
+    ));
+    assert!(!audience_matches(
+        "http://127.0.0.1:23333/mcp/a",
+        "http://127.0.0.1:23333/mcp/b"
+    ));
+    assert!(!audience_matches(
+        "http://127.0.0.1:23333/mcp/a",
+        "http://127.0.0.1:23333/mcp/a/"
+    ));
+    assert!(!audience_matches(
+        "http://127.0.0.1:23333/mcp/A",
+        "http://127.0.0.1:23333/mcp/a"
+    ));
 }

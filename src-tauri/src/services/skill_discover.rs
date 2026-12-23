@@ -5,7 +5,6 @@
 //!   或 skills.sh 技能 URL（`https://skills.sh/OWNER/REPO/SKILL`）→ 下载
 //!   仓库 tarball → 抽取目标目录到临时区 → 复用本地 import_skills 落库。
 
-use anyhow::anyhow;
 use serde::{Deserialize, Serialize};
 
 const CATALOG_ORIGIN: &str = "https://skills.sh";

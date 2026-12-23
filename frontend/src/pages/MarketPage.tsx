@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Search, AlertCircle, X, ChevronDown } from 'lucide-react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Search, AlertCircle, X } from 'lucide-react';
+import HostedMarket from '@/pages/HostedMarket';
 import {
   MarketServer,
   ServerConfig,
@@ -23,9 +24,10 @@ import MarketServerDetail from '@/components/MarketServerDetail';
 import RegistryServerCard from '@/components/RegistryServerCard';
 import RegistryServerDetail from '@/components/RegistryServerDetail';
 import Pagination from '@/components/ui/Pagination';
+import { Select } from '@/components/ui/Select';
 import CursorPagination from '@/components/ui/CursorPagination';
 
-const MarketPage: React.FC = () => {
+const LegacyMarket: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { serverName } = useParams<{ serverName?: string }>();
@@ -225,8 +227,8 @@ const MarketPage: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleChangeItemsPerPage = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const nextPerPage = saveMarketPerPage(parseInt(e.target.value, 10));
+  const handleChangeItemsPerPage = (nextValue: string) => {
+    const nextPerPage = saveMarketPerPage(parseInt(nextValue, 10));
     setSharedServersPerPage(nextPerPage);
     if (isLocalTab) changeLocalServersPerPage(nextPerPage);
     else changeRegistryServersPerPage(nextPerPage);
@@ -281,17 +283,20 @@ const MarketPage: React.FC = () => {
 
   return (
     <div>
-      {/* Header */}
-      <div className="flex items-end justify-between gap-4 mb-6">
-        <div>
-          <h1 className="hub-h1">{t('nav.market')}</h1>
-          <p className="hub-sub">
-            {tabs.map((tab) => tab.label).join(' · ')}
-          </p>
+      {/* Header（embedded：外层包装已渲染页头与 tab，此处整体隐藏防双页头） */}
+      {!embedded && (
+        <div className="flex items-end justify-between gap-4 mb-6">
+          <div>
+            <h1 className="hub-h1">{t('nav.market')}</h1>
+            <p className="hub-sub">
+              {tabs.map((tab) => tab.label).join(' · ')}
+            </p>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Tabs */}
+      {!embedded && (
       <div className="mb-5">
         <div style={{ borderBottom: '1px solid var(--hub-line)' }}>
           <nav className="flex -mb-px gap-1.5">
@@ -325,6 +330,7 @@ const MarketPage: React.FC = () => {
           </nav>
         </div>
       </div>
+      )}
 
       {error && (
         <div
@@ -486,26 +492,17 @@ const MarketPage: React.FC = () => {
                   <label htmlFor="perPage">
                     {isLocalTab ? t('market.perPage') : t('registry.perPage')}:
                   </label>
-                  <div className="relative">
-                    <select
-                      id="perPage"
-                      value={serversPerPage}
-                      onChange={handleChangeItemsPerPage}
-                      className="hub-input pr-7"
-                      style={{ height: 26, width: 70, padding: '0 6px', fontSize: 12 }}
-                    >
-                      {MARKET_PAGE_SIZE_OPTIONS.map((size) => (
-                        <option key={size} value={size}>
-                          {size}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown
-                      size={11}
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                      style={{ color: 'var(--hub-ink-3)' }}
-                    />
-                  </div>
+                  <Select
+                    id="perPage"
+                    value={String(serversPerPage)}
+                    onChange={handleChangeItemsPerPage}
+                    size="sm"
+                    style={{ width: 70 }}
+                    options={MARKET_PAGE_SIZE_OPTIONS.map((size) => ({
+                      value: String(size),
+                      label: String(size),
+                    }))}
+                  />
                 </div>
               </div>
             </>
@@ -516,4 +513,59 @@ const MarketPage: React.FC = () => {
   );
 };
 
-export default MarketPage;
+export default function MarketPage() {
+  const { t } = useTranslation();
+  const { serverName } = useParams<{ serverName?: string }>();
+  const [query] = useSearchParams();
+  const tab = query.get('tab');
+  const active = tab === 'hosted' ? 'hosted' : tab === 'registry' ? 'registry' : 'local';
+
+  if (serverName) return <LegacyMarket embedded={false} />; // 本地/官方 registry 详情走原路径（独立页，自带页头）
+  const showHostedDetail = active === 'hosted' && query.has('entry');
+
+  const tabs = [
+    { id: 'local', href: '/market?tab=local', label: t('market.title'), source: 'MCPM', url: 'https://mcpm.sh' },
+    { id: 'hosted', href: '/market?tab=hosted', label: 'MCPHub Registry' },
+    {
+      id: 'registry',
+      href: '/market?tab=registry',
+      label: t('registry.title'),
+      source: t('registry.official'),
+      url: 'https://registry.modelcontextprotocol.io',
+    },
+  ];
+  return (
+    <div>
+      <h1 hidden={showHostedDetail} className="hub-h1 mb-5">{t('nav.market')}</h1>
+      <nav
+        aria-label={t('nav.market')}
+        className={showHostedDetail ? 'hidden' : 'mb-5 flex flex-wrap gap-x-1.5 border-b border-[var(--hub-line)]'}
+      >
+        {tabs.map(({ id, href, label, source, url }) => {
+          const selected = id === active;
+          return (
+            <div
+              key={id}
+              className="flex items-center gap-1.5 border-b-2 px-3 text-sm"
+              style={{
+                borderColor: selected ? 'var(--hub-ink)' : 'transparent',
+                color: selected ? 'var(--hub-ink)' : 'var(--hub-ink-3)',
+                fontWeight: selected ? 500 : 400,
+              }}
+            >
+              <Link to={href} aria-current={selected ? 'page' : undefined} className="py-2">
+                {label}
+              </Link>
+              {url && (
+                <a href={url} target="_blank" rel="noreferrer" className="hub-mono text-[11px] text-[var(--hub-ink-3)]">
+                  ({source})
+                </a>
+              )}
+            </div>
+          );
+        })}
+      </nav>
+      {active === 'hosted' ? <HostedMarket /> : <LegacyMarket embedded />}
+    </div>
+  );
+}

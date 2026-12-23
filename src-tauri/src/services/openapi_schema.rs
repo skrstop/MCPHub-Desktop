@@ -8,26 +8,57 @@
 
 use serde_json::{json, Map, Value};
 
-fn definition_name(r#ref: &str) -> Option<&str> {
-    for prefix in ["#/$defs/", "#/definitions/"] {
-        if let Some(name) = r#ref.strip_prefix(prefix) {
-            return Some(name);
+/// JSON Pointer token escape（RFC 6901）：`~`→`~0`、`/`→`~1`。
+fn escape_pointer_token(token: &str) -> String {
+    token.replace('~', "~0").replace('/', "~1")
+}
+
+/// `decodeURIComponent` 等价：坏百分号编码（`%` 后不足两位十六进制）或
+/// 解码结果非 UTF-8 → None（对齐上游 localPointer 的 URIError → None）。
+fn percent_decode(s: &str) -> Option<String> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = bytes.get(i + 1..i + 3)?;
+            let hi = (hex[0] as char).to_digit(16)?;
+            let lo = (hex[1] as char).to_digit(16)?;
+            out.push((hi * 16 + lo) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
         }
     }
-    None
+    String::from_utf8(out).ok()
+}
+
+/// 上游 `localPointer` 语义：仅处理 `#` 开头的本地引用，返回 decode 后的
+/// 完整 pointer（如 `#/$defs/a~1b`）；非 `#` 前缀或坏百分号编码 → None。
+fn local_pointer(r#ref: &str) -> Option<String> {
+    if !r#ref.starts_with('#') {
+        return None;
+    }
+    percent_decode(r#ref)
 }
 
 fn is_null_schema(member: &Value) -> bool {
     member.get("type").and_then(|t| t.as_str()) == Some("null")
 }
 
-/// Collect the local definitions of a tool input schema, keyed by name.
+/// Collect the local definitions of a tool input schema, keyed by JSON
+/// Pointer（`#/<container>/<escaped token>`）——含 `~`/`/` 的定义名转义后
+/// 与 `$ref` 全串精确匹配，两容器互不串。
 pub fn collect_definitions(root_schema: &Value) -> Map<String, Value> {
     let mut out = Map::new();
     for key in ["definitions", "$defs"] {
         if let Some(Value::Object(defs)) = root_schema.get(key) {
             for (k, v) in defs {
-                out.insert(k.clone(), v.clone());
+                out.insert(
+                    format!("#/{}/{}", key, escape_pointer_token(k)),
+                    v.clone(),
+                );
             }
         }
     }
@@ -85,13 +116,13 @@ fn walk(
     let node = convert_children(&Value::Object(rest), definitions, resolving, depth + 1);
 
     if let Some(Value::String(r#ref)) = r#ref {
-        if let Some(name) = definition_name(&r#ref) {
-            if let Some(target) = definitions.get(name) {
-                let converted = if resolving.iter().any(|r| r == name) {
+        if let Some(pointer) = local_pointer(&r#ref) {
+            if let Some(target) = definitions.get(&pointer) {
+                let converted = if resolving.iter().any(|r| r == &pointer) {
                     // Recursive reference: an empty schema accepts any value.
                     Value::Object(Map::new())
                 } else {
-                    resolving.push(name.to_string());
+                    resolving.push(pointer.clone());
                     let out = walk(target, definitions, resolving, depth + 1);
                     resolving.pop();
                     out
@@ -300,6 +331,11 @@ pub fn resolve_effective_schema(prop_def: &Value) -> Value {
             let Some(Value::Array(members)) = obj.get(key) else {
                 continue;
             };
+            // #1905：成员含布尔 true（accept-everything schema）时跳过类型
+            // 收敛，coerce 可能改写已合法的输入（如 "007" → 7）。
+            if members.iter().any(|m| m == &Value::Bool(true)) {
+                return prop_def.clone();
+            }
             let non_null: Vec<&Value> = members
                 .iter()
                 .filter(|m| m.is_object() && m.get("type").and_then(|t| t.as_str()) != Some("null"))
@@ -603,8 +639,8 @@ mod tests {
             "definitions": {"B": {"type": "number"}}
         }));
         assert_eq!(defs.len(), 2);
-        assert_eq!(defs.get("A"), Some(&json!({"type": "string"})));
-        assert_eq!(defs.get("B"), Some(&json!({"type": "number"})));
+        assert_eq!(defs.get("#/$defs/A"), Some(&json!({"type": "string"})));
+        assert_eq!(defs.get("#/definitions/B"), Some(&json!({"type": "number"})));
     }
 
     #[test]
@@ -622,7 +658,7 @@ mod tests {
     #[test]
     fn resolvable_ref_is_inlined_with_nullable_conversion() {
         let mut defs = Map::new();
-        defs.insert("Limit".to_string(), json!({"type": ["integer", "null"], "minimum": 1}));
+        defs.insert("#/$defs/Limit".to_string(), json!({"type": ["integer", "null"], "minimum": 1}));
         assert_eq!(
             to_openapi_schema(&json!({"$ref": "#/$defs/Limit"}), &defs),
             json!({"type": "integer", "nullable": true, "minimum": 1})
@@ -633,7 +669,7 @@ mod tests {
     fn recursive_ref_becomes_empty_schema() {
         let mut defs = Map::new();
         defs.insert(
-            "Node".to_string(),
+            "#/$defs/Node".to_string(),
             json!({"type": "object", "properties": {"child": {"$ref": "#/$defs/Node"}}}),
         );
         let out = to_openapi_schema(&json!({"$ref": "#/$defs/Node"}), &defs);
@@ -644,7 +680,7 @@ mod tests {
     #[test]
     fn ref_sibling_keywords_win_over_definition() {
         let mut defs = Map::new();
-        defs.insert("A".to_string(), json!({"type": "string", "description": "from def"}));
+        defs.insert("#/$defs/A".to_string(), json!({"type": "string", "description": "from def"}));
         assert_eq!(
             to_openapi_schema(&json!({"$ref": "#/$defs/A", "description": "own"}), &defs),
             json!({"type": "string", "description": "own"})
@@ -692,10 +728,88 @@ mod tests {
     #[test]
     fn definitions_prefix_ref_is_inlined() {
         let mut defs = Map::new();
-        defs.insert("A".to_string(), json!({"type": ["string", "null"]}));
+        defs.insert("#/definitions/A".to_string(), json!({"type": ["string", "null"]}));
         assert_eq!(
             to_openapi_schema(&json!({"$ref": "#/definitions/A"}), &defs),
             json!({"type": "string", "nullable": true})
+        );
+    }
+
+    // ── T9.1（#1814）：转义定义名按 pointer 键解析 ──
+
+    /// `localPointer` 纯函数表：decode 命中 / 坏编码拒绝 / 非 `#` 前缀拒绝。
+    #[test]
+    fn local_pointer_decodes_and_rejects_bad_encoding() {
+        const CASES: &[(&str, Option<&str>)] = &[
+            ("#/$defs/a~0b", Some("#/$defs/a~0b")), // 无百分号 → 原样
+            ("#/$defs/a%2Fb", Some("#/$defs/a/b")), // %2F → '/'
+            ("#/$defs/price%20~01", Some("#/$defs/price ~01")),
+            ("#/$defs/100%", None),   // 坏编码：'%' 后无两位十六进制
+            ("#/$defs/a%2", None),    // 坏编码：截断
+            ("#/$defs/a%ZZ", None),   // 坏编码：非十六进制
+            ("https://example.com/x", None), // 非 `#` 前缀
+        ];
+        for (input, expected) in CASES {
+            assert_eq!(local_pointer(input), expected.map(|s| s.to_string()), "input={input}");
+        }
+    }
+
+    /// 转义名 / %2F ref / 环 / 坏编码 / 跨容器未命中（卡表 1–5、7 行）。
+    #[test]
+    fn escaped_definition_names_resolve_by_pointer_key() {
+        // 1: `~`→`~0` 转义键命中
+        let defs = collect_definitions(&json!({"$defs": {"a~b": {"type": "string"}}}));
+        assert_eq!(
+            to_openapi_schema(&json!({"$ref": "#/$defs/a~0b"}), &defs),
+            json!({"type": "string"})
+        );
+        // 2: `/`→`~1` 转义键命中
+        let defs = collect_definitions(&json!({"$defs": {"a/b": {"type": "number"}}}));
+        assert_eq!(
+            to_openapi_schema(&json!({"$ref": "#/$defs/a~1b"}), &defs),
+            json!({"type": "number"})
+        );
+        // 3: %2F ref decode 后与转义键不对齐 → 保留原样
+        assert_eq!(
+            to_openapi_schema(&json!({"$ref": "#/$defs/a%2Fb"}), &defs),
+            json!({"$ref": "#/$defs/a%2Fb"})
+        );
+        // 4: 环——外层内联、环点 {}
+        let defs = collect_definitions(&json!(
+            {"$defs": {"Node": {"type": "object", "properties": {"child": {"$ref": "#/$defs/Node"}}}}}
+        ));
+        assert_eq!(
+            to_openapi_schema(&json!({"$ref": "#/$defs/Node"}), &defs),
+            json!({"type": "object", "properties": {"child": {}}})
+        );
+        // 5: 坏编码 → 不查表，保留原样
+        let defs = collect_definitions(&json!({"$defs": {"100%": {"type": "integer"}}}));
+        assert_eq!(
+            to_openapi_schema(&json!({"$ref": "#/$defs/100%"}), &defs),
+            json!({"$ref": "#/$defs/100%"})
+        );
+        // 7: 跨容器未命中 → 保留原样
+        let defs = collect_definitions(&json!({"$defs": {"x/y": {"type": "string"}}}));
+        assert_eq!(
+            to_openapi_schema(&json!({"$ref": "#/definitions/x~1y"}), &defs),
+            json!({"$ref": "#/definitions/x~1y"})
+        );
+    }
+
+    /// 卡表第 6 行：双容器同名定义各内联各自容器侧，互不串。
+    #[test]
+    fn definition_containers_resolve_independently() {
+        let defs = collect_definitions(&json!({
+            "$defs": {"B": {"type": "boolean"}},
+            "definitions": {"B": {"type": "number"}}
+        }));
+        assert_eq!(
+            to_openapi_schema(&json!({"$ref": "#/definitions/B"}), &defs),
+            json!({"type": "number"})
+        );
+        assert_eq!(
+            to_openapi_schema(&json!({"$ref": "#/$defs/B"}), &defs),
+            json!({"type": "boolean"})
         );
     }
 
@@ -747,6 +861,22 @@ mod tests {
     fn resolve_all_null_union_is_left_alone() {
         let def = json!({"anyOf": [{"type": "null"}]});
         assert_eq!(resolve_effective_schema(&def), def);
+    }
+
+    /// #1905：anyOf/oneOf 成员含布尔 true（accept-everything schema）时跳过
+    /// 类型收敛，防已合法输入被 coerce 改写。
+    #[test]
+    fn resolve_union_with_true_schema_is_left_alone() {
+        let def = json!({"anyOf": [{"type": "integer"}, true]});
+        assert_eq!(resolve_effective_schema(&def), def);
+        let def = json!({"oneOf": [true, {"type": "string"}]});
+        assert_eq!(resolve_effective_schema(&def), def);
+        // 无 true 的 union 仍正常收敛。
+        let merged = json!({"type": "integer"});
+        assert_eq!(
+            resolve_effective_schema(&json!({"anyOf": [{"type": "integer"}, {"type": "null"}]})),
+            merged
+        );
     }
 
     #[test]
@@ -947,14 +1077,14 @@ mod r25_depth_tests {
         for i in 0..chain_len {
             let next = format!("#/definitions/D{}", i + 1);
             defs.insert(
-                format!("D{}", i),
+                format!("#/definitions/D{}", i),
                 serde_json::Value::Object(
                     serde_json::json!({ "$ref": next }).as_object().unwrap().clone(),
                 ),
             );
         }
         defs.insert(
-            format!("D{}", chain_len),
+            format!("#/definitions/D{}", chain_len),
             serde_json::Value::Object(
                 serde_json::json!({ "type": "string" }).as_object().unwrap().clone(),
             ),

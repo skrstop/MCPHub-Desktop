@@ -152,9 +152,9 @@ describe('BearerKeysSection', () => {
     const props = makeProps();
     render(<BearerKeysSection {...props} />);
     openAddForm();
-    expect(screen.getByPlaceholderText('e.g. My API Key')).toBeTruthy();
+    expect(screen.getByPlaceholderText('settings.bearerKeyNamePlaceholder')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }));
-    expect(screen.queryByPlaceholderText('e.g. My API Key')).not.toBeTruthy();
+    expect(screen.queryByPlaceholderText('settings.bearerKeyNamePlaceholder')).not.toBeTruthy();
   });
 
   it('创建校验：名称必填', async () => {
@@ -177,7 +177,7 @@ describe('BearerKeysSection', () => {
     const props = makeProps();
     render(<BearerKeysSection {...props} />);
     openAddForm();
-    fireEvent.change(screen.getByPlaceholderText('e.g. My API Key'), {
+    fireEvent.change(screen.getByPlaceholderText('settings.bearerKeyNamePlaceholder'), {
       target: { value: 'My Key' },
     });
     chooseComboboxOption('settings.bearerKeyAccessType', label);
@@ -192,7 +192,7 @@ describe('BearerKeysSection', () => {
     const props = makeProps();
     render(<BearerKeysSection {...props} />);
     openAddForm();
-    fireEvent.change(screen.getByPlaceholderText('e.g. My API Key'), {
+    fireEvent.change(screen.getByPlaceholderText('settings.bearerKeyNamePlaceholder'), {
       target: { value: 'My Key' },
     });
     fireEvent.click(screen.getAllByRole('switch')[1]);
@@ -211,14 +211,14 @@ describe('BearerKeysSection', () => {
     await waitFor(() => {
       expect(props.refreshBearerKeys).toHaveBeenCalled();
     });
-    expect(screen.queryByPlaceholderText('e.g. My API Key')).not.toBeTruthy();
+    expect(screen.queryByPlaceholderText('settings.bearerKeyNamePlaceholder')).not.toBeTruthy();
   });
 
   it('创建成功（groups）：通过 MultiSelect 选择分组', async () => {
     const props = makeProps();
     render(<BearerKeysSection {...props} />);
     openAddForm();
-    fireEvent.change(screen.getByPlaceholderText('e.g. My API Key'), {
+    fireEvent.change(screen.getByPlaceholderText('settings.bearerKeyNamePlaceholder'), {
       target: { value: 'My Key' },
     });
     chooseComboboxOption('settings.bearerKeyAccessType', 'settings.bearerKeyAccessGroups');
@@ -236,7 +236,7 @@ describe('BearerKeysSection', () => {
     const props = makeProps();
     render(<BearerKeysSection {...props} />);
     openAddForm();
-    fireEvent.change(screen.getByPlaceholderText('e.g. My API Key'), {
+    fireEvent.change(screen.getByPlaceholderText('settings.bearerKeyNamePlaceholder'), {
       target: { value: 'My Key' },
     });
     chooseComboboxOption('settings.bearerKeyAccessType', 'settings.bearerKeyAccessCustom');
@@ -260,7 +260,7 @@ describe('BearerKeysSection', () => {
     const props = makeProps();
     render(<BearerKeysSection {...props} />);
     openAddForm();
-    fireEvent.change(screen.getByPlaceholderText('e.g. My API Key'), {
+    fireEvent.change(screen.getByPlaceholderText('settings.bearerKeyNamePlaceholder'), {
       target: { value: 'My Key' },
     });
     chooseComboboxOption('settings.bearerKeyAccessType', 'settings.bearerKeyAccessExclude');
@@ -282,7 +282,7 @@ describe('BearerKeysSection', () => {
     const props = makeProps({ createBearerKey: vi.fn(async () => null) });
     render(<BearerKeysSection {...props} />);
     openAddForm();
-    fireEvent.change(screen.getByPlaceholderText('e.g. My API Key'), {
+    fireEvent.change(screen.getByPlaceholderText('settings.bearerKeyNamePlaceholder'), {
       target: { value: 'My Key' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'settings.addBearerKeyButton' }));
@@ -290,7 +290,7 @@ describe('BearerKeysSection', () => {
       expect(props.createBearerKey).toHaveBeenCalled();
     });
     expect(props.refreshBearerKeys).not.toHaveBeenCalled();
-    expect(screen.getByPlaceholderText('e.g. My API Key')).toBeTruthy();
+    expect(screen.getByPlaceholderText('settings.bearerKeyNamePlaceholder')).toBeTruthy();
   });
 
   it('accessType 切换清空选择：groups 选择在切走后清空', () => {
@@ -380,7 +380,7 @@ describe('BearerKeysSection 补充分支', () => {
     });
     render(<BearerKeysSection {...props} />);
     openAddForm();
-    fireEvent.change(screen.getByPlaceholderText('e.g. My API Key'), {
+    fireEvent.change(screen.getByPlaceholderText('settings.bearerKeyNamePlaceholder'), {
       target: { value: 'My Key' },
     });
     chooseComboboxOption('settings.bearerKeyAccessType', 'settings.bearerKeyAccessExclude');
@@ -481,7 +481,7 @@ describe('BearerKeysSection 补充分支（翻译缺失回退）', () => {
     await waitFor(() => {
       expect(toastMocks.showToast).toHaveBeenLastCalledWith('Name is required', 'error');
     });
-    fireEvent.change(screen.getByPlaceholderText('e.g. My API Key'), {
+    fireEvent.change(screen.getByPlaceholderText('settings.bearerKeyNamePlaceholder'), {
       target: { value: 'My Key' },
     });
 

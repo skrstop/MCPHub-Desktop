@@ -9,6 +9,8 @@ export interface LogEntry {
   source: string;
   message: string;
   processId?: string;
+  /** 上游 #1876：工具调用期间日志归属的工具名（有值才显示徽标）。 */
+  toolName?: string;
 }
 
 // Fetch logs; optional keyword routes to backend FTS search (desktop:

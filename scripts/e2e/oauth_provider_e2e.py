@@ -288,5 +288,105 @@ def run(original):
         ok9 = False
     check("P9e root metadata unchanged", ok9, f"st={st} {b[:120]}")
 
+    # ── R1–R6. #1667 D2③ resource audience binding（P8 已 revoke 旧 client，先重新注册）──
+    st, _, b = req("POST", "/oauth/register", body={"client_name": "E2E Resource", "redirect_uris": [cb]})
+    reg2 = json.loads(b)
+    rid = reg2.get("client_id", "")
+    check("R0 re-register 201", st == 201 and rid.startswith("mcp-"), f"{st}")
+
+    def _auth_get(extra):
+        v = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
+        c = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
+        qq = urllib.parse.urlencode({
+            "response_type": "code", "client_id": rid, "redirect_uri": cb,
+            "scope": "mcp:all", "state": secrets.token_urlsafe(8),
+            "code_challenge": c, "code_challenge_method": "S256", **extra,
+        })
+        st, _, b = req("GET", f"/oauth/authorize?{qq}")
+        import re as _re
+        m = _re.search(rb'name="nonce" value="([^"]+)"', b)
+        return st, b, (m.group(1).decode() if m else ""), v
+
+    def _approve(resource, nonce, verifier):
+        st, h, _ = req("POST", "/oauth/authorize", form={
+            "client_id": rid, "redirect_uri": cb, "scope": "mcp:all",
+            "state": "", "code_challenge": base64.urlsafe_b64encode(
+                hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode(),
+            "code_challenge_method": "S256",
+            "resource": resource, "action": "approve", "nonce": nonce,
+        })
+        loc = h.get("Location", "") or h.get("location", "")
+        return st, urllib.parse.parse_qs(urllib.parse.urlparse(loc).query).get("code", [""])[0]
+
+    resA = f"{BASE}/mcp/GroupA"
+    resB = f"{BASE}/mcp/GroupB"
+
+    # R1 缺 resource → invalid_request / Missing resource
+    st, _, _, _ = _auth_get({})
+    check("R1 missing resource → invalid_request", st == 302, f"got {st}")
+    # （302 Location 由下一请求细查——直接再发一次拿 Location）
+    v = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
+    c = base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode()
+    qq = urllib.parse.urlencode({"response_type": "code", "client_id": rid, "redirect_uri": cb,
+        "scope": "mcp:all", "state": "s1", "code_challenge": c, "code_challenge_method": "S256"})
+    st, h, _ = req("GET", f"/oauth/authorize?{qq}")
+    loc = h.get("Location", "") or h.get("location", "")
+    check("R1b error=invalid_request&Missing+resource",
+          "error=invalid_request" in loc and "Missing+resource" in loc, loc)
+
+    # R2 resource 含 '#' / 坏编码 → invalid_target
+    for bad in ["http://h/a#frag", "http://h/%ZZ"]:
+        qq2 = urllib.parse.urlencode({**dict(urllib.parse.parse_qsl(qq)), "resource": bad})
+        st, h, _ = req("GET", f"/oauth/authorize?{qq2}")
+        loc = h.get("Location", "") or h.get("location", "")
+        check(f"R2 invalid_target ({bad})",
+              "error=invalid_target" in loc and "Invalid+resource+URI" in loc, loc)
+
+    # R3 重复 resource 参数 → invalid_request / single value
+    st, h, _ = req("GET", f"/oauth/authorize?{qq}&resource={urllib.parse.quote(resA)}&resource={urllib.parse.quote(resB)}")
+    loc = h.get("Location", "") or h.get("location", "")
+    check("R3 duplicate resource rejected",
+          "error=invalid_request" in loc and "single+value" in loc, loc)
+
+    # R4 跨受众 401：对 resA 授权取 token，打 resB → 401
+    st, b, nonce, ver = _auth_get({"resource": resA})
+    st, code_a = _approve(resA, nonce, ver)
+    check("R4a approve resA 302 + code", st == 302 and len(code_a) > 20, f"{st}")
+    st, _, b = req("POST", "/oauth/token", form={
+        "grant_type": "authorization_code", "code": code_a, "redirect_uri": cb,
+        "client_id": rid, "code_verifier": ver})
+    tok_a = json.loads(b)
+    check("R4b token 200", st == 200, f"{st} {b[:120]}")
+    auth_a = {"Authorization": f"Bearer {tok_a.get('access_token','')}"}
+    st, _, _ = req("POST", "/mcp/GroupA", body=init_body, headers={**auth_a, "Accept": "application/json, text/event-stream"})
+    check("R4c same resource 200", st == 200, f"got {st}")
+    st, _, _ = req("POST", "/mcp/GroupB", body=init_body, headers={**auth_a, "Accept": "application/json, text/event-stream"})
+    check("R4d cross-resource 401", st == 401, f"got {st}")
+
+    # R5 consent 按 resource 隔离：resA 批准后 resB 仍出同意页
+    st, b, nonce_b, ver_b = _auth_get({"resource": resB})
+    check("R5 consent page shown for resB", st == 200 and b"nonce" in b, f"{st}")
+
+    # R6 refresh 保持 resource + 旧 token 豁免
+    st, _, b = req("POST", "/oauth/token", form={"grant_type": "refresh_token", "refresh_token": tok_a.get("refresh_token", "")})
+    tok_r = json.loads(b)
+    check("R6a refresh 200", st == 200, f"{st}")
+    auth_r = {"Authorization": f"Bearer {tok_r.get('access_token','')}"}
+    st, _, _ = req("POST", "/mcp/GroupA", body=init_body, headers={**auth_r, "Accept": "application/json, text/event-stream"})
+    check("R6b refreshed token same resource 200", st == 200, f"got {st}")
+    st, _, _ = req("POST", "/mcp/GroupB", body=init_body, headers={**auth_r, "Accept": "application/json, text/event-stream"})
+    check("R6c refreshed token cross-resource 401", st == 401, f"got {st}")
+    # 旧 token（resource=''）26.12.2 豁免放行；26.12.3 预期翻转为 401。
+    con = sqlite3.connect(DB)
+    legacy = "mcphub_legacy_" + secrets.token_hex(16)
+    con.execute(
+        "INSERT INTO oauth_tokens (token_hash, client_id, kind, scope, resource, expires_at) VALUES (?,?,?,?,?,?)",
+        (hashlib.sha256(legacy.encode()).hexdigest(), rid, "access", "mcp:all", "", int(time.time()) + 3600),
+    )
+    con.commit(); con.close()
+    st, _, _ = req("POST", "/mcp/GroupA", body=init_body,
+                   headers={"Authorization": f"Bearer {legacy}", "Accept": "application/json, text/event-stream"})
+    check("R6d legacy unbound token exempt (26.12.2)", st == 200, f"got {st}")
+
 if __name__ == "__main__":
     main()

@@ -4,7 +4,12 @@ use chrono::Local;
 use sqlx::Row;
 use uuid::Uuid;
 
-pub async fn add_log(level: &str, message: &str, server_name: Option<&str>) -> Result<()> {
+pub async fn add_log(
+    level: &str,
+    message: &str,
+    server_name: Option<&str>,
+    tool_name: Option<&str>,
+) -> Result<()> {
     // log_event is unauthenticated — cap the message so a rogue frontend
     // cannot bloat app_log + fts_app_log with unbounded writes (same policy
     // as app_logger's 4000-char cap).
@@ -22,12 +27,13 @@ pub async fn add_log(level: &str, message: &str, server_name: Option<&str>) -> R
     let now = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
     let mut tx = db::pool().begin().await?;
     sqlx::query(
-        "INSERT INTO app_log (id, level, message, server_name, created_at) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO app_log (id, level, message, server_name, tool_name, created_at) VALUES (?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(level)
     .bind(message)
     .bind(server_name)
+    .bind(tool_name)
     .bind(&now)
     .execute(&mut *tx)
     .await?;
@@ -74,7 +80,7 @@ pub async fn query_logs(q: &LogQuery) -> Result<Vec<LogEntry>> {
                 let mut ranked: Vec<LogEntry> = Vec::new();
                 for chunk in ids.chunks(500) {
                     let mut qb = sqlx::QueryBuilder::new(
-                        "SELECT id, level, message, server_name, created_at FROM app_log WHERE id IN (",
+                        "SELECT id, level, message, server_name, tool_name, created_at FROM app_log WHERE id IN (",
                     );
                     let mut first = true;
                     for id in chunk {
@@ -89,6 +95,9 @@ pub async fn query_logs(q: &LogQuery) -> Result<Vec<LogEntry>> {
                     if let Some(server) = &q.server_name {
                         qb.push(" AND server_name = ").push_bind(server);
                     }
+                    if let Some(tool) = &q.tool_name {
+                        qb.push(" AND tool_name = ").push_bind(tool);
+                    }
                     qb.push(" ORDER BY created_at DESC");
                     let rows = qb.build().fetch_all(db::pool()).await?;
                     let entries: Vec<LogEntry> = rows
@@ -99,6 +108,7 @@ pub async fn query_logs(q: &LogQuery) -> Result<Vec<LogEntry>> {
                                 level: r.try_get("level")?,
                                 message: r.try_get("message")?,
                                 server_name: r.try_get("server_name")?,
+                                tool_name: r.try_get("tool_name")?,
                                 created_at: r.try_get("created_at")?,
                             })
                         })
@@ -133,27 +143,43 @@ pub async fn query_logs(q: &LogQuery) -> Result<Vec<LogEntry>> {
                 .unwrap_or(false) =>
             {
                 // 空表兜底（启动对账前）：走原 LIKE
-                return like_search_logs(page_size, offset, search_key, q.level.as_ref(), q.server_name.as_ref()).await;
+                return like_search_logs(page_size, offset, search_key, q.level.as_ref(), q.server_name.as_ref(), q.tool_name.as_ref()).await;
             }
             Ok(_) => {
                 // 零结果降级 LIKE：FTS 词前缀查不到的 CJK 内部子串仍可命中
-                return like_search_logs(page_size, offset, search_key, q.level.as_ref(), q.server_name.as_ref()).await;
+                return like_search_logs(page_size, offset, search_key, q.level.as_ref(), q.server_name.as_ref(), q.tool_name.as_ref()).await;
             }
             Err(e) => {
                 log::warn!("[fts] search app_log failed, fallback to LIKE: {e}");
-                return like_search_logs(page_size, offset, search_key, q.level.as_ref(), q.server_name.as_ref()).await;
+                return like_search_logs(page_size, offset, search_key, q.level.as_ref(), q.server_name.as_ref(), q.tool_name.as_ref()).await;
             }
         }
     }
 
-    let rows = sqlx::query(
-        "SELECT id, level, message, server_name, created_at FROM app_log
-         ORDER BY created_at DESC LIMIT ? OFFSET ?",
-    )
-    .bind(page_size)
-    .bind(offset)
-    .fetch_all(db::pool())
-    .await?;
+    // 非 FTS 路径：level/server_name 过滤与 FTS/LIKE 路径同语义应用
+    // （降级路径有过滤而此路径丢弃会让「按级别/服务器筛选」返回混结果）。
+    let mut qb = sqlx::QueryBuilder::new(
+        "SELECT id, level, message, server_name, tool_name, created_at FROM app_log",
+    );
+    let mut first = true;
+    if let Some(level) = &q.level {
+        qb.push(" WHERE level = ").push_bind(level);
+        first = false;
+    }
+    if let Some(server) = &q.server_name {
+        qb.push(if first { " WHERE " } else { " AND " });
+        qb.push("server_name = ").push_bind(server);
+        first = false;
+    }
+    if let Some(tool) = &q.tool_name {
+        qb.push(if first { " WHERE " } else { " AND " });
+        qb.push("tool_name = ").push_bind(tool);
+    }
+    qb.push(" ORDER BY created_at DESC LIMIT ");
+    qb.push_bind(page_size);
+    qb.push(" OFFSET ");
+    qb.push_bind(offset);
+    let rows = qb.build().fetch_all(db::pool()).await?;
 
     rows.into_iter()
         .map(|r| {
@@ -162,6 +188,7 @@ pub async fn query_logs(q: &LogQuery) -> Result<Vec<LogEntry>> {
                 level: r.try_get("level")?,
                 message: r.try_get("message")?,
                 server_name: r.try_get("server_name")?,
+                tool_name: r.try_get("tool_name")?,
                 created_at: r.try_get("created_at")?,
             })
         })
@@ -176,6 +203,7 @@ async fn like_search_logs(
     search_key: &str,
     level: Option<&String>,
     server_name: Option<&String>,
+    tool_name: Option<&String>,
 ) -> Result<Vec<LogEntry>> {
     let pattern = format!(
         "%{}%",
@@ -183,7 +211,7 @@ async fn like_search_logs(
     );
     // Build the query with optional filters:
     let mut qb = sqlx::QueryBuilder::new(
-        "SELECT id, level, message, server_name, created_at FROM app_log WHERE LOWER(message) LIKE ",
+        "SELECT id, level, message, server_name, tool_name, created_at FROM app_log WHERE LOWER(message) LIKE ",
     );
     qb.push_bind(pattern.clone());
     qb.push(" ESCAPE '\\'");
@@ -193,11 +221,15 @@ async fn like_search_logs(
     if let Some(srv) = server_name {
         qb.push(" AND server_name = ").push_bind(srv.clone());
     }
-    qb.push(" ORDER BY created_at DESC LIMIT ? OFFSET ?");
+    if let Some(tool) = tool_name {
+        qb.push(" AND tool_name = ").push_bind(tool.clone());
+    }
+    qb.push(" ORDER BY created_at DESC LIMIT ");
+    qb.push_bind(page_size);
+    qb.push(" OFFSET ");
+    qb.push_bind(offset);
     let rows = qb
     .build()
-    .bind(page_size)
-    .bind(offset)
     .fetch_all(db::pool())
     .await?;
     rows.into_iter()
@@ -207,6 +239,7 @@ async fn like_search_logs(
                 level: r.try_get("level")?,
                 message: r.try_get("message")?,
                 server_name: r.try_get("server_name")?,
+                tool_name: r.try_get("tool_name")?,
                 created_at: r.try_get("created_at")?,
             })
         })
@@ -634,11 +667,17 @@ pub async fn clear_activities() -> Result<i64> {
     Ok(deleted)
 }
 
+/// #1734 第二道防线：命令层 validate_days_old 已拒非法值，正常流量到不了这里。
+/// 边界必须与 commands::logs::DAYS_OLD_MIN / DAYS_OLD_MAX 同界；改边界两处同改
+///（那两个 const 保持私有，禁跨模块引用 → E0603）。
+const CLEANUP_DAYS_MIN: i64 = 1;
+const CLEANUP_DAYS_MAX: i64 = 3650;
+
 /// Delete activity log entries older than `days_old` days and vacuum.
 /// Returns the number of deleted rows and the cutoff date string.
 pub async fn cleanup_by_days(days_old: i64) -> Result<(i64, String)> {
-    // Clamp：负数会把 cutoff 推到未来 → 清空全部日志；上限防极端值
-    let days_old = days_old.clamp(1, 3650);
+    // Clamp：负数会把 cutoff 推到未来 → 清空全部日志；上限防极端值（第二道防线）
+    let days_old = days_old.clamp(CLEANUP_DAYS_MIN, CLEANUP_DAYS_MAX);
     let cutoff = format!("datetime('now', 'localtime', '-{} days')", days_old);
     let sql = format!("DELETE FROM activity_log WHERE created_at < {}", cutoff);
     let result = sqlx::query(sqlx::AssertSqlSafe(&*sql)).execute(db::pool()).await?;
@@ -930,5 +969,81 @@ mod cleanup_runs_tests {
         assert_eq!(manual["summary"], "manual run 2");
         assert!(manual["finishedAt"].as_str().unwrap().len() > 0);
         assert_eq!(runs.get("periodic").unwrap()["summary"], "periodic run");
+    }
+}
+
+#[cfg(test)]
+mod days_old_validation_tests {
+    use crate::commands::logs::validate_days_old;
+
+    #[test]
+    fn validate_days_old_accepts_none_and_bounds() {
+        assert_eq!(validate_days_old(None), Ok(30));
+        assert_eq!(validate_days_old(Some(1)), Ok(1));
+        assert_eq!(validate_days_old(Some(3650)), Ok(3650));
+    }
+
+    #[test]
+    fn validate_days_old_rejects_out_of_range() {
+        for d in [0, -1, 3651, i64::MIN, i64::MAX] {
+            assert!(validate_days_old(Some(d)).is_err(), "daysOld {d} must be rejected");
+        }
+    }
+}
+
+
+// ---- T5.2 共享服务层 ----
+
+/// 日志查询服务（Tauri 命令与 admin_get_logs 同源）。
+pub async fn get_logs_service(query: &crate::models::log::LogQuery) -> Result<Vec<crate::models::log::LogEntry>, String> {
+    query_logs(query).await.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tool_attribution_tests {
+    use super::*;
+    use crate::models::log::LogQuery;
+
+    /// #1876：tool_name 落库 + 三查询路径（plain/FTS/LIKE）同语义过滤。
+    #[tokio::test]
+    async fn tool_name_roundtrip_and_filter() {
+        crate::db::ensure_test_pool().await;
+        add_log("info", "[alpha] tool-attrib-line-a", Some("alpha"), Some("search_docs"))
+            .await
+            .unwrap();
+        add_log("info", "[alpha] tool-attrib-line-b", Some("alpha"), Some("other_tool"))
+            .await
+            .unwrap();
+        add_log("info", "[alpha] tool-attrib-line-c", Some("alpha"), None)
+            .await
+            .unwrap();
+
+        // plain 路径（无 search）：tool_name 过滤
+        let q = LogQuery {
+            page: None,
+            page_size: Some(200),
+            level: None,
+            server_name: Some("alpha".into()),
+            tool_name: Some("search_docs".into()),
+            search: None,
+        };
+        let rows = get_logs_service(&q).await.unwrap();
+        assert!(!rows.is_empty());
+        for r in &rows {
+            assert_eq!(r.tool_name.as_deref(), Some("search_docs"));
+            assert!(r.message.contains("tool-attrib-line-a"));
+        }
+
+        // LIKE 路径（search 关键词）：tool_name 过滤同语义
+        let q = LogQuery {
+            search: Some("tool-attrib-line".into()),
+            tool_name: Some("other_tool".into()),
+            ..Default::default()
+        };
+        let rows = get_logs_service(&q).await.unwrap();
+        assert!(!rows.is_empty());
+        for r in &rows {
+            assert_eq!(r.tool_name.as_deref(), Some("other_tool"));
+        }
     }
 }

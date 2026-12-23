@@ -1,5 +1,5 @@
 import React, { Suspense, lazy } from 'react';
-import { BrowserRouter as Router, Route, Routes, Navigate, useParams } from 'react-router-dom';
+import { BrowserRouter as Router, Route, Routes, Navigate, useParams } from 'react-router';
 import i18n from './i18n';
 import { AuthProvider } from './contexts/AuthContext';
 import { ToastProvider } from './contexts/ToastContext';
@@ -22,6 +22,14 @@ import {
   canManageUsers,
   canViewActivity,
   canViewSystemLogs,
+  canViewServers,
+  canViewGroups,
+  canViewPrompts,
+  canViewResources,
+  canViewMarket,
+  canViewRag,
+  canViewDecision,
+  type NavigationUser,
 } from './utils/navigationPermissions';
 
 class AppErrorBoundary extends React.Component<
@@ -71,11 +79,23 @@ const SkillsPage = lazy(() => import('./pages/SkillsPage'));
 const RagPage = lazy(() => import('./pages/RagPage'));
 const DecisionPage = lazy(() => import('./pages/DecisionPage'));
 
-// Helper component to redirect legacy cloud server routes to the local market page
-const CloudRedirect: React.FC = () => {
-  const { serverName } = useParams<{ serverName: string }>();
-  return <Navigate to={`/market/${serverName}`} replace />;
+type GuardedRoute = {
+  path: string;
+  element: React.ReactNode;
+  canAccess: (user: NavigationUser) => boolean;
 };
+
+/** #1678：7 个目录路由的守卫接线清单（与 Sidebar 菜单同源；扩展 = 加一行）。 */
+export const GUARDED_ROUTES: GuardedRoute[] = [
+  { path: '/servers', element: <ServersPage />, canAccess: canViewServers },
+  { path: '/groups', element: <GroupsPage />, canAccess: canViewGroups },
+  { path: '/prompts', element: <PromptsPage />, canAccess: canViewPrompts },
+  { path: '/resources', element: <ResourcesPage />, canAccess: canViewResources },
+  { path: '/market', element: <MarketPage />, canAccess: canViewMarket },
+  { path: '/market/:serverName', element: <MarketPage />, canAccess: canViewMarket },
+  { path: '/rag', element: <RagPage />, canAccess: canViewRag },
+  { path: '/decision', element: <DecisionPage />, canAccess: canViewDecision },
+];
 
 const RouteFallback: React.FC = () => <AppLoading fullScreen />;
 
@@ -114,15 +134,11 @@ function App() {
                   <Route element={<ProtectedRoute />}>
                     <Route element={<MainLayout />}>
                       <Route path="/" element={<DashboardPage />} />
-                      <Route path="/servers" element={<ServersPage />} />
-                      <Route path="/groups" element={<GroupsPage />} />
-                      <Route path="/prompts" element={<PromptsPage />} />
-                      <Route path="/resources" element={<ResourcesPage />} />
-                      <Route path="/market" element={<MarketPage />} />
-                      <Route path="/market/:serverName" element={<MarketPage />} />
-                      {/* Legacy cloud routes redirect to the local market page */}
-                      <Route path="/cloud" element={<Navigate to="/market" replace />} />
-                      <Route path="/cloud/:serverName" element={<CloudRedirect />} />
+                      {GUARDED_ROUTES.map((r) => (
+                        <Route key={r.path} element={<ProtectedRoute canAccess={r.canAccess} />}>
+                          <Route path={r.path} element={r.element} />
+                        </Route>
+                      ))}
                       <Route path="/settings" element={<SettingsPage />} />
 
                       {/* Routes registered by optional frontend extensions (origin #1658) */}
@@ -148,8 +164,6 @@ function App() {
                       <Route element={<ProtectedRoute canAccess={canViewActivity} />}>
                         <Route path="/activity" element={<ActivityPage />} />
                       </Route>
-                      <Route path="/rag" element={<RagPage />} />
-                      <Route path="/decision" element={<DecisionPage />} />
                     </Route>
                   </Route>
 

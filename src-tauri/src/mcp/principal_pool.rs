@@ -13,7 +13,7 @@
 use super::client::McpClient;
 use super::pool;
 use crate::models::server::ToolCallResult;
-use crate::services::{app_logger, server_service};
+use crate::services::server_service;
 use anyhow::{anyhow, Result};
 use serde_json::Value;
 use std::{

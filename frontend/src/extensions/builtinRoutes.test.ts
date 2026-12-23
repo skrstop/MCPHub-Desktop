@@ -6,7 +6,6 @@ import { RESERVED_EXTENSION_PATH_SEGMENTS } from './registry';
 
 const BUILTIN_ROUTES = [
   'activity',
-  'cloud',
   'decision',
   'groups',
   'login',
@@ -21,7 +20,7 @@ const BUILTIN_ROUTES = [
 ] as const;
 
 describe('builtin route connectivity (#19)', () => {
-  it('all 13 builtin routes are reserved from extension hijack', () => {
+  it('all 12 builtin routes are reserved from extension hijack', () => {
     for (const route of BUILTIN_ROUTES) {
       expect(
         RESERVED_EXTENSION_PATH_SEGMENTS.has(route),

@@ -3,11 +3,16 @@ import { useTranslation } from 'react-i18next';
 import { X, Loader2, Sparkles, Wrench, AlertCircle } from 'lucide-react';
 import { searchSmartRouting, fetchSmartRoutingPerformance, type SmartSearchResult } from '@/services/smartRoutingService';
 import SearchableSelect from '@/components/ui/SearchableSelect';
+import TagInput from '@/components/ui/TagInput';
+import { MultiSelect } from '@/components/ui/MultiSelect';
 import {
   localizeSmartSearchError,
   scopeForRequest,
+  buildSmartSearchFilters,
   type SmartSearchScopeOption,
 } from '@/utils/smartSearchScope';
+import { getServerTagOptions } from '@/utils/serverTags';
+import type { Server } from '@/types';
 
 /** Result cap sent with each search — the backend clamps it to the user's
  *  max_results setting (passed in as a prop), so the effective limit is the
@@ -23,7 +28,9 @@ const SmartSearchDialog: React.FC<{
   /** User's smart-routing max_results setting — the backend clamps the
    *  request limit to it, so the truncation hint must use the same value. */
   maxResults?: number;
-}> = ({ onClose, scopeOptions, maxResults }) => {
+  /** #1720 L1：scope 内可见服务器（tags 候选 = 标签并集；servers 候选 = 名单）。 */
+  servers?: Server[];
+}> = ({ onClose, scopeOptions, maxResults, servers = [] }) => {
   const { t } = useTranslation();
   const [scope, setScope] = useState('all');
   const [query, setQuery] = useState('');
@@ -31,6 +38,10 @@ const SmartSearchDialog: React.FC<{
   const [searching, setSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // #1720 L1：过滤引导字段（仅空结果时展示）
+  const [unmatchedTags, setUnmatchedTags] = useState<string[]>([]);
+  const [unmatchedServers, setUnmatchedServers] = useState<string[]>([]);
+  const [availableTags, setAvailableTags] = useState<string[]>([]);
   // True when a search returned 0 rows AND the vector store itself is empty
   // (index never built / wiped by a model swap) — distinct from a genuine
   // "no matches" and worth its own hint.
@@ -39,6 +50,45 @@ const SmartSearchDialog: React.FC<{
   // scope is discarded (stale-scope results must never render).
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
+  // #1720 L1：tags/servers 过滤（空数组 = 不过滤）
+  const [filterTags, setFilterTags] = useState<string[]>([]);
+  const [filterServers, setFilterServers] = useState<string[]>([]);
+  // Latest-filters token: a response that arrives after the user changed the
+  // filters is discarded (stale-filter results must never render).
+  const filtersRef = useRef<{ tags: string[]; servers: string[] }>({ tags: [], servers: [] });
+  filtersRef.current = { tags: filterTags, servers: filterServers };
+  // 候选：tags = 可见服务器标签并集；servers = scope 服务器名单
+  const tagSuggestions = React.useMemo(
+    () => Array.from(new Set(getServerTagOptions(servers).map((o) => o.tag))),
+    [servers],
+  );
+  const serverOptions = React.useMemo(
+    () => servers.map((sv) => ({ value: sv.name, label: sv.name })),
+    [servers],
+  );
+  // 过滤变化清空 stale 结果
+  const handleFilterTagsChange = (tags: string[]) => {
+    setFilterTags(tags);
+    setResults([]);
+    setHasSearched(false);
+    setError(null);
+    setIndexEmpty(false);
+  };
+  const handleFilterServersChange = (selected: string[]) => {
+    setFilterServers(selected);
+    setResults([]);
+    setHasSearched(false);
+    setError(null);
+    setIndexEmpty(false);
+  };
+  const handleClearFilters = () => {
+    setFilterTags([]);
+    setFilterServers([]);
+    setResults([]);
+    setHasSearched(false);
+    setError(null);
+    setIndexEmpty(false);
+  };
   // Restore focus to the trigger on close (CopyClientConfigDialog convention:
   // move focus in on open, hand it back on close so keyboard users are not
   // left behind on the page underneath). The previously-focused element is
@@ -102,16 +152,27 @@ const SmartSearchDialog: React.FC<{
     try {
       // The scope value is sent verbatim (`group:{id}` / `server:{name}` /
       // `all`) — the backend parses the prefix explicitly.
-      const rows = await searchSmartRouting(
+      const requestedFilters = { tags: filterTags, servers: filterServers };
+      const resp = await searchSmartRouting(
         q,
         scopeForRequest(requestedScope),
         effectiveLimit,
+        buildSmartSearchFilters(requestedFilters.tags, requestedFilters.servers),
       );
-      // Discard the response if the scope changed while the request was in
-      // flight — stale-scope results must not render under the new selection.
+      // Discard the response if the scope or filters changed while the
+      // request was in flight — stale results must not render.
       if (scopeRef.current !== requestedScope) return;
-      setResults(rows);
-      if (rows.length === 0) {
+      if (
+        filtersRef.current.tags.join('\u0000') !== requestedFilters.tags.join('\u0000') ||
+        filtersRef.current.servers.join('\u0000') !== requestedFilters.servers.join('\u0000')
+      ) {
+        return;
+      }
+      setResults(resp.items);
+      setUnmatchedTags(resp.unmatchedTags);
+      setUnmatchedServers(resp.unmatchedServers);
+      setAvailableTags(resp.availableTags);
+      if (resp.items.length === 0) {
         // Distinguish "index is empty" from "query matched nothing": if the
         // vector store has no rows at all, point the user at the reindex.
         setIndexEmpty(false);
@@ -213,6 +274,33 @@ const SmartSearchDialog: React.FC<{
               {t('server.smartSearch.searchBtn')}
             </button>
           </div>
+          {/* #1720 L1：过滤行（tags OR / servers 精确匹配 / 之间 AND） */}
+          <div className="flex gap-2 items-start">
+            <div className="flex-1">
+              <TagInput
+                value={filterTags}
+                onChange={handleFilterTagsChange}
+                suggestions={tagSuggestions}
+                placeholder={t('server.smartSearch.filterTags')}
+              />
+              <p className="text-[11px] mt-1" style={{ color: 'var(--hub-ink-3)' }}>
+                {t('server.smartSearch.filterTagsHint')}
+              </p>
+            </div>
+            <div className="flex-1">
+              <MultiSelect
+                options={serverOptions}
+                selected={filterServers}
+                onChange={handleFilterServersChange}
+                placeholder={t('server.smartSearch.filterServers')}
+              />
+            </div>
+            {(filterTags.length > 0 || filterServers.length > 0) && (
+              <button onClick={handleClearFilters} className="hub-btn sm flex-shrink-0">
+                {t('server.smartSearch.clearFilters')}
+              </button>
+            )}
+          </div>
           {error && (
             <div
               className="error-box flex items-center gap-2 p-3 text-[13px]"
@@ -233,12 +321,27 @@ const SmartSearchDialog: React.FC<{
               </div>
               {results.length === 0 ? (
                 <div
-                  className="hub-card p-6 text-center text-[13px]"
+                  className="hub-card p-6 text-center text-[13px] space-y-2"
                   style={{ color: 'var(--hub-ink-3)' }}
                 >
-                  {indexEmpty
-                    ? t('server.smartSearch.indexEmpty')
-                    : t('server.smartSearch.noResults')}
+                  {indexEmpty ? (
+                    t('server.smartSearch.indexEmpty')
+                  ) : unmatchedTags.length > 0 || unmatchedServers.length > 0 ? (
+                    <>
+                      {unmatchedTags.length > 0 && (
+                        <p>{t('server.smartSearch.unmatchedTags', { tags: unmatchedTags.join(', ') })}</p>
+                      )}
+                      {unmatchedServers.length > 0 && (
+                        <p>{t('server.smartSearch.unmatchedServers', { servers: unmatchedServers.join(', ') })}</p>
+                      )}
+                      <p>{t('server.smartSearch.filterEmptyHint')}</p>
+                      <button onClick={handleClearFilters} className="hub-btn sm">
+                        {t('server.smartSearch.clearFilters')}
+                      </button>
+                    </>
+                  ) : (
+                    t('server.smartSearch.noResults')
+                  )}
                 </div>
               ) : (
                 results.map((r, idx) => (

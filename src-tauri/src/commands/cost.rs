@@ -49,11 +49,18 @@ pub async fn get_server_costs(session: State<'_, SessionState>) -> Result<Vec<Se
     let principal = crate::services::data_scope::principal_from_session(&session)
         .await
         .map_err(|e| e.to_string())?;
-    let all_statuses = pool::get_all_statuses().await;
+    server_costs_service(principal.as_ref()).await
+}
+
+/// 同源口径服务（admin_get_context_cost 与 Tauri 命令共用）。
+pub async fn server_costs_service(
+    principal: Option<&crate::services::data_scope::DataPrincipal>,
+) -> Result<Vec<ServerCost>, String> {
+        let all_statuses = pool::get_all_statuses().await;
     let mut result = Vec::new();
 
     for status in &all_statuses {
-        if let Some(p) = &principal {
+        if let Some(p) = principal {
             match server_service::get_by_name(&status.name).await.map_err(|e| e.to_string())? {
                 // fail-closed：池中有状态但 DB 无行的服务器跳过。
                 Some(cfg) => {
@@ -131,15 +138,22 @@ pub async fn get_group_costs(session: State<'_, SessionState>) -> Result<Vec<ser
     let principal = crate::services::data_scope::principal_from_session(&session)
         .await
         .map_err(|e| e.to_string())?;
-    let mut groups = crate::services::group_service::list_all().await
+    group_costs_service(principal.as_ref()).await
+}
+
+/// 同源口径服务（admin_get_context_cost 与 Tauri 命令共用）。
+pub async fn group_costs_service(
+    principal: Option<&crate::services::data_scope::DataPrincipal>,
+) -> Result<Vec<serde_json::Value>, String> {
+        let mut groups = crate::services::group_service::list_all().await
         .map_err(|e| e.to_string())?;
     // 归属过滤：非 admin 不得枚举未共享给自己的分组结构。
-    if let Some(p) = &principal {
+    if let Some(p) = principal {
         if !p.is_admin {
             groups.retain(|g| crate::services::data_scope::group_visible(p, g));
         }
     }
-    let server_costs = get_server_costs(session).await?;
+    let server_costs = server_costs_service(principal).await?;
     let cost_map: std::collections::HashMap<String, &ServerCost> = server_costs.iter()
         .map(|c| (c.name.clone(), c))
         .collect();
@@ -243,9 +257,9 @@ pub async fn get_group_costs(session: State<'_, SessionState>) -> Result<Vec<ser
                     })
                     .sum()
             };
-            let base = sum_cost(&crate::smart_routing::meta::build_meta_tools(&scope_desc, &servers_list, false, full_n))
+            let base = sum_cost(&crate::smart_routing::meta::build_meta_tools(&scope_desc, &servers_list, false, full_n, &[]))
                 + pinned_cost;
-            let pd = sum_cost(&crate::smart_routing::meta::build_meta_tools(&scope_desc, &servers_list, true, None))
+            let pd = sum_cost(&crate::smart_routing::meta::build_meta_tools(&scope_desc, &servers_list, true, None, &[]))
                 + pinned_cost;
             serde_json::json!({ "base": base, "progressiveDisclosure": pd })
         } else {

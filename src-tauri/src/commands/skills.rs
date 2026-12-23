@@ -169,6 +169,36 @@ pub async fn import_skills(session: State<'_, SessionState>, app: AppHandle, ite
     result
 }
 
+/// 打开 OS 文件对话框选 .zip；返回绝对路径或 null。
+#[tauri::command]
+pub async fn pick_skill_archive(session: State<'_, SessionState>, app: AppHandle) -> Result<Option<String>, String> {
+    crate::commands::config::require_access(&session, "skills.view").await?;
+    skill_service::pick_skill_archive(&app).await.map_err(|e| e.to_string())
+}
+
+/// 从 .zip 归档导入技能（解包校验在 skill_archive；错误 message 直显）。
+#[tauri::command]
+pub async fn import_skill_archive(
+    session: State<'_, SessionState>,
+    app: AppHandle,
+    path: String,
+) -> Result<ImportSummary, String> {
+    // 权限门逐字照抄既有 `import_skills`。
+    crate::commands::config::require_access(&session, "skills.manage").await?;
+    let principal = skill_principal(&session).await?.ok_or("Not authenticated")?;
+    if !principal.is_admin && !user_can_import(&principal.username).await {
+        return Err("Skill import is not allowed for this account".to_string());
+    }
+    let result = skill_service::import_skill_archive_from_zip(&app, &path, &principal.username, Some(&principal))
+        .await
+        .map_err(|e| e.to_string());
+    if result.is_ok() {
+        // 目录缓存（能力宣告）随技能增删刷新 —— 与既有 `import_skills` 同款。
+        crate::services::skill_mcp_tools::refresh_delivery_cache();
+    }
+    result
+}
+
 /// Scan a manually-selected folder for skills (max 2-layer nesting: the folder
 /// itself if it has SKILL.md, else its direct children with SKILL.md). Returns
 /// skills with agent_id="__manual__" (no source agent).
@@ -445,4 +475,138 @@ pub async fn cleanup_remote_skill(session: State<'_, SessionState>) -> Result<()
         }
     }
     Ok(())
+}
+
+// ── B13 / T14.1: 技能历史修订（.revisions 修订库）────────────────────────────
+
+/// 解析技能 dir_name + 归属守卫（与 list_skill_files 同口径）。
+/// 返回 Err 即不可见/不存在（不泄露存在性）。
+async fn skill_dir_name_guarded(
+    session: &SessionState,
+    app: &AppHandle,
+    id: &str,
+) -> Result<String, String> {
+    crate::commands::config::require_access(session, "skills.view").await?;
+    let principal = skill_principal(session).await?.ok_or("Not authenticated")?;
+    let skill = skill_service::get_skill(app, id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("skill '{id}' not found"))?;
+    if !crate::services::data_scope::skill_visible(
+        &principal,
+        &skill.owner,
+        &skill.visibility,
+        &skill.shared_with_users,
+        &skill.shared_with_user_groups,
+    ) {
+        return Err(format!("skill '{id}' not found"));
+    }
+    Ok(skill.dir_name.clone())
+}
+
+/// 技能历史修订列表（新→旧；current 标记与 live 内容指纹一致）。
+#[tauri::command]
+pub async fn list_skill_revisions(
+    session: State<'_, SessionState>,
+    app: AppHandle,
+    id: String,
+) -> Result<Vec<crate::services::skill_revision::SkillRevisionEntry>, String> {
+    let dir_name = skill_dir_name_guarded(&session, &app, &id).await?;
+    crate::services::skill_revision::list_revisions(&app, &dir_name)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 读取修订库中某文件的文本内容（预览用；二进制拒绝）。
+#[tauri::command]
+pub async fn read_skill_revision_file(
+    session: State<'_, SessionState>,
+    app: AppHandle,
+    id: String,
+    revision: u32,
+    path: String,
+) -> Result<String, String> {
+    // 只读预览：view 权限即可（写操作由 restore/delete 命令另行门禁）。
+    let dir_name = skill_dir_name_guarded(&session, &app, &id).await?;
+    crate::services::skill_revision::read_revision_file(&app, &dir_name, revision, &path)
+        .map_err(|e| e.to_string())
+}
+
+/// 「设为主版本」：当前内容归档为新历史（历史只增不改），所选历史写为主版本。
+/// 返回 (新归档修订号, 来源修订号)。
+#[tauri::command]
+pub async fn restore_skill_revision(
+    session: State<'_, SessionState>,
+    app: AppHandle,
+    id: String,
+    revision: u32,
+) -> Result<(u32, u32), String> {
+    crate::commands::config::require_access(&session, "skills.manage").await?;
+    let principal = skill_principal(&session).await?.ok_or("Not authenticated")?;
+    let skill = skill_service::get_skill(&app, &id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("skill '{}' not found", id))?;
+    // 内容替换守卫：与 re-import 的 can_edit_skill 同口径（防跨用户内容注入）。
+    if !crate::services::data_scope::can_edit_skill(&principal, &skill.owner) {
+        return Err("permission denied: skill owned by another user".into());
+    }
+    let can_import = crate::commands::auth::is_skip_auth_enabled().await
+        || principal.is_admin
+        || user_can_import(&principal.username).await;
+    if !can_import {
+        return Err("permission denied: skill import required".into());
+    }
+    let result = crate::services::skill_revision::restore_revision(&app, &skill.dir_name, revision)
+        .map_err(|e| e.to_string())?;
+    // 内容变化 → 工具宣告面刷新（与 re-import 成功路径同款）。
+    crate::services::subscription_hub::notify_tools_list_changed().await;
+    Ok(result)
+}
+
+/// 删除单条历史修订。
+#[tauri::command]
+pub async fn delete_skill_revision(
+    session: State<'_, SessionState>,
+    app: AppHandle,
+    id: String,
+    revision: u32,
+) -> Result<(), String> {
+    crate::commands::config::require_access(&session, "skills.manage").await?;
+    let dir_name = skill_dir_name_guarded(&session, &app, &id).await?;
+    crate::services::skill_revision::delete_revision(&app, &dir_name, revision)
+        .map_err(|e| e.to_string())
+}
+
+/// 逐文件指纹（T14.3「与当前版本比对」数据源）。
+/// side: "revision"（指定修订快照）| "live"（当前主版本目录）。
+/// 返回 [[相对路径, sha256]]，按路径升序。
+#[tauri::command]
+pub async fn list_skill_file_digests(
+    session: State<'_, SessionState>,
+    app: AppHandle,
+    id: String,
+    side: String,
+    revision: Option<u32>,
+) -> Result<Vec<(String, String)>, String> {
+    // 只读比对面：view 权限即可（与 list/read revision 同口径）。
+    let dir_name = skill_dir_name_guarded(&session, &app, &id).await?;
+    crate::services::skill_revision::list_file_digests(&app, &dir_name, &side, revision.unwrap_or(0))
+        .map_err(|e| e.to_string())
+}
+
+/// 打开一条历史修订的快照文件夹（OS 文件管理器）。
+#[tauri::command]
+pub async fn open_skill_revision_dir(
+    session: State<'_, SessionState>,
+    app: AppHandle,
+    id: String,
+    revision: u32,
+) -> Result<(), String> {
+    // 与 open_skill_library_dir 同门禁：OS 文件管理器拉起按 manage 口径。
+    crate::commands::config::require_access(&session, "skills.manage").await?;
+    let dir_name = skill_dir_name_guarded(&session, &app, &id).await?;
+    let p = crate::services::skill_revision::revision_dir(&app, &dir_name, revision)
+        .map_err(|e| e.to_string())?;
+    skill_service::spawn_file_manager(&p).map_err(|e| format!("open failed: {e}"))
 }

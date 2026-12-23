@@ -1609,6 +1609,8 @@ fn unified_diff(old: &str, new: &str, old_header: &str, new_header: &str) -> Str
 pub async fn toggle(app: &AppHandle, enabled: bool) -> Result<RagStatus> {
     if enabled {
         start(app).await?;
+        // 依赖功能开启 → 向量总开关自动置 ON（仅置位，不开启其他功能）。
+        crate::services::model_master::persist_vector_master(true).await;
     } else {
         stop().await;
     }
@@ -2511,6 +2513,7 @@ pub async fn builtin_server_info() -> Option<crate::models::server::ServerInfo> 
     let resources = crate::services::resource_service::list_all().await.unwrap_or_default();
     Some(ServerInfo {
         config: ServerConfig {
+            graphql: None,
             id: String::new(),
             name: BUILTIN_SERVER_NAME.to_string(),
             server_type: ServerType::Builtin,
@@ -2529,6 +2532,7 @@ pub async fn builtin_server_info() -> Option<crate::models::server::ServerInfo> 
             enable_keep_alive: None,
             keep_alive_interval: None,
             protocol_negotiation: None,
+            proxy_skills: None,
             passthrough_headers: None,
             oauth: None,
             tags: None,
@@ -3609,6 +3613,61 @@ pub async fn delete_doc_history(app: &AppHandle, id: &str, versions: &[u32]) -> 
         rag_log("info", format!("deleted {} history version(s) of doc {}", removed, id));
     }
     Ok(removed)
+}
+
+/// B13/T14.3「设为主版本」：把 v{version} 的快照内容写为主版本。
+/// 语义定案（用户拍板）：**当前内容先归档为新历史版本（历史只增不改），**
+/// **再把所选历史内容写为主版本（version+1）**；随后重嵌（内容变了）。
+/// 返回 (归档出的新版本号, 上台后的主版本号)。
+pub async fn restore_doc_history(app: &AppHandle, id: &str, version: u32) -> Result<(u32, u32)> {
+    validate_doc_id(id)?;
+    let _meta_guard = meta_lock().await.lock().await;
+    let dir = files_dir(app)?;
+    let meta_path = meta_path_for(&dir, id);
+    let meta_bytes = std::fs::read(&meta_path)
+        .map_err(|e| anyhow!("document not found: {} ({e})", id))?;
+    let mut meta: DocMeta = serde_json::from_slice(&meta_bytes)?;
+    // 所选历史快照内容（含大小限制校验）。
+    let (restored_content, _rec) = read_doc_version_sync(&dir, id, version)?;
+    if restored_content.len() > MAX_UPLOAD_BYTES {
+        return Err(anyhow!("restored content too large"));
+    }
+    // 1) 当前内容入史（snapshot_history 归档的是 CURRENT meta.version——
+    //    与 update_doc 的覆盖前置钩子同语义；已在历史中的版本幂等跳过）。
+    snapshot_history(app, &meta, "restore").await?;
+    // 2) 所选历史内容写为主版本（version+1）：
+    //    - 直写内容文件（临时文件 + rename，防半写）；
+    //    - symlink 文档无本地副本：restore 只对 copy 语义有意义——symlink
+    //      文档拒绝（其内容在外部源，写回会毁源文件，上游同裁定）。
+    if meta.method.as_deref() == Some("symlink") {
+        return Err(anyhow!("symlink documents cannot be restored from history (their content lives in the external source)"));
+    }
+    let content_path = content_path_for(&dir, id, &meta.name);
+    if !content_path.parent().map(|p| p.exists()).unwrap_or(false) {
+        return Err(anyhow!("content directory missing"));
+    }
+    let tmp = content_path.with_extension(format!(
+        "{}.tmp",
+        content_path.extension().and_then(|e| e.to_str()).unwrap_or("tmp")
+    ));
+    std::fs::write(&tmp, &restored_content)?;
+    std::fs::rename(&tmp, &content_path)?;
+    let archived_version = meta.version.max(1);
+    meta.version = meta.version.max(1).saturating_add(1);
+    meta.size = restored_content.len() as u64;
+    std::fs::write(&meta_path, serde_json::to_vec_pretty(&meta)?)?;
+    // 3) 重嵌（内容变了）：reindex_doc = delete_by_doc + add_chunks。
+    let chunk_count =
+        reindex_doc(app, id, &meta.name, &restored_content, meta.tags.clone()).await? as u32;
+    // chunk_count 更新进 meta（size 已写，chunk 需补一次写）。
+    meta.chunk_count = chunk_count;
+    std::fs::write(&meta_path, serde_json::to_vec_pretty(&meta)?)?;
+    rag_log(
+        "info",
+        format!("restored doc {} from history v{} → v{} (archived current as v{}, {} chunks)",
+            id, version, meta.version, archived_version, chunk_count),
+    );
+    Ok((archived_version, meta.version))
 }
 
 /// Diff two versions of one doc (to_version omitted = current content).
@@ -5620,6 +5679,7 @@ async fn reindex_doc(
                 model,
                 chunk_size as u32,
                 chunk_overlap as u32,
+                &settings.chunk_strategy,
                 &|done, total, n| emit_chunking_progress(app, doc_name, done, total, n, bytes_total),
             );
             // Progress denominator for the embed loop: the SUM of chunk char
@@ -7974,6 +8034,18 @@ pub async fn get_settings() -> Result<RagSettings> {
             .get("autoUpdateEnabled")
             .and_then(|v| v.as_bool())
             .unwrap_or(d.auto_update_enabled),
+        // 分块策略：未知 id 归一为 auto（注册表校验，chunker 单一真源）。
+        chunk_strategy: {
+            let s = rag
+                .get("chunkStrategy")
+                .and_then(|v| v.as_str())
+                .unwrap_or(crate::rag::chunker::DEFAULT_CHUNK_STRATEGY);
+            if crate::rag::chunker::is_valid_chunk_strategy(s) {
+                s.to_string()
+            } else {
+                crate::rag::chunker::DEFAULT_CHUNK_STRATEGY.to_string()
+            }
+        },
         // Clamp the interval so a bad persisted value can't busy-loop the
         // auto-update timer (min 1 minute, max 1 day).
         auto_update_interval_secs: rag
@@ -8013,6 +8085,15 @@ pub async fn save_settings(settings: RagSettings) -> Result<()> {
     let interval = settings.auto_update_interval_secs.clamp(60, 86_400);
     let chunk_kb = settings.doc_load_chunk_kb.clamp(10, 65_536);
     let history_retention = settings.history_retention.clamp(1, 100);
+    // 分块策略：未知 id 归一为 auto（注册表校验，chunker 单一真源）。
+    let chunk_strategy = {
+        let s = settings.chunk_strategy.as_str();
+        if crate::rag::chunker::is_valid_chunk_strategy(s) {
+            s.to_string()
+        } else {
+            crate::rag::chunker::DEFAULT_CHUNK_STRATEGY.to_string()
+        }
+    };
     let patch = json!({
         "rag": {
             "vectorWeight": settings.vector_weight as f64,
@@ -8021,7 +8102,7 @@ pub async fn save_settings(settings: RagSettings) -> Result<()> {
             "scoreThreshold": settings.score_threshold as f64,
             "chunkSize": settings.chunk_size,
             "chunkOverlap": settings.chunk_overlap,
-            "autoUpdateEnabled": settings.auto_update_enabled,
+            "chunkStrategy": chunk_strategy,
             "autoUpdateIntervalSecs": interval,
             "docLoadChunkKb": chunk_kb,
             "sourceSyncAddEnabled": settings.source_sync_add_enabled,

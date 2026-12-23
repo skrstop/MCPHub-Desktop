@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { describe, it, expect, vi, afterEach, beforeAll } from 'vitest';
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import React from 'react';
+
+beforeAll(() => {
+  Element.prototype.scrollIntoView = vi.fn();
+});
 
 afterEach(cleanup);
 
@@ -20,10 +24,20 @@ vi.mock('../utils/tauriClient', () => ({
   invokeMapped: vi.fn().mockResolvedValue('hush'),
   isTauri: () => false,
 }));
+const ugOptionsMock = vi.hoisted(() => ({ options: [] as string[] }));
+vi.mock('../hooks/useUserGroupOptions', () => ({
+  useUserGroupOptions: () => ({
+    options: ugOptionsMock.options,
+    loading: false,
+    error: false,
+    reload: vi.fn(),
+  }),
+}));
 
 import ServerForm from './ServerForm';
 
-const t = (key: string, fallback?: string) => fallback ?? key;
+const t = (key: string, fallback?: unknown) =>
+  fallback !== undefined && typeof fallback === 'object' ? key : (fallback as string) ?? key;
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t }),
 }));
@@ -203,5 +217,75 @@ describe('ServerForm (#1547 segmented shell)', () => {
     // 隐藏键走 retain（值由后端取回），且不被标记为可见
     expect(payload.config.retainValues?.env ?? []).toContain('B');
     expect(payload.config.visibleValues?.env ?? []).not.toContain('B');
+  });
+});
+
+describe('ServerForm #1767 credential slot prefix', () => {
+  it('clears the prefix when a headers slot is switched to url, and restores an empty input back on headers', () => {
+    // streamable-http 编辑态（默认 stdio 的槽位是 env，无 prefix 输入）
+    render(
+      <ServerForm
+        onSubmit={vi.fn()}
+        onCancel={vi.fn()}
+        initialData={
+          {
+            name: 'demo',
+            config: { type: 'streamable-http', url: 'http://127.0.0.1:9/mcp' },
+          } as never
+        }
+        modalTitle="Edit"
+      />,
+    );
+    // 进入 Access 分区
+    fireEvent.click(screen.getByRole('tab', { name: /access/i }));
+    // 添加一个槽位（streamable-http 默认 headers 槽）
+    fireEvent.click(screen.getByText(/addSlot|添加槽位/i));
+    // 填写 prefix
+    const prefixInput = screen.getByLabelText('credentials.prefix') as HTMLInputElement;
+    fireEvent.change(prefixInput, { target: { value: 'Bearer ' } });
+    expect(prefixInput.value).toBe('Bearer ');
+    // 切到 url 槽 → prefix 输入消失（Select 组件：点开 combobox 再点 option）
+    const targetSelect = screen.getByLabelText('credentials.target');
+    fireEvent.click(targetSelect);
+    fireEvent.click(screen.getByRole('option', { name: 'URL' }));
+    expect(screen.queryByLabelText('credentials.prefix')).toBeNull();
+    // 切回 headers → prefix 输入回来且已被清空
+    const targetSelectAgain = screen.getByLabelText('credentials.target');
+    fireEvent.click(targetSelectAgain);
+    fireEvent.click(screen.getByRole('option', { name: 'server.headers' }));
+    const prefixAgain = screen.getByLabelText('credentials.prefix') as HTMLInputElement;
+    expect(prefixAgain.value).toBe('');
+  });
+});
+
+describe('ServerForm #1777 shareUserGroups candidates', () => {
+  it('feeds first-class user-group candidates into AccessSection (non-empty renders the selector)', async () => {
+    ugOptionsMock.options = ['ops', 'dev'];
+    const existing = {
+      name: 'demo',
+      status: { connected: true },
+      config: {
+        type: 'stdio' as const,
+        command: 'echo',
+        args: [],
+        env: {},
+        visibleValues: { env: [] },
+      },
+      sharedWithUserGroups: [],
+    };
+    (existing.config as Record<string, unknown>).visibility = 'group';
+    render(
+      <ServerForm
+        onSubmit={vi.fn()}
+        onCancel={vi.fn()}
+        modalTitle="Edit"
+        initialData={existing as never}
+        mode="edit"
+      />,
+    );
+    fireEvent.click(screen.getAllByRole('tab').find((el) => /access/i.test(el.textContent || ''))!);
+    await waitFor(() => {
+      expect(document.body.textContent).toContain('ops');
+    });
   });
 });

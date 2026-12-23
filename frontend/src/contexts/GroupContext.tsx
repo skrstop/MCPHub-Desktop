@@ -46,6 +46,7 @@ export interface GroupContextType {
       sharedWithUsers?: string[];
       sharedWithUserGroups?: string[];
       skillsDelivery?: string;
+      pluginName?: string;
     },
   ) => Promise<ApiResponse<Group> | null>;
   updateGroupServers: (

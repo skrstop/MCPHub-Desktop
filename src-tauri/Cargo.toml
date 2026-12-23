@@ -42,11 +42,14 @@ tokio = { version = "1", features = ["full"] }
 # Code Mode (origin #1572 desktop port): QuickJS-NG sandbox, same engine
 # kernel as origin's QuickJS-WASM runner. No `parallel` (one Runtime per run
 # on spawn_blocking); no `bindgen` (bundled C source builds everywhere).
-rquickjs = { version = "0.14", features = ["futures"] }
+rquickjs = { version = "0.15", features = ["futures"] }
 
 # Serialization
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# GraphQL server type (upstream #1663): schema/operation parsing + validation
+apollo-compiler = "1"
 
 # HTTP client (SSE + Streamable HTTP MCP transports)
 reqwest = { version = "0.13", features = [
@@ -69,7 +72,7 @@ sqlx = { version = "0.9", features = [
 # Git data source (RAG): pure-Rust gitoxide, compiled into the binary (no
 # external git needed). blocking-network-client = synchronous network client
 # (used inside spawn_blocking); worktree-mutation = checkout support.
-gix = { version = "0.73", features = ["blocking-network-client", "blocking-http-transport-reqwest-rust-tls", "worktree-mutation"] }
+gix = { version = "0.91", features = ["blocking-network-client", "blocking-http-transport-reqwest-rust-tls", "worktree-mutation"] }
 # HTTP(S) basic-auth over plain http:// (self-hosted GitLab/Gitea on intranets):
 # gix-transport refuses credentials on http by default; this feature flag lifts
 # that guard. Same 0.48 as gix uses -> feature unification applies.
@@ -81,7 +84,7 @@ gix-transport = { version = "0.48", features = ["http-client-insecure-credential
 # HS256 sign/verify works out of the box across all desktop targets; otherwise
 # issue_token/encode panics with "Could not automatically determine the
 # process-level CryptoProvider".
-jsonwebtoken = { version = "11", features = ["rust_crypto"] }
+jsonwebtoken = { version = "12", features = ["rust_crypto"] }
 bcrypt = "0.19"
 
 # UUID generation
@@ -90,13 +93,13 @@ uuid = { version = "1", features = ["v4"] }
 # MD5 hashing for RAG import-method update detection (symlink/copy content
 # fingerprint stored in DocMeta.md5). Lightweight; matches the "md5" naming in
 # the feature spec.
-md-5 = "0.10"
+md-5 = "0.11"
 # Local text diff for the RAG doc-history compare tools (unified diff output).
-similar = "2"
+similar = "3"
 
 # scrypt KDF for the smart-routing toolset hash (origin parity: N=2048, r=8,
 # p=1, 32 bytes over a stable-serialized normalized tool list).
-scrypt = { version = "0.11", default-features = false }
+scrypt = { version = "0.12", default-features = false }
 
 # Time handling
 chrono = { version = "0.4", features = ["serde"] }
@@ -108,7 +111,7 @@ env_logger = "0.11"
 # Error handling
 thiserror = "2"
 anyhow = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 hex = "0.4"
 
 # OS keychain (secure credential storage)
@@ -118,12 +121,17 @@ axum = { version = "0.8", features = ["json"] }
 tower = "0.5"
 tokio-util = "0.7"
 percent-encoding = "2"
+unicode-normalization = "0.1"
+unicode-general-category = "1.1"
 
 # Async trait
 async-trait = "0.1"
 
 # URL parsing
 url = "2"
+
+# 系统资源占用（进程 CPU/内存 + 系统内存对照；用户直接指令 2026-12-21）
+sysinfo = "0.33"
 
 # Base64
 base64 = "0.23"
@@ -144,7 +152,7 @@ rmcp-openapi = "0.32"
 # Official MCP SDK (replaces hand-written dispatch_mcp on /mcp; POC verified
 # in AGENTS.md §3.9.2). Macros feature required for rmcp's derive ecosystem;
 # tower feature pulled in by transport-streamable-http-server.
-rmcp = { version = "3.4", features = ["server", "client", "macros", "transport-streamable-http-server", "transport-child-process", "transport-streamable-http-client-reqwest", "auth", "elicitation"] }
+rmcp = { version = "3.13", features = ["server", "client", "macros", "transport-streamable-http-server", "transport-child-process", "transport-streamable-http-client-reqwest", "auth", "elicitation"] }
 http = "1"
 
 # RAG binary office-document import (rag/extract/): pure-Rust extractors,
@@ -167,7 +175,7 @@ zip = { version = "8", default-features = false, features = ["deflate"] }
 # 严禁启用 charabia 的 `chinese-normalization-pinyin`（会把中文 lemma 归一成拼音，
 # 破坏 zh 列"存原文词元"的语义）。
 charabia = { version = "0.10", features = ["latin-camelcase", "latin-snakecase"] }
-pinyin = { version = "0.10", features = ["plain"] }
+pinyin = { version = "0.11", features = ["plain"] }
 
 # RAG: embedding inference (tokenizers + candle) + vector DB (lancedb).
 # `default-features = false` avoids the esaxx C++ dependency (the macOS CLT
@@ -175,7 +183,7 @@ pinyin = { version = "0.10", features = ["plain"] }
 tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex", "progressbar"] }
 # Tool call guard (#1299 parity): linear high-confidence dangerous-payload rules.
 fancy-regex = "0.14"
-lancedb = "0.37"
+lancedb = "0.42"
 # RAG GGUF backend: candle (pure-Rust tensor lib by HF). Used by `GgufEmbedder`
 # for GGUF embedding models (candle's quantized QMatMul has native int4 kernels
 # on CPU/Metal). GPU is engaged per-target (metal on macOS, cuda on Linux
@@ -196,8 +204,8 @@ chardetng = "1.0"
 # pin above). We supply our own `ChunkSizer` (counts tokens via the loaded
 # `Embedder::tokenize_offsets`) in `rag/chunker.rs`. `code` pulls tree-sitter
 # 0.26 (AST-aware code splitting); `markdown` pulls pulldown-cmark (pure Rust).
-text-splitter = { version = "0.32", default-features = false, features = ["code", "markdown"] }
-tree-sitter = "0.26"
+text-splitter = { version = "0.33", default-features = false, features = ["code", "markdown"] }
+tree-sitter = "0.27"
 # tree-sitter grammars for CodeSplitter (one per supported source language).
 # Each is a small C grammar compiled via its own `cc` build script (same build
 # model as the existing candle C deps). Add a grammar + an extension

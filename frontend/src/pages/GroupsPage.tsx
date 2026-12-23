@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { Plus, Download, Upload, AlertCircle, X, RefreshCw } from 'lucide-react';
 import { Group } from '@/types';
 import { isTauri } from '@/utils/tauriClient';
+import { useAuth } from '@/contexts/AuthContext';
+import { canManageGroup, isNotFoundOrNoAccess } from '@/utils/serverPermissions';
 import { useGroupData } from '@/hooks/useGroupData';
 import { useServerData } from '@/hooks/useServerData';
 import AddGroupForm from '@/components/AddGroupForm';
@@ -14,6 +16,7 @@ import TemplateImportForm from '@/components/TemplateImportForm';
 import { useCostData } from '@/hooks/useCostData';
 import { serverCostRevision } from '@/utils/costRevision';
 import { useDomainAccess } from '@/utils/domainAccess';
+import { conflictingPluginNames, marketplacePluginName } from '@/utils/marketplaceBase';
 import { useSkillData } from '@/hooks/useSkillData';
 import { useBuiltinPromptData } from '@/hooks/useBuiltinPromptData';
 import { useBuiltinResourceData } from '@/hooks/useBuiltinResourceData';
@@ -35,7 +38,10 @@ const GroupsPage: React.FC = () => {
     [groups, allServers],
   );
   const { groupCosts } = useCostData(costRevision);
+  // T16.3：派生插件名冲突集合（冲突分组不提供市场入口）。
+  const conflicts = useMemo(() => conflictingPluginNames(groups), [groups]);
   const { canWrite: canWriteGroups } = useDomainAccess('groups.manage');
+  const { auth } = useAuth();
   // 分组卡片镜像（上游 GroupsPage）：技能按 groupIds 过滤后下发，
   // 内置 prompts/resources 目录原样下发（卡片内按归属过滤）。
   const { skills } = useSkillData();
@@ -60,7 +66,11 @@ const GroupsPage: React.FC = () => {
   const handleDeleteGroup = async (groupId: string) => {
     const result = await deleteGroup(groupId);
     if (!result || !result.success) {
-      setGroupError(result?.message || t('groups.deleteError'));
+      setGroupError(
+        isNotFoundOrNoAccess(result?.message)
+          ? t('groups.notFoundOrNoAccess')
+          : result?.message || t('groups.deleteError'),
+      );
     }
   };
 
@@ -70,7 +80,7 @@ const GroupsPage: React.FC = () => {
         <div>
           <h1 className="hub-h1">{t('pages.groups.title')}</h1>
           <p className="hub-sub">
-            <span className="hub-num">{groups.length}</span> {t('nav.groups').toLowerCase()}
+            <span className="hub-num">{groups.length}</span> {t('common.countGroup', { count: groups.length })}
           </p>
         </div>
         <div className="flex gap-2">
@@ -138,14 +148,17 @@ const GroupsPage: React.FC = () => {
               key={group.id}
               group={group}
               servers={allServers}
-              onEdit={canWriteGroups ? setEditingGroup : undefined}
-              onDelete={canWriteGroups ? handleDeleteGroup : undefined}
+              onEdit={canWriteGroups && canManageGroup(group, auth.user) ? setEditingGroup : undefined}
+              onDelete={canWriteGroups && canManageGroup(group, auth.user) ? handleDeleteGroup : undefined}
               cost={groupCosts.find((c) => c.id === group.id)}
               skills={skills.filter((skill) =>
                 skill.groupIds?.some((gid) => gid === group.id || gid === group.name),
               )}
               prompts={prompts}
               resources={resources}
+              pluginName={
+                conflicts.has(marketplacePluginName(group)) ? '' : marketplacePluginName(group)
+              }
             />
           ))}
           {canWriteGroups && (

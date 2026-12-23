@@ -20,6 +20,17 @@ struct McpSettings {
     // (and with them group-scoped bearer-key targets).
     #[serde(default)]
     groups: Option<serde_json::Value>,
+    // T17.7 (#1940 parity): declarative user-group reconciliation.
+    // Omitted `members` are managed elsewhere; `[]` revokes synced memberships.
+    #[serde(rename = "userGroups", alias = "user_groups")]
+    user_groups: Option<Vec<RawUserGroup>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawUserGroup {
+    name: String,
+    description: Option<String>,
+    members: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -43,6 +54,7 @@ struct RawServerConfig {
     disabled: Option<bool>,
     options: Option<serde_json::Value>,
     openapi: Option<serde_json::Value>,
+    graphql: Option<serde_json::Value>,
     proxy: Option<serde_json::Value>,
     #[serde(alias = "per_session_client")]
     per_session_client: Option<bool>,
@@ -56,6 +68,8 @@ struct RawServerConfig {
     keep_alive_interval: Option<u64>,
     #[serde(rename = "protocolNegotiation", alias = "protocol_negotiation")]
     protocol_negotiation: Option<String>,
+    #[serde(rename = "proxySkills", alias = "proxy_skills")]
+    proxy_skills: Option<bool>,
     #[serde(rename = "passthroughHeaders", alias = "passthrough_headers")]
     passthrough_headers: Option<Vec<String>>,
     #[serde(default)]
@@ -87,6 +101,7 @@ fn parse_server_type(type_str: &str) -> ServerType {
         "sse" => ServerType::Sse,
         "streamable-http" | "streamablehttp" | "streamable" => ServerType::StreamableHttp,
         "openapi" | "open-api" => ServerType::Openapi,
+        "graphql" => ServerType::Graphql,
         "stdio" => ServerType::Stdio,
         _ => {
             // Try to detect from common patterns
@@ -96,6 +111,8 @@ fn parse_server_type(type_str: &str) -> ServerType {
                 ServerType::StreamableHttp
             } else if normalized.contains("openapi") || normalized.contains("open-api") {
                 ServerType::Openapi
+            } else if normalized.contains("graphql") {
+                ServerType::Graphql
             } else {
                 ServerType::Stdio
             }
@@ -142,6 +159,14 @@ pub async fn import_from_json_with_principal(
                 .unwrap_or_else(|| "stdio".to_string());
 
             let server_type = parse_server_type(&type_str);
+
+            // 上游 #1663：graphql.schema|schemaPath|operations 非空 → Graphql
+            //（插在 url → Sse 判定之前）。
+            let server_type = if server_type == ServerType::Stdio && raw.graphql.is_some() {
+                ServerType::Graphql
+            } else {
+                server_type
+            };
 
             // Auto-detect type from URL if still stdio but url is present
             let server_type = if server_type == ServerType::Stdio && raw.url.is_some() {
@@ -228,6 +253,13 @@ pub async fn import_from_json_with_principal(
                         None
                     }
                 }),
+                graphql: raw.graphql.and_then(|v| match serde_json::from_value(v) {
+                    Ok(v) => Some(v),
+                    Err(e) => {
+                        log::warn!("[import] server '{}': invalid graphql ({}), dropped", name, e);
+                        None
+                    }
+                }),
                 proxy: raw.proxy.and_then(|v| match serde_json::from_value(v) {
                     Ok(v) => Some(v),
                     Err(e) => {
@@ -239,6 +271,7 @@ pub async fn import_from_json_with_principal(
                 enable_keep_alive: raw.enable_keep_alive,
                 keep_alive_interval: raw.keep_alive_interval,
                 protocol_negotiation: raw.protocol_negotiation,
+                proxy_skills: raw.proxy_skills,
                 passthrough_headers: raw.passthrough_headers,
                 oauth: raw.oauth.and_then(|v| {
                     // R39: an export file's oauth block carries redacted
@@ -354,6 +387,65 @@ pub async fn import_from_json_with_principal(
         }
     }
 
+    // T17.7 (#1940 parity): reconcile userGroups AFTER users are imported so
+    // member resolution sees the imported accounts. Duplicate names are a
+    // hard error (upstream parity); a member failure aborts the reconcile.
+    if let Some(user_groups) = &settings.user_groups {
+        let mut seen = std::collections::HashSet::new();
+        for g in user_groups {
+            if !seen.insert(g.name.trim().to_string()) {
+                return Err(anyhow::anyhow!(
+                    "Duplicate user group names in settings: '{}'",
+                    g.name
+                ));
+            }
+        }
+        for g in user_groups {
+            let name = g.name.trim();
+            let description = g.description.as_deref().unwrap_or("");
+            match crate::services::user_group_service::get_user_group(name).await {
+                Ok(existing) => {
+                    if existing.description.as_deref().unwrap_or("") != description {
+                        crate::services::user_group_service::update_user_group(
+                            name,
+                            None,
+                            Some(description),
+                        )
+                        .await
+                        .map_err(|e| anyhow::anyhow!("user group '{name}': {e}"))?;
+                        summary.user_groups_updated += 1;
+                    } else {
+                        summary.user_groups_unchanged += 1;
+                    }
+                }
+                Err(_) => {
+                    crate::services::user_group_service::create_user_group(
+                        name,
+                        Some(description),
+                    )
+                    .await
+                    .map_err(|e| anyhow::anyhow!("user group '{name}': {e}"))?;
+                    summary.user_groups_imported += 1;
+                }
+            }
+        }
+        // Startup backfill must run BEFORE touching members, or the recomputed
+        // projection would drop groups without a membership row (upstream parity).
+        crate::services::user_group_service::ensure_user_groups_backfilled()
+            .await
+            .map_err(|e| anyhow::anyhow!("user group backfill: {e}"))?;
+        for g in user_groups {
+            let Some(members) = &g.members else { continue };
+            let name = g.name.trim();
+            crate::services::user_group_service::set_user_group_members_for_settings_sync(
+                name,
+                members,
+            )
+            .await
+            .map_err(|e| anyhow::anyhow!("could not set members of user group {name}: {e}"))?;
+        }
+    }
+
     Ok(summary)
 }
 
@@ -367,6 +459,10 @@ pub struct ImportSummary {
     /// R39: group definitions present in the source JSON but not importable
     /// (group import is unsupported) — surfaced so UIs can warn the user.
     pub groups_skipped: usize,
+    /// T17.7 (#1940 parity): userGroups reconciliation counts.
+    pub user_groups_imported: usize,
+    pub user_groups_updated: usize,
+    pub user_groups_unchanged: usize,
     /// R39: env/header/arg/oauth values that were `***REDACTED***` export
     /// placeholders and were therefore dropped instead of being written as
     /// literal garbage credentials.
@@ -445,6 +541,34 @@ fn strip_redacted_args(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1767：导出形状的 credentialTemplate 必须连 prefix 一起解析回来
+    ///（export→import 不得静默丢前缀）。
+    #[test]
+    fn slot_prefix_round_trips_through_import() {
+        let json = r#"{
+            "mcpServers": {
+                "srv": {
+                    "type": "streamableHttp",
+                    "url": "http://127.0.0.1:9/mcp",
+                    "credentialTemplate": [
+                        { "target": "headers", "name": "X-Token", "label": "Token", "prefix": "Bearer " }
+                    ]
+                }
+            }
+        }"#;
+        let settings: McpSettings = serde_json::from_str(json).expect("parse");
+        let raw = settings.mcp_servers.unwrap().remove("srv").unwrap();
+        let slots = raw.credential_template.expect("credentialTemplate present");
+        assert_eq!(slots.len(), 1);
+        assert_eq!(slots[0].target, "headers");
+        assert_eq!(slots[0].prefix.as_deref(), Some("Bearer "));
+        // 无 prefix 的槽位 → None（不是空串）
+        let json2 = r#"{"mcpServers":{"s2":{"credentialTemplate":[{"target":"env","name":"API_KEY"}]}}}"#;
+        let s2: McpSettings = serde_json::from_str(json2).expect("parse");
+        let slots2 = s2.mcp_servers.unwrap().remove("s2").unwrap().credential_template.unwrap();
+        assert!(slots2[0].prefix.is_none());
+    }
 
     /// Export-shape round-trip: connection-relevant fields (keep-alive,
     /// passthrough headers, on-demand, proxy, options) must survive
@@ -596,5 +720,92 @@ mod r39_redaction_tests {
         }"#;
         let summary = import_from_json(json).await.expect("import ok");
         assert_eq!(summary.groups_skipped, 2);
+    }
+
+    /// T17.7 (#1940 parity): userGroups reconcile creates groups, updates
+    /// descriptions, rebuilds settings_sync memberships (manual rows
+    /// survive), and rejects duplicate names.
+    #[tokio::test]
+    async fn user_groups_reconcile_create_update_members() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let g1 = format!("ug-a-{suffix}");
+        let g2 = format!("ug-b-{suffix}");
+        let uname = format!("ug-user-{suffix}");
+        // Seed an existing group + a manual membership that must survive.
+        crate::services::user_group_service::create_user_group(&g1, Some("old desc"))
+            .await
+            .unwrap();
+        crate::services::user_service::create(&crate::models::user::UserPayload {
+            username: uname.clone(),
+            password: "Str0ng!passw0rd".to_string(),
+            role: Some(crate::models::user::UserRole::User),
+            permissions: None,
+            user_groups: None,
+            allow_user_skill_import: false,
+            allow_stdio_install: false,
+        })
+        .await
+        .unwrap();
+        crate::services::user_group_service::set_user_group_members(&g1, &[uname.clone()], None)
+            .await
+            .unwrap();
+
+        let json = format!(
+            r#"{{"mcpServers": {{}}, "users": [], "userGroups": [
+                {{"name": "{g1}", "description": "new desc", "members": ["{uname}"]}},
+                {{"name": "{g2}"}}
+            ]}}"#
+        );
+        let summary = import_from_json(&json).await.expect("import ok");
+        assert_eq!(summary.user_groups_updated, 1, "g1 description changed");
+        assert_eq!(summary.user_groups_imported, 1, "g2 created");
+        let desc: String =
+            sqlx::query_scalar("SELECT description FROM user_groups WHERE name = ?")
+                .bind(&g1)
+                .fetch_one(crate::db::pool())
+                .await
+                .unwrap();
+        assert_eq!(desc, "new desc");
+        // settings_sync membership present for g1.
+        let synced: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM user_group_memberships WHERE group_name = ? AND source = 'settings_sync'",
+        )
+        .bind(&g1)
+        .fetch_one(crate::db::pool())
+        .await
+        .unwrap();
+        assert_eq!(synced, 1);
+        // g2 declared without members → no synced membership.
+        let synced2: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM user_group_memberships WHERE group_name = ? AND source = 'settings_sync'",
+        )
+        .bind(&g2)
+        .fetch_one(crate::db::pool())
+        .await
+        .unwrap();
+        assert_eq!(synced2, 0);
+
+        // Duplicate names are a hard error.
+        let dup = format!(
+            r#"{{"mcpServers": {{}}, "userGroups": [{{"name": "x"}}, {{"name": "x"}}]}}"#
+        );
+        assert!(import_from_json(&dup).await.is_err());
+
+        // Cleanup
+        for g in [&g1, &g2] {
+            let _ = sqlx::query("DELETE FROM user_group_memberships WHERE group_name = ?")
+                .bind(g)
+                .execute(crate::db::pool())
+                .await;
+            let _ = sqlx::query("DELETE FROM user_groups WHERE name = ?")
+                .bind(g)
+                .execute(crate::db::pool())
+                .await;
+        }
+        let _ = sqlx::query("DELETE FROM users WHERE username = ?")
+            .bind(&uname)
+            .execute(crate::db::pool())
+            .await;
     }
 }

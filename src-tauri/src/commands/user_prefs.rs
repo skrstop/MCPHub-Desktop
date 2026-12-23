@@ -130,7 +130,7 @@ pub async fn reveal_user_credential(
     let target = resolve_target(&session, target_username).await?;
     // 仅本人或 admin 可取完整值（resolve_target 已保证 target==本人或 admin）
     let _ = actor_name;
-    let bindings = user_prefs::list_credentials(&target).await?;
+    let _bindings = user_prefs::list_credentials(&target).await?;
     // list 返回的是掩码；完整值需单独查询
     crate::services::user_prefs::reveal_credential(&target, &server_name, &cred_name).await
 }

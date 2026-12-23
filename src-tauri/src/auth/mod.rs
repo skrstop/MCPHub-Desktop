@@ -61,7 +61,8 @@ pub fn issue_token(user_id: &str, username: &str, role: &str, password_hash: &st
     let token = encode(
         &Header::default(),
         &claims,
-        &EncodingKey::from_secret(secret().as_bytes()),
+        &EncodingKey::from_secret(secret().as_bytes())
+            .map_err(|e| anyhow!("Token encoding failed: {}", e))?,
     )
     .map_err(|e| anyhow!("Token encoding failed: {}", e))?;
 
@@ -133,7 +134,8 @@ pub async fn verify_token_fresh(token: &str) -> Result<Claims> {
 pub fn verify_token(token: &str) -> Result<Claims> {
     let token_data = decode::<Claims>(
         token,
-        &DecodingKey::from_secret(secret().as_bytes()),
+        &DecodingKey::from_secret(secret().as_bytes())
+            .map_err(|e| anyhow!("Token validation failed: {}", e))?,
         &Validation::default(),
     )
     .map_err(|e| anyhow!("Token validation failed: {}", e))?;
@@ -285,7 +287,7 @@ mod tests {
         let other = jsonwebtoken::encode(
             &jsonwebtoken::Header::default(),
             &serde_json::json!({"sub": "x", "username": "x", "role": "admin"}),
-            &jsonwebtoken::EncodingKey::from_secret(b"wrong-secret"),
+            &jsonwebtoken::EncodingKey::from_secret(b"wrong-secret").unwrap(),
         )
         .unwrap();
         assert!(verify_token(&other).is_err());

@@ -105,6 +105,10 @@ pub async fn sync_enabled_flag() {
 pub async fn set_enabled(app: &AppHandle, enabled: bool) -> Result<()> {
     let patch = serde_json::json!({ "decision": { "enabled": enabled } });
     crate::services::config_service::update(&patch).await?;
+    // 依赖功能开启 → 决策总开关自动置 ON（仅置位，不动其他功能）。
+    if enabled {
+        crate::services::model_master::persist_decision_master(true).await;
+    }
     DECISION_ACTIVE.store(enabled, Ordering::SeqCst);
     crate::rag::service::rag_log(
         "info",
@@ -197,6 +201,26 @@ pub fn decision_status_view(
         model: effective.0.name,
         model_ready: effective.0.ready,
         selection_lost,
+    }
+}
+
+/// 决策总开关 ON 的预热面：把当前选中模型加载进缓存（不触发 decide）。
+/// 失败仅记日志——预热是尽力而为，首次 decide 仍会按需加载。
+pub async fn warm_model_cache(app: &AppHandle) {
+    match selected_model(app).await {
+        Some(name) => {
+            if let Err(e) = cached_model(app, &name).await {
+                crate::rag::service::rag_log(
+                    "warn",
+                    format!("decision master warm-up failed for '{name}': {e:#}"),
+                );
+            } else {
+                crate::rag::service::rag_log("info", format!("decision master warm-up loaded '{name}'"));
+            }
+        }
+        None => {
+            crate::rag::service::rag_log("warn", "decision master warm-up skipped: no model selected");
+        }
     }
 }
 

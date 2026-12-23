@@ -1,0 +1,802 @@
+[
+  {
+    "key": "pages.skillsDelivery",
+    "en": "Skills delivery"
+  },
+  {
+    "key": "pages.skillsDeliveryNative",
+    "en": "Native (MCP Skills extension only)"
+  },
+  {
+    "key": "pages.skillsDeliveryTools",
+    "en": "Tools (MCP tools only)"
+  },
+  {
+    "key": "pages.skillsDeliveryBoth",
+    "en": "Auto-compatible"
+  },
+  {
+    "key": "pages.skillsDeliveryOff",
+    "en": "Skills off"
+  },
+  {
+    "key": "pages.publishToGroups",
+    "en": "Publish to groups"
+  },
+  {
+    "key": "pages.dashboard.namePlaceholder",
+    "en": "<server-or-group>"
+  },
+  {
+    "key": "pages.dashboard.openapiTitle",
+    "en": "OpenAPI Endpoints"
+  },
+  {
+    "key": "pages.dashboard.openapiHint",
+    "en": "Import a spec into OpenWebUI, Swagger UI, or any OpenAPI-compatible client to call MCP tools"
+  },
+  {
+    "key": "pages.dashboard.openapiNamePlaceholder",
+    "en": "<server-or-group>"
+  },
+  {
+    "key": "pages.dashboard.openapiUsage",
+    "en": "Replace the placeholder with a server or group name. Simple-parameter tools become GET calls, the rest take a POST JSON body. Requests need a Bearer Key when authentication is enabled."
+  },
+  {
+    "key": "pages.dashboard.copyMcpConfig",
+    "en": "Copy MCP Config"
+  },
+  {
+    "key": "pages.dashboard.mcpConfigCopied",
+    "en": "MCP client config copied to clipboard"
+  },
+  {
+    "key": "pages.dashboard.mcpConfigCopiedWithAuth",
+    "en": "MCP client config copied (includes Bearer auth header)"
+  },
+  {
+    "key": "pages.dashboard.mcpConfigCopiedPlaceholder",
+    "en": "MCP client config copied. Bearer auth is on — replace <your-bearer-token> with the key you want to use (copy it from Bearer key management)."
+  },
+  {
+    "key": "pages.dashboard.httpFailTitle",
+    "en": "MCP HTTP service failed to start"
+  },
+  {
+    "key": "pages.dashboard.httpFailAddress",
+    "en": "Service address"
+  },
+  {
+    "key": "pages.dashboard.httpFailReason",
+    "en": "Reason"
+  },
+  {
+    "key": "pages.dashboard.httpFailSuggestion",
+    "en": "Suggestion"
+  },
+  {
+    "key": "pages.dashboard.httpFailRetry",
+    "en": "Retry start"
+  },
+  {
+    "key": "pages.dashboard.httpFailRetryFailed",
+    "en": "Retry failed. Check the firewall / port, then try again. See logs for details."
+  },
+  {
+    "key": "pages.dashboard.httpFailCauseAddrInUse",
+    "en": "Port {{port}} is already in use by another application."
+  },
+  {
+    "key": "pages.dashboard.httpFailActionAddrInUse",
+    "en": "Close the app occupying the port, or change the HTTP port in Settings."
+  },
+  {
+    "key": "pages.dashboard.httpFailCausePermissionDenied",
+    "en": "Permission denied — the firewall is likely blocking this app."
+  },
+  {
+    "key": "pages.dashboard.httpFailActionPermissionDenied",
+    "en": "Allow MCPHub through Windows Defender Firewall and open inbound TCP {{port}}, or change the HTTP port in Settings."
+  },
+  {
+    "key": "pages.dashboard.httpFailCauseAddrNotAvailable",
+    "en": "Port {{port}} is not available on this host."
+  },
+  {
+    "key": "pages.dashboard.httpFailActionAddrNotAvailable",
+    "en": "Change the HTTP port in Settings."
+  },
+  {
+    "key": "pages.dashboard.httpFailCauseOther",
+    "en": "Failed to bind port {{port}}."
+  },
+  {
+    "key": "pages.dashboard.httpFailActionOther",
+    "en": "Check the logs for details; on Windows also check the firewall."
+  },
+  {
+    "key": "pages.dashboard.httpFailBadge",
+    "en": "MCP HTTP service is not running"
+  },
+  {
+    "key": "pages.dashboard.httpFailBadgeHint",
+    "en": "Click to view the failure reason and retry"
+  },
+  {
+    "key": "pages.dashboard.httpLoopbackWarning",
+    "en": "localhost:{{port}} is being served by ANOTHER application (the HTTP server itself is running, but local clients are hijacked). Clients on your network can still reach this machine by IP; for local access, change the HTTP port in Settings → Routing, or stop the other app."
+  },
+  {
+    "key": "pages.dashboard.httpFailTitleLoopback",
+    "en": "localhost is served by another app"
+  },
+  {
+    "key": "pages.dashboard.httpLoopbackBanner",
+    "en": "The HTTP service itself is running (network clients can still reach it), but requests to localhost:{{port}} on this machine are taken over by another app. Killing the squatter restores local access."
+  },
+  {
+    "key": "pages.dashboard.httpOccupierTitle",
+    "en": "Process occupying the port detected"
+  },
+  {
+    "key": "pages.dashboard.httpOccupierProbing",
+    "en": "Detecting occupying processes…"
+  },
+  {
+    "key": "pages.dashboard.httpKillOption",
+    "en": "Kill the occupying process and restart the HTTP service (recommended)"
+  },
+  {
+    "key": "pages.dashboard.httpKillHint",
+    "en": "The listed process will be force-terminated. Make sure it is not a system-critical program or another app you need."
+  },
+  {
+    "key": "pages.dashboard.httpKillRestart",
+    "en": "Kill & restart"
+  },
+  {
+    "key": "pages.dashboard.httpKillRestarted",
+    "en": "Occupier killed, HTTP service restarted"
+  },
+  {
+    "key": "pages.dashboard.httpKillFailed",
+    "en": "Operation failed: could not kill the occupier or restart the service. Check the logs."
+  },
+  {
+    "key": "pages.dashboard.httpFailReasonLoopback",
+    "en": "Another app is listening on the loopback address of port {{port}}, hijacking localhost access."
+  },
+  {
+    "key": "pages.dashboard.httpFailSuggestionLoopback",
+    "en": "Enable \"Kill & restart\" to handle it automatically, or stop the other app / change the port in Settings → Routing."
+  },
+  {
+    "key": "pages.dashboard.httpFailCauseloopbackOccupied",
+    "en": "The loopback address 127.0.0.1:{{port}} is already held by another process (the wildcard bind succeeded, but the local address is squatted — local clients would be hijacked)."
+  },
+  {
+    "key": "pages.dashboard.httpFailActionloopbackOccupied",
+    "en": "Kill the detected occupying process below (check the option, then \"Kill & restart\"), or change the port in Settings → Routing and retry."
+  },
+  {
+    "key": "pages.dashboard.smartRoutingFootprint",
+    "en": "Smart Routing Footprint"
+  },
+  {
+    "key": "pages.dashboard.groupCount",
+    "en": "Groups"
+  },
+  {
+    "key": "pages.dashboard.viewTools",
+    "en": "View tools"
+  },
+  {
+    "key": "pages.dashboard.viewToolsHint",
+    "en": "View the admin tools this hub exposes"
+  },
+  {
+    "key": "pages.dashboard.adminToolBadgeReadOnly",
+    "en": "read"
+  },
+  {
+    "key": "pages.dashboard.adminToolBadgeWrite",
+    "en": "write"
+  },
+  {
+    "key": "pages.dashboard.adminToolBadgeConfirm",
+    "en": "needs confirm"
+  },
+  {
+    "key": "pages.skills.title",
+    "en": "Skills"
+  },
+  {
+    "key": "pages.rag.title",
+    "en": "Knowledge Base"
+  },
+  {
+    "key": "pages.rag.subtitle",
+    "en": "Document retrieval for MCP"
+  },
+  {
+    "key": "pages.rag.memoryWarn",
+    "en": "Enabling this will consume a large amount of memory. Enable on a device with sufficient memory."
+  },
+  {
+    "key": "pages.rag.memoryInsufficient",
+    "en": "Insufficient memory to enable RAG."
+  },
+  {
+    "key": "pages.rag.opening",
+    "en": "Enabling…"
+  },
+  {
+    "key": "pages.rag.closing",
+    "en": "Disabling…"
+  },
+  {
+    "key": "pages.rag.switchingModel",
+    "en": "Switching…"
+  },
+  {
+    "key": "pages.rag.enabled",
+    "en": "Enabled"
+  },
+  {
+    "key": "pages.rag.disabled",
+    "en": "Disabled"
+  },
+  {
+    "key": "pages.rag.upload",
+    "en": "Import Documents"
+  },
+  {
+    "key": "pages.rag.searchSettings",
+    "en": "RAG Settings"
+  },
+  {
+    "key": "pages.rag.unitChars",
+    "en": "tokens"
+  },
+  {
+    "key": "pages.rag.viewTools",
+    "en": "View Tools"
+  },
+  {
+    "key": "pages.rag.skillsDelivery",
+    "en": "Skills delivery"
+  },
+  {
+    "key": "pages.rag.skillsDeliveryNative",
+    "en": "Native (skills extension)"
+  },
+  {
+    "key": "pages.rag.skillsDeliveryTools",
+    "en": "Expose as MCP tools"
+  },
+  {
+    "key": "pages.rag.skillsDeliveryBoth",
+    "en": "Native + tools"
+  },
+  {
+    "key": "pages.rag.skillsDeliveryOff",
+    "en": "Off"
+  },
+  {
+    "key": "pages.rag.skillsDeliveryHint",
+    "en": "How skills are exposed on the group route: native skills extension surface, three read-only MCP tools, both, or off"
+  },
+  {
+    "key": "pages.rag.skillsCountLabel_one",
+    "en": "skill"
+  },
+  {
+    "key": "pages.rag.skillsCountLabel_other",
+    "en": "skills"
+  },
+  {
+    "key": "pages.rag.skillsCountLabel_many",
+    "en": "skills"
+  },
+  {
+    "key": "pages.rag.viewToolsHint",
+    "en": "View the MCP tools RAG provides"
+  },
+  {
+    "key": "pages.rag.viewSource",
+    "en": "View Original"
+  },
+  {
+    "key": "pages.rag.viewRender",
+    "en": "View Rendered"
+  },
+  {
+    "key": "pages.rag.viewSnippet",
+    "en": "View Snippet"
+  },
+  {
+    "key": "pages.rag.zoomIn",
+    "en": "Zoom In"
+  },
+  {
+    "key": "pages.rag.zoomOut",
+    "en": "Zoom Out"
+  },
+  {
+    "key": "pages.rag.zoomReset",
+    "en": "Reset"
+  },
+  {
+    "key": "pages.rag.zoomHint",
+    "en": "Ctrl+scroll or pinch to zoom"
+  },
+  {
+    "key": "pages.rag.toolsEmpty",
+    "en": "No tools available."
+  },
+  {
+    "key": "pages.rag.uploadDialogTitle",
+    "en": "Import Documents"
+  },
+  {
+    "key": "pages.rag.uploadHint",
+    "en": "Supports Markdown, code, Office documents, PDF and images. Content is extracted and indexed for retrieval on import."
+  },
+  {
+    "key": "pages.rag.uploadSelect",
+    "en": "Select Files"
+  },
+  {
+    "key": "pages.rag.uploadSelectFolder",
+    "en": "Select Folder"
+  },
+  {
+    "key": "pages.rag.uploadSelectFolderHint",
+    "en": "Choose a folder; its immediate files are imported automatically (sub-folders not scanned)"
+  },
+  {
+    "key": "pages.rag.recursive",
+    "en": "Include sub-folders"
+  },
+  {
+    "key": "pages.rag.recursiveHint",
+    "en": "Recursively scan all sub-directories of the chosen folder (dev dirs like node_modules/dist are skipped automatically); unchecked imports immediate files only"
+  },
+  {
+    "key": "pages.rag.scanningFolder",
+    "en": "Scanning folder…"
+  },
+  {
+    "key": "pages.rag.scanGroupsCount",
+    "en": "{{count}} folders"
+  },
+  {
+    "key": "pages.rag.scanRootGroup",
+    "en": "(root)"
+  },
+  {
+    "key": "pages.rag.scanGroupFiles",
+    "en": "{{count}} files"
+  },
+  {
+    "key": "pages.rag.expandGroup",
+    "en": "Expand"
+  },
+  {
+    "key": "pages.rag.collapseGroup",
+    "en": "Collapse"
+  },
+  {
+    "key": "pages.rag.scanSelectedCount",
+    "en": "{{selected}} / {{total}} files selected"
+  },
+  {
+    "key": "pages.rag.selectAllGroup",
+    "en": "Select {{count}}"
+  },
+  {
+    "key": "pages.rag.selectAllGroupRemaining",
+    "en": "Add {{count}}"
+  },
+  {
+    "key": "pages.rag.clearGroup",
+    "en": "Clear"
+  },
+  {
+    "key": "pages.rag.clearGroupCount",
+    "en": "Clear {{count}}"
+  },
+  {
+    "key": "pages.rag.selectAllAll",
+    "en": "Select all ({{count}})"
+  },
+  {
+    "key": "pages.rag.clearAllAll",
+    "en": "Clear all ({{count}})"
+  },
+  {
+    "key": "pages.rag.scanSkippedDirs",
+    "en": "Skipped {{count}} dev/hidden directories"
+  },
+  {
+    "key": "pages.rag.scanSkippedFiles",
+    "en": "Filtered {{count}} unsupported/binary files"
+  },
+  {
+    "key": "pages.rag.scanTruncated",
+    "en": "File count exceeds the per-import cap of {{cap}}; kept the first {{kept}} by path order. To import everything, pick sub-folders in batches."
+  },
+  {
+    "key": "pages.rag.uploadConfirm",
+    "en": "Import"
+  },
+  {
+    "key": "pages.rag.searchDialogTitle",
+    "en": "RAG Settings"
+  },
+  {
+    "key": "pages.rag.vectorWeight",
+    "en": "Vector search weight"
+  },
+  {
+    "key": "pages.rag.keywordWeight",
+    "en": "Keyword search weight"
+  },
+  {
+    "key": "pages.rag.searchHint",
+    "en": "Weights are applied to the actual hybrid search scoring. Range [0, 1]. Default 0.5 / 0.5."
+  },
+  {
+    "key": "pages.rag.save",
+    "en": "Save"
+  },
+  {
+    "key": "pages.rag.cancel",
+    "en": "Cancel"
+  },
+  {
+    "key": "pages.rag.close",
+    "en": "Close"
+  },
+  {
+    "key": "pages.rag.delete",
+    "en": "Delete"
+  },
+  {
+    "key": "pages.rag.view",
+    "en": "View"
+  },
+  {
+    "key": "pages.rag.viewDialogTitle",
+    "en": "Document Content"
+  },
+  {
+    "key": "pages.rag.empty",
+    "en": "No documents uploaded yet."
+  },
+  {
+    "key": "pages.rag.columnName",
+    "en": "Name"
+  },
+  {
+    "key": "pages.rag.columnSize",
+    "en": "Size"
+  },
+  {
+    "key": "pages.rag.columnChunks",
+    "en": "Chunks"
+  },
+  {
+    "key": "pages.rag.columnTime",
+    "en": "Uploaded"
+  },
+  {
+    "key": "pages.rag.columnActions",
+    "en": "Actions"
+  },
+  {
+    "key": "pages.rag.deleteConfirm",
+    "en": "Delete this document? Vector records will also be removed."
+  },
+  {
+    "key": "pages.rag.deleteConfirmSymlink",
+    "en": "Imported via symlink: only the index record is removed, the actual document file is kept."
+  },
+  {
+    "key": "pages.rag.deleteConfirmCopy",
+    "en": "Imported as a copy: the copied document file will also be deleted."
+  },
+  {
+    "key": "pages.rag.filesSelected",
+    "en": "{{count}} files selected"
+  },
+  {
+    "key": "pages.rag.pathExists",
+    "en": "This file has already been imported"
+  },
+  {
+    "key": "pages.rag.unsupportedFile",
+    "en": "{{name}}: unsupported format (unparseable binary file)"
+  },
+  {
+    "key": "pages.rag.uploadFailedFile",
+    "en": "Import failed: {{name}}"
+  },
+  {
+    "key": "pages.rag.uploadAllFailed",
+    "en": "All files failed to import - see the error messages"
+  },
+  {
+    "key": "pages.rag.uploadPartialFailed",
+    "en": "Some files failed to import ({{success}} ok, {{failed}} failed)"
+  },
+  {
+    "key": "pages.rag.uploadingFile",
+    "en": "Importing {{current}}/{{total}}: {{name}}…"
+  },
+  {
+    "key": "pages.rag.uploadingDone",
+    "en": "Finalizing import of {{total}} file(s)…"
+  },
+  {
+    "key": "pages.rag.updatingFile",
+    "en": "Updating {{name}}…"
+  },
+  {
+    "key": "pages.rag.docProgress",
+    "en": "Document progress"
+  },
+  {
+    "key": "pages.rag.docProgressPreparing",
+    "en": "Preparing…"
+  },
+  {
+    "key": "pages.rag.chars",
+    "en": "chars"
+  },
+  {
+    "key": "pages.rag.totalElapsed",
+    "en": "Total"
+  },
+  {
+    "key": "pages.rag.fileElapsed",
+    "en": "This file"
+  },
+  {
+    "key": "pages.rag.largeFileHint",
+    "en": "Large files take longer to import (chunking + embedding) - please wait"
+  },
+  {
+    "key": "pages.rag.reindexingFile",
+    "en": "Re-indexing {{current}}/{{total}}: {{name}}…"
+  },
+  {
+    "key": "pages.rag.reindexingDone",
+    "en": "Finishing re-index of {{total}} doc(s)…"
+  },
+  {
+    "key": "pages.rag.reindexFailed",
+    "en": "Re-index failed"
+  },
+  {
+    "key": "pages.rag.reindexDone",
+    "en": "Re-indexed {{count}} doc(s)"
+  },
+  {
+    "key": "pages.rag.reindexConfirmTitle",
+    "en": "Re-embed all documents?"
+  },
+  {
+    "key": "pages.rag.reindexConfirmMessage",
+    "en": "The new model uses a different embedding dimension, so the old vector index was cleared. Re-embed all documents now to use them with the new model? (This may take a while.)"
+  },
+  {
+    "key": "pages.rag.reindexConfirmButton",
+    "en": "Re-embed all"
+  },
+  {
+    "key": "pages.rag.modelSelect",
+    "en": "Model size"
+  },
+  {
+    "key": "pages.rag.modelDownload",
+    "en": "download"
+  },
+  {
+    "key": "pages.rag.modelDownloadHint",
+    "en": "Choose a source to download {{name}}"
+  },
+  {
+    "key": "pages.rag.modelSelected",
+    "en": "Switched to {{name}}"
+  },
+  {
+    "key": "pages.rag.modelSelectFailed",
+    "en": "Failed to switch model"
+  },
+  {
+    "key": "pages.rag.modelNotReady",
+    "en": "Model not ready - download it first"
+  },
+  {
+    "key": "pages.rag.modelDownloadFailed",
+    "en": "Model download failed"
+  },
+  {
+    "key": "pages.rag.modelFormatGguf",
+    "en": "GGUF"
+  },
+  {
+    "key": "pages.rag.modelSizeUnknown",
+    "en": "Unknown"
+  },
+  {
+    "key": "pages.rag.modelDownloadable",
+    "en": "Downloadable"
+  },
+  {
+    "key": "pages.rag.modelCurrent",
+    "en": "Current"
+  },
+  {
+    "key": "pages.rag.modelUse",
+    "en": "Use"
+  },
+  {
+    "key": "pages.rag.modelLeft",
+    "en": "left"
+  },
+  {
+    "key": "pages.rag.modelFiles",
+    "en": "files"
+  },
+  {
+    "key": "pages.rag.refresh",
+    "en": "Refresh"
+  },
+  {
+    "key": "pages.rag.noFileSelected",
+    "en": "No file selected"
+  },
+  {
+    "key": "pages.rag.removeFile",
+    "en": "Remove"
+  },
+  {
+    "key": "pages.rag.openFolder",
+    "en": "Open Folder"
+  },
+  {
+    "key": "pages.rag.openFolderSource",
+    "en": "Source file"
+  },
+  {
+    "key": "pages.rag.openFolderExtracted",
+    "en": "Extracted file"
+  },
+  {
+    "key": "pages.rag.openOriginalFile",
+    "en": "View source file"
+  },
+  {
+    "key": "pages.rag.viewChunks",
+    "en": "View chunks"
+  },
+  {
+    "key": "pages.rag.update",
+    "en": "Update"
+  },
+  {
+    "key": "pages.rag.updateDone",
+    "en": "Document updated"
+  },
+  {
+    "key": "pages.rag.updateDoneRenamed",
+    "en": "Document updated and renamed to {{name}}"
+  },
+  {
+    "key": "pages.rag.updateFailed",
+    "en": "Failed to update document"
+  },
+  {
+    "key": "pages.rag.openFolderNotReady",
+    "en": "Opening the file location requires the RAG backend (available in a later phase)."
+  },
+  {
+    "key": "pages.rag.weightSumHint",
+    "en": "Weights are linked: their sum is {{sum}} (max 1.0)."
+  },
+  {
+    "key": "pages.rag.maxResults",
+    "en": "Max results"
+  },
+  {
+    "key": "pages.rag.maxResultsHint",
+    "en": "Maximum number of documents returned per search."
+  },
+  {
+    "key": "pages.rag.scoreThreshold",
+    "en": "Relevance threshold"
+  },
+  {
+    "key": "pages.rag.scoreThresholdHint",
+    "en": "0-1. Only results with a relevance score at or above this value are shown (0 = show all)."
+  },
+  {
+    "key": "pages.rag.chunkingSection",
+    "en": "Chunking (applied at import)"
+  },
+  {
+    "key": "pages.rag.versionTitle",
+    "en": "Content version {{v}} (1 on upload, +1 per update)"
+  },
+  {
+    "key": "pages.rag.chunksTitle",
+    "en": "Chunks of {{name}}"
+  },
+  {
+    "key": "pages.rag.chunksEmpty",
+    "en": "No chunks indexed for this document. Enable RAG and re-upload / re-index to generate chunks."
+  },
+  {
+    "key": "pages.rag.chunksCount",
+    "en": "{{count}} chunk(s)"
+  },
+  {
+    "key": "pages.rag.chunkTokens",
+    "en": "{{count}} chars"
+  },
+  {
+    "key": "pages.rag.chunkAuto",
+    "en": "Auto (per model)"
+  },
+  {
+    "key": "pages.rag.chunkAutoHint",
+    "en": "Chunk size and overlap are taken from the model's recommendation (deploy.json), capped by the model's context window. No tuning needed."
+  },
+  {
+    "key": "pages.rag.chunkManualHint",
+    "en": "Set chunk size and overlap manually (in tokens)."
+  },
+  {
+    "key": "pages.rag.chunkSize",
+    "en": "chunk_size (tokens)"
+  },
+  {
+    "key": "pages.rag.chunkSizeHint",
+    "en": "Max tokens per chunk. Upper bound {{max}} (the model's context window, read from the model). Re-upload documents after changing."
+  },
+  {
+    "key": "pages.rag.chunkOverlap",
+    "en": "chunk_overlap (tokens)"
+  },
+  {
+    "key": "pages.rag.chunkOverlapHint",
+    "en": "Tokens of overlap between adjacent chunks. Re-upload documents after changing."
+  },
+  {
+    "key": "pages.rag.searchPlaceholder",
+    "en": "Search by file name…"
+  },
+  {
+    "key": "pages.rag.vectorSearch",
+    "en": "Relevance Search"
+  },
+  {
+    "key": "pages.rag.vectorSearchDialogTitle",
+    "en": "Relevance Search"
+  },
+  {
+    "key": "pages.rag.vectorSearchHint",
+    "en": "Enter a query to search documents by semantic relevance."
+  },
+  {
+    "key": "pages.rag.searchQueryPlaceholder",
+    "en": "Enter your search query…"
+  },
+  {
+    "key": "pages.rag.searchBtn",
+    "en": "Search"
+  }
+]

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
-import { RefreshCw, Plus, ChevronRight, AlertCircle, AlertTriangle } from 'lucide-react';
+import { useNavigate } from 'react-router';
+import { RefreshCw, Plus, ChevronRight, AlertCircle, AlertTriangle, Wrench } from 'lucide-react';
 import { useServerData } from '@/hooks/useServerData';
 import { useSettingsData } from '@/hooks/useSettingsData';
 import { useCostData } from '@/hooks/useCostData';
@@ -10,6 +10,7 @@ import { serverCostRevision } from '@/utils/costRevision';
 import { apiGet } from '@/utils/fetchInterceptor';
 import { buildMcpClientConfig, mcpConfigUsesTokenPlaceholder } from '@/utils/mcpConfig';
 import { isTauri } from '@/utils/tauriClient';
+import { AdminToolsDialog } from '@/components/AdminToolsDialog';
 import { getSmartRoutingPath } from '@/utils/runtime';
 import { Server } from '@/types';
 import { EndpointCopy } from '@/components/ui/EndpointCopy';
@@ -37,7 +38,7 @@ const Stat: React.FC<{ label: string; value: React.ReactNode; tone?: 'ok' | 'war
         {label}
       </div>
       <div
-        className="hub-num"
+        className="hub-num [overflow-wrap:anywhere]"
         style={{
           fontSize: 26,
           fontWeight: 500,
@@ -59,6 +60,7 @@ const transportLabel = (t: any, type?: string) => {
   if (type === 'sse') return t('server.typeSse') || 'sse';
   if (type === 'streamable-http') return t('server.typeStreamableHttp') || 'http';
   if (type === 'openapi') return t('server.typeOpenapi') || 'openapi';
+  if (type === 'graphql') return t('server.typeGraphql') || 'graphql';
   if (type === 'builtin') return t('server.typeBuiltin') || 'builtin';
   return type;
 };
@@ -108,6 +110,7 @@ const DashboardPage: React.FC = () => {
   const { failure: httpFailure, openDialog: openHttpFailDialog } = useHttpServerStatus();
 
   const [hasLoaded, setHasLoaded] = React.useState(false);
+  const [showAdminTools, setShowAdminTools] = React.useState(false);
   // Manual refresh: previously only refreshed the server list — the context
   // footprint (costs), group count, smart-routing footprint and settings were
   // left stale (the reported "refresh button does nothing" symptom). All
@@ -199,17 +202,27 @@ const DashboardPage: React.FC = () => {
       : t('pages.dashboard.mcpConfigCopiedWithAuth') ||
         'MCP client config copied (includes Bearer auth header)';
 
-  const recentServerColumns =
-    'minmax(220px,1.9fr) minmax(110px,0.95fr) minmax(120px,0.95fr) 80px 80px 90px 72px';
 
   const showSkeleton = !hasLoaded;
 
   return (
-    <div>
+    <div className="@container">
+      {showAdminTools && <AdminToolsDialog onClose={() => setShowAdminTools(false)} />}
       {/* Header */}
       <div className="flex items-end justify-between gap-4 mb-6">
         <div>
-          <h1 className="hub-h1">{t('pages.dashboard.title')}</h1>
+          {/* 查看工具按钮紧贴标题右侧（与服务器页同布局）。 */}
+          <div className="flex items-center gap-2">
+            <h1 className="hub-h1">{t('pages.dashboard.title')}</h1>
+            {/* T5.3：admin MCP 工具目录入口（文档性只读弹窗）。 */}
+            <button
+              className="hub-btn sm"
+              title={t('pages.dashboard.viewToolsHint')}
+              onClick={() => setShowAdminTools(true)}
+            >
+              <Wrench size={13} /> {t('pages.dashboard.viewTools')}
+            </button>
+          </div>
           <p className="hub-sub">
             {t('pages.dashboard.totalServers')} · <span className="hub-num">{stats.total}</span>
             {'  ·  '}
@@ -272,7 +285,7 @@ const DashboardPage: React.FC = () => {
       {/* Stat row */}
       {showSkeleton ? (
         <>
-          <div className="grid grid-cols-2 md:grid-cols-6 gap-3 mb-3">
+          <div className="grid grid-cols-2 @md:grid-cols-3 @5xl:grid-cols-6 gap-3 mb-3">
             {Array.from({ length: 6 }).map((_, i) => (
               <div
                 key={i}
@@ -281,7 +294,7 @@ const DashboardPage: React.FC = () => {
               />
             ))}
           </div>
-          <div className="grid grid-cols-2 md:grid-cols-6 gap-3 mb-6">
+          <div className="grid grid-cols-2 @md:grid-cols-3 @5xl:grid-cols-6 gap-3 mb-6">
             <div className="hub-card animate-pulse" style={{ padding: '14px 16px', height: 78 }} />
             {smartRoutingConfig?.enabled && (
               <div className="hub-card animate-pulse" style={{ padding: '14px 16px', height: 78 }} />
@@ -290,7 +303,7 @@ const DashboardPage: React.FC = () => {
         </>
       ) : (
         <>
-          <div className="grid grid-cols-2 md:grid-cols-6 gap-3 mb-3">
+          <div className="grid grid-cols-2 @md:grid-cols-3 @5xl:grid-cols-6 gap-3 mb-3">
             <Stat label={t('pages.dashboard.totalServers')} value={stats.total} />
             <Stat label={t('pages.dashboard.onlineServers')} value={stats.online} tone="ok" />
             <Stat label={t('pages.dashboard.connectingServers')} value={stats.connecting} tone="warn" />
@@ -299,7 +312,7 @@ const DashboardPage: React.FC = () => {
             <Stat label={t('pages.dashboard.groupCount')} value={groupCount ?? '—'} />
           </div>
           {/* Context footprints on their own row (total + smart-routing). */}
-          <div className="grid grid-cols-2 md:grid-cols-6 gap-3 mb-6">
+          <div className="grid grid-cols-2 @md:grid-cols-3 @5xl:grid-cols-6 gap-3 mb-6">
             <Stat label={t('cost.totalFootprint')} value={formatTokens(footprint)} />
             {smartRoutingConfig?.enabled && smartMetaTokens !== null && (
               <Stat
@@ -313,7 +326,7 @@ const DashboardPage: React.FC = () => {
 
       {/* Recent servers */}
       {allServers.length > 0 && !showSkeleton && (
-        <div className="hub-card overflow-hidden mb-6">
+        <div className="hub-card @container mb-6">
           <div
             className="flex items-center justify-between px-4 py-3"
             style={{ borderBottom: '1px solid var(--hub-line-2)' }}
@@ -328,23 +341,19 @@ const DashboardPage: React.FC = () => {
               <ChevronRight size={12} />
             </button>
           </div>
-          <div
-            className="hub-row head hub-mono"
-            style={{ gridTemplateColumns: recentServerColumns }}
-          >
+          <div className="hub-row head hub-mono hub-grid-recent">
             <div>{t('server.name')}</div>
             <div>{t('server.status')}</div>
-            <div>{t('common.type') || 'Transport'}</div>
+            <div className="hidden @[540px]:block">{t('common.type') || 'Transport'}</div>
             <div>{t('server.tools')}</div>
-            <div>{t('server.prompts')}</div>
-            <div>{t('nav.resources')}</div>
-            <div>{t('server.enabled')}</div>
+            <div className="hidden @[880px]:block">{t('server.prompts')}</div>
+            <div className="hidden @[880px]:block">{t('nav.resources')}</div>
+            <div className="hidden @[880px]:block">{t('server.enabled')}</div>
           </div>
           {recentServers.map((s) => (
             <div
               key={s.name}
-              className="hub-row hover cursor-pointer"
-              style={{ gridTemplateColumns: recentServerColumns }}
+              className="hub-row hover cursor-pointer hub-grid-recent"
               onClick={() => navigate('/servers')}
             >
               <div className="flex items-center gap-2 min-w-0">
@@ -359,7 +368,7 @@ const DashboardPage: React.FC = () => {
               <div className="min-w-0">
                 <ServerStatusDot status={s.status} enabled={s.enabled} />
               </div>
-              <div className="min-w-0">
+              <div className="hidden @[540px]:block min-w-0">
                 {s.config?.type ? (
                   <span className="hub-tag" title={transportLabel(t, s.config.type) ?? undefined}>
                     {transportLabel(t, s.config.type)}
@@ -371,13 +380,22 @@ const DashboardPage: React.FC = () => {
               <div className="hub-num hub-mono" style={{ fontSize: 12.5 }}>
                 {s.tools?.length || 0}
               </div>
-              <div className="hub-num hub-mono" style={{ fontSize: 12.5, color: 'var(--hub-ink-2)' }}>
+              <div
+                className="hub-num hub-mono hidden @[880px]:block"
+                style={{ fontSize: 12.5, color: 'var(--hub-ink-2)' }}
+              >
                 {s.prompts?.length || 0}
               </div>
-              <div className="hub-num hub-mono" style={{ fontSize: 12.5, color: 'var(--hub-ink-2)' }}>
+              <div
+                className="hub-num hub-mono hidden @[880px]:block"
+                style={{ fontSize: 12.5, color: 'var(--hub-ink-2)' }}
+              >
                 {s.resources?.length || 0}
               </div>
-              <div className="text-[12px]" style={{ color: s.enabled !== false ? 'var(--hub-ok)' : 'var(--hub-ink-3)' }}>
+              <div
+                className="text-[12px] hidden @[880px]:block"
+                style={{ color: s.enabled !== false ? 'var(--hub-ok)' : 'var(--hub-ink-3)' }}
+              >
                 {s.enabled !== false ? '✓' : '—'}
               </div>
             </div>

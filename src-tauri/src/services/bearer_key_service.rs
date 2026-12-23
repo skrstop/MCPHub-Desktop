@@ -107,7 +107,25 @@ fn validate_excluded_scope(
     Ok(())
 }
 
+const KEY_NAME_MAX_LEN: usize = 64;
+
+/// #1704: key 名称 trim 后非空、无控制字符、<=64 字符；返回 trim 后的值。
+/// 与前端 BearerKeyRow 行内校验同规则（改规则必须两处同步）。
+pub fn validate_key_name(name: &str) -> Result<String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        anyhow::bail!("Key name is required");
+    }
+    if trimmed.chars().any(|c| c.is_control())
+        || trimmed.chars().count() > KEY_NAME_MAX_LEN
+    {
+        anyhow::bail!("Key name is invalid");
+    }
+    Ok(trimmed.to_string())
+}
+
 pub async fn create(payload: &BearerKeyPayload) -> Result<BearerKey> {
+    let name = validate_key_name(&payload.name)?;
     validate_excluded_scope(&payload.access_type, &payload.excluded_groups, &payload.excluded_servers)?;
     let id = Uuid::new_v4().to_string();
     // Generate a random 32-byte bearer token (origin parity: 256-bit hex
@@ -139,7 +157,7 @@ pub async fn create(payload: &BearerKeyPayload) -> Result<BearerKey> {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
-    .bind(&payload.name)
+    .bind(&name)
     .bind(&token)
     .bind(payload.enabled as i64)
     .bind(payload.kind.clone().unwrap_or_else(|| "system".to_string()))
@@ -160,7 +178,7 @@ pub async fn create(payload: &BearerKeyPayload) -> Result<BearerKey> {
 
     Ok(BearerKey {
         id,
-        name: payload.name.clone(),
+        name: name.clone(),
         token,
         enabled: payload.enabled,
         kind: payload.kind.clone().unwrap_or_else(|| "system".to_string()),
@@ -177,6 +195,7 @@ pub async fn create(payload: &BearerKeyPayload) -> Result<BearerKey> {
 }
 
 pub async fn update(id: &str, payload: &BearerKeyPayload) -> Result<Option<BearerKey>> {
+    let name = validate_key_name(&payload.name)?;
     // Desktop update is a full-row replace (the payload always carries every
     // field), so the payload values ARE the resulting values — origin's
     // "updates.accessType ?? existing.accessType" resolution collapses to
@@ -229,7 +248,7 @@ pub async fn update(id: &str, payload: &BearerKeyPayload) -> Result<Option<Beare
          excluded_groups = ?, excluded_servers = ?, expires_at = ? \
          WHERE id = ?",
     )
-    .bind(&payload.name)
+    .bind(&name)
     .bind(payload.enabled as i64)
     .bind(&payload.access_type)
     .bind(&groups_json)
@@ -376,6 +395,28 @@ pub async fn delete(id: &str) -> Result<bool> {
 mod tests {
     use super::*;
 
+    /// #1704：key 名称校验表驱动（空/纯空白拒、trim、控制字符拒、64/65 边界）。
+    #[test]
+    fn validate_key_name_table() {
+        assert!(validate_key_name("").is_err());
+        assert!(validate_key_name("   ").is_err());
+        assert_eq!(validate_key_name(" k ").unwrap(), "k");
+        assert!(validate_key_name("a\tb").is_err());
+        let ok64 = "x".repeat(64);
+        let bad65 = "x".repeat(65);
+        assert!(validate_key_name(&ok64).is_ok());
+        assert!(validate_key_name(&bad65).is_err());
+    }
+
+    /// #1704：create 入口拒绝坏名字（anyhow 错误消息稳定）。
+    #[tokio::test]
+    async fn create_rejects_bad_name() {
+        assert_eq!(
+            create(&payload("  ", "all")).await.unwrap_err().to_string(),
+            "Key name is required"
+        );
+    }
+
     fn payload(name: &str, access_type: &str) -> BearerKeyPayload {
         BearerKeyPayload {
             name: name.to_string(),
@@ -516,4 +557,101 @@ mod tests {
         assert_eq!(updated.excluded_servers, vec!["srv-a"]);
         delete(&created.id).await.unwrap();
     }
+}
+
+// ---- T5.2 共享服务层（Tauri 命令与 admin MCP 工具同源）----
+
+use crate::services::data_scope::DataPrincipal;
+
+/// 归属守卫：非 admin 只能操作自己的个人 key（命令与 admin 工具共用）。
+pub(crate) async fn ensure_can_manage_key(
+    principal: &DataPrincipal,
+    id: &str,
+) -> Result<(), String> {
+    if principal.is_admin {
+        return Ok(());
+    }
+    let keys = list_all().await.map_err(|e| e.to_string())?;
+    match keys.into_iter().find(|k| k.id == id) {
+        Some(k) if k.kind == "user" && k.owner == principal.username => Ok(()),
+        _ => Err("Permission denied".to_string()),
+    }
+}
+
+/// admin 工具专用的「只许撤销/收窄」更新载荷：参数根本不携带
+/// access_type/allowed_*/excluded_*/kind/owner——改范围即无从谈起（拒绝）。
+#[derive(Debug, Clone, Default)]
+pub struct BearerKeyNarrowUpdate {
+    pub name: Option<String>,
+    /// 仅接受 Some(false)（撤销）；Some(true)（重新启用）拒绝。
+    pub enabled: Option<bool>,
+    /// ISO 8601；只许提前（不得晚于当前值），不得清除。
+    pub expires_at: Option<String>,
+}
+
+/// admin 面收窄更新：拒重新启用、拒延期/清除、拒改范围（载荷不携带即为拒）。
+/// 与 Tauri 全量更新（`update`）并存：全量载荷的 `enabled: bool` 无法表达
+/// 「字段缺省」，收窄校验只能落在窄载荷入口（卡内定案「校验进 service」）。
+pub async fn update_bearer_key_service(
+    id: &str,
+    narrow: &BearerKeyNarrowUpdate,
+    principal: &DataPrincipal,
+) -> Result<BearerKey, String> {
+    ensure_can_manage_key(principal, id).await?;
+    let key = list_all()
+        .await
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|k| k.id == id)
+        .ok_or_else(|| format!("Bearer key '{id}' not found"))?;
+    if narrow.enabled == Some(true) {
+        return Err("This endpoint cannot re-enable a key; only revocation is allowed".to_string());
+    }
+    let expires_at = match &narrow.expires_at {
+        Some(requested) => {
+            let parsed = chrono::DateTime::parse_from_rfc3339(requested)
+                .map_err(|_| "expires_at must be an ISO 8601 date".to_string())?
+                .with_timezone(&chrono::Utc);
+            if let Some(current) = &key.expires_at {
+                let current = chrono::DateTime::parse_from_rfc3339(current)
+                    .map_err(|_| "stored expiry is not ISO 8601".to_string())?
+                    .with_timezone(&chrono::Utc);
+                if parsed > current {
+                    return Err("expires_at would extend the key; only an earlier expiry can be set through this endpoint".to_string());
+                }
+            }
+            Some(parsed.to_rfc3339())
+        }
+        None => key.expires_at.clone(),
+    };
+    let name = match &narrow.name {
+        Some(n) => validate_key_name(n).map_err(|e| e.to_string())?,
+        None => key.name.clone(),
+    };
+    let enabled = narrow.enabled.unwrap_or(key.enabled);
+    let affected = sqlx::query(
+        "UPDATE bearer_keys SET name = ?, enabled = ?, expires_at = ? WHERE id = ?",
+    )
+    .bind(&name)
+    .bind(enabled as i64)
+    .bind(&expires_at)
+    .bind(id)
+    .execute(db::pool())
+    .await
+    .map_err(|e| e.to_string())?;
+    if affected.rows_affected() == 0 {
+        return Err(format!("Bearer key '{id}' not found"));
+    }
+    list_all()
+        .await
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|k| k.id == id)
+        .ok_or_else(|| format!("Bearer key '{id}' not found"))
+}
+
+/// 删除服务（Tauri 命令与 admin 工具同源）。
+pub async fn delete_bearer_key_service(id: &str, principal: &DataPrincipal) -> Result<bool, String> {
+    ensure_can_manage_key(principal, id).await?;
+    delete(id).await.map_err(|e| e.to_string())
 }

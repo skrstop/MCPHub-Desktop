@@ -112,6 +112,7 @@ npm run build                     # 生产构建
 - **SettingsPage**：隐藏未实现模块（Smart Routing/OAuth Server/Better Auth 等）；RuntimeVersionManager（Node/Python 版本管理）；HTTP 端口设置（`exposeHttp`/`httpPort` 默认 23333）；免登录下隐藏「修改密码」、导出 JSON 直接用 Rust 返回的 pretty 字符串、「下载 JSON」走 `invoke('save_settings_json')` 原生对话框。
 - **Dashboard/ActivityPage**：隐藏 SMART/Docs/用户列。
 - **Splash**：`frontend/index.html` 内嵌 CSS 动画 + 内联 i18n 脚本（`navigator.language`）；`main.tsx` 挂载后 300ms 淡出移除；StrictMode 已禁用（桌面 dev 不需要，且曾引发 updater effect 双调用问题）。
+- **满视口查看器约定**（上游 #1944 docs/agents「Full-height viewers」桌面镜像）：专用满高查看器（日志页 LogsPage）填满视口、内部滚动——页面根给确定高度（`h-[calc(100dvh-96px)]` = 48px 顶栏 + 24px 顶距 + 24px 底距），滚动区 `flex-1 min-h-0`，`-mb-10` 抵消 Content 包裹层 `pb-16`；**禁止**用硬编码 `calc(100vh - Npx)` 或固定 vh 封顶滚动区（偏移失准，死区随视口增高）。内容页（表格/表单/网格）保持自然流不拉伸。技能文件阅读桌面为 modal（`max-h-[90vh]` + `flex-1 overflow-y-auto`），已符合约定。验收方式：在多个窗口高度量测死区（视口高 − 卡片底边），不靠目测。
 
 ### 3.2 自动更新（Tauri updater）
 

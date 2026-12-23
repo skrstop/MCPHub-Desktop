@@ -10,10 +10,10 @@ import {
 const translate = (_key: string, fallback?: string) => fallback ?? '';
 
 describe('settingsRegistry', () => {
-  it('注册表包含 16 个分区且 id 唯一', () => {
-    expect(SETTINGS_SECTIONS).toHaveLength(16);
+  it('注册表包含 17 个分区且 id 唯一', () => {
+    expect(SETTINGS_SECTIONS).toHaveLength(17);
     const ids = SETTINGS_SECTIONS.map((s) => s.id);
-    expect(new Set(ids).size).toBe(16);
+    expect(new Set(ids).size).toBe(17);
   });
 
   it('每个分区都有 titleKey/fallbackTitle/icon/keywords', () => {
@@ -49,7 +49,6 @@ describe('settingsRegistry', () => {
     );
     const hits = searchSettingsSections('密钥', translate);
     expect(hits.has('bearerKeys')).toBe(true);
-    expect(hits.has('mcpRouterConfig')).toBe(true);
   });
 
   it('英文关键词命中', () => {
@@ -70,7 +69,7 @@ describe('settingsRegistry', () => {
 
   it('WEB_ONLY_SECTIONS 仅含桌面不渲染的 web 分区', () => {
     expect([...WEB_ONLY_SECTIONS].sort()).toEqual(
-      ['mcpRouterConfig', 'toolResultCompressionConfig'].sort(),
+      ['toolResultCompressionConfig'].sort(),
     );
   });
 

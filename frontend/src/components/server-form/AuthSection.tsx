@@ -9,6 +9,8 @@ import {
   SectionCard,
 } from './FormPrimitives';
 import { Switch } from '@/components/ui/ToggleGroup';
+import { Select } from '@/components/ui/Select';
+import { GraphQLAuthFields } from './GraphQLAuthFields';
 
 interface AuthSectionProps {
   formData: ServerFormData;
@@ -44,30 +46,37 @@ export const AuthSection: React.FC<AuthSectionProps> = ({
         return (
           <div key={name}>
             <FieldLabel htmlFor={inputId}>{t(`server.oauth.${label}`)}</FieldLabel>
-            <select
+            <Select
               id={inputId}
-              className={FORM_CONTROL_CLASS}
+              className="w-full"
               value={formData.oauth?.authorizationParams?.[name] ?? ''}
-              onChange={(event) => {
+              onChange={(nextValue) => {
                 onFieldMutated();
                 const params = { ...formData.oauth?.authorizationParams };
-                if (event.target.value) params[name] = event.target.value;
+                if (nextValue) params[name] = nextValue;
                 else delete params[name];
                 onOAuthChange('authorizationParams', params);
               }}
-            >
-              <option value="">{t('server.oauth.providerDefault')}</option>
-              {values.map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: '', label: t('server.oauth.providerDefault') },
+                ...values.map((value) => ({ value, label: value })),
+              ]}
+            />
           </div>
         );
       })}
     </div>
   );
+
+  if (serverType === 'graphql') {
+    return (
+      <GraphQLAuthFields
+        formData={formData}
+        setFormData={setFormData}
+        onFieldMutated={onFieldMutated}
+      />
+    );
+  }
 
   if (serverType === 'openapi') {
     return (
@@ -75,31 +84,32 @@ export const AuthSection: React.FC<AuthSectionProps> = ({
         <SectionCard title={t('server.openapi.security')}>
           <div className="space-y-3">
             <div>
-              <select
+              <Select
                 id="openApiSecurityType"
                 aria-label={t('server.openapi.security')}
+                className="w-full"
                 value={formData.openapi?.securityType || 'none'}
-                onChange={(e) => {
+                onChange={(value) => {
                   onFieldMutated();
                   setFormData((prev) => ({
                     ...prev,
                     openapi: {
                       ...prev.openapi,
-                      securityType: e.target.value as NonNullable<
+                      securityType: value as NonNullable<
                         ServerFormData['openapi']
                       >['securityType'],
                       url: prev.openapi?.url || '',
                     },
                   }));
                 }}
-                className={FORM_CONTROL_CLASS}
-              >
-                <option value="none">{t('server.openapi.securityNone')}</option>
-                <option value="apiKey">{t('server.openapi.securityApiKey')}</option>
-                <option value="http">{t('server.openapi.securityHttp')}</option>
-                <option value="oauth2">{t('server.openapi.securityOAuth2')}</option>
-                <option value="openIdConnect">{t('server.openapi.securityOpenIdConnect')}</option>
-              </select>
+                options={[
+                  { value: 'none', label: t('server.openapi.securityNone') },
+                  { value: 'apiKey', label: t('server.openapi.securityApiKey') },
+                  { value: 'http', label: t('server.openapi.securityHttp') },
+                  { value: 'oauth2', label: t('server.openapi.securityOAuth2') },
+                  { value: 'openIdConnect', label: t('server.openapi.securityOpenIdConnect') },
+                ]}
+              />
             </div>
 
               {formData.openapi?.securityType === 'apiKey' && (
@@ -141,26 +151,27 @@ export const AuthSection: React.FC<AuthSectionProps> = ({
                     <FieldLabel htmlFor="openapi-apiKeyIn">
                       {t('server.openapi.apiKeyIn')}
                     </FieldLabel>
-                    <select
+                    <Select
                       id="openapi-apiKeyIn"
+                      className="w-full"
                       value={formData.openapi?.apiKeyIn || 'header'}
-                      onChange={(e) => {
+                      onChange={(nextValue) => {
                         onFieldMutated();
                         setFormData((prev) => ({
                           ...prev,
                           openapi: {
                             ...prev.openapi,
-                            apiKeyIn: e.target.value as 'header' | 'query' | 'cookie',
+                            apiKeyIn: nextValue as 'header' | 'query' | 'cookie',
                             url: prev.openapi?.url || '',
                           },
                         }));
                       }}
-                      className={FORM_CONTROL_CLASS}
-                    >
-                      <option value="header">{t('server.openapi.apiKeyInHeader')}</option>
-                      <option value="query">{t('server.openapi.apiKeyInQuery')}</option>
-                      <option value="cookie">{t('server.openapi.apiKeyInCookie')}</option>
-                    </select>
+                      options={[
+                        { value: 'header', label: t('server.openapi.apiKeyInHeader') },
+                        { value: 'query', label: t('server.openapi.apiKeyInQuery') },
+                        { value: 'cookie', label: t('server.openapi.apiKeyInCookie') },
+                      ]}
+                    />
                   </div>
                   <div>
                     <FieldLabel htmlFor="openapi-apiKeyValue">
@@ -203,26 +214,27 @@ export const AuthSection: React.FC<AuthSectionProps> = ({
                     <FieldLabel htmlFor="openapi-httpScheme">
                       {t('server.openapi.httpScheme')}
                     </FieldLabel>
-                    <select
+                    <Select
                       id="openapi-httpScheme"
+                      className="w-full"
                       value={formData.openapi?.httpScheme || 'bearer'}
-                      onChange={(e) => {
+                      onChange={(nextValue) => {
                         onFieldMutated();
                         setFormData((prev) => ({
                           ...prev,
                           openapi: {
                             ...prev.openapi,
-                            httpScheme: e.target.value as 'basic' | 'bearer' | 'digest',
+                            httpScheme: nextValue as 'basic' | 'bearer' | 'digest',
                             url: prev.openapi?.url || '',
                           },
                         }));
                       }}
-                      className={FORM_CONTROL_CLASS}
-                    >
-                      <option value="basic">{t('server.openapi.httpSchemeBasic')}</option>
-                      <option value="bearer">{t('server.openapi.httpSchemeBearer')}</option>
-                      <option value="digest">{t('server.openapi.httpSchemeDigest')}</option>
-                    </select>
+                      options={[
+                        { value: 'basic', label: t('server.openapi.httpSchemeBasic') },
+                        { value: 'bearer', label: t('server.openapi.httpSchemeBearer') },
+                        { value: 'digest', label: t('server.openapi.httpSchemeDigest') },
+                      ]}
+                    />
                   </div>
                   <div>
                     <FieldLabel htmlFor="openapi-httpCredentials">
@@ -428,30 +440,31 @@ export const AuthSection: React.FC<AuthSectionProps> = ({
               <FieldLabel htmlFor="openapi-specSecurityType">
                 {t('server.openapi.security')}
               </FieldLabel>
-              <select
+              <Select
                 id="openapi-specSecurityType"
+                className="w-full"
                 value={formData.openapi?.specSecurityType ?? ''}
-                onChange={(e) => {
+                onChange={(nextValue) => {
                   onFieldMutated();
                   setFormData((prev) => ({
                     ...prev,
                     openapi: {
                       ...prev.openapi,
                       url: prev.openapi?.url || '',
-                      specSecurityType: (e.target.value || undefined) as NonNullable<
+                      specSecurityType: (nextValue || undefined) as NonNullable<
                         ServerFormData['openapi']
                       >['specSecurityType'],
                     },
                   }));
                 }}
-                className={FORM_CONTROL_CLASS}
-              >
-                <option value="">{t('server.openapi.specSecurityInherit')}</option>
-                <option value="none">{t('server.openapi.securityNone')}</option>
-                <option value="http">{t('server.openapi.securityHttp')}</option>
-                <option value="apiKey">{t('server.openapi.securityApiKey')}</option>
-                <option value="oauth2">{t('server.openapi.securityOAuth2')}</option>
-              </select>
+                options={[
+                  { value: '', label: t('server.openapi.specSecurityInherit') },
+                  { value: 'none', label: t('server.openapi.securityNone') },
+                  { value: 'http', label: t('server.openapi.securityHttp') },
+                  { value: 'apiKey', label: t('server.openapi.securityApiKey') },
+                  { value: 'oauth2', label: t('server.openapi.securityOAuth2') },
+                ]}
+              />
             </div>
 
             {formData.openapi?.specSecurityType && formData.openapi.specSecurityType !== 'none' && (
@@ -468,25 +481,26 @@ export const AuthSection: React.FC<AuthSectionProps> = ({
                       <FieldLabel htmlFor="openapi-specHttpScheme">
                         {t('server.openapi.httpScheme')}
                       </FieldLabel>
-                      <select
+                      <Select
                         id="openapi-specHttpScheme"
+                        className="w-full"
                         value={specHttpScheme}
-                        onChange={(e) => {
+                        onChange={(nextValue) => {
                           onFieldMutated();
                           setFormData((prev) => ({
                             ...prev,
                             openapi: {
                               ...prev.openapi,
                               url: prev.openapi?.url || '',
-                              specHttpScheme: e.target.value as 'basic' | 'bearer',
+                              specHttpScheme: nextValue as 'basic' | 'bearer',
                             },
                           }));
                         }}
-                        className={FORM_CONTROL_CLASS}
-                      >
-                        <option value="basic">{t('server.openapi.httpSchemeBasic')}</option>
-                        <option value="bearer">{t('server.openapi.httpSchemeBearer')}</option>
-                      </select>
+                        options={[
+                          { value: 'basic', label: t('server.openapi.httpSchemeBasic') },
+                          { value: 'bearer', label: t('server.openapi.httpSchemeBearer') },
+                        ]}
+                      />
                     </div>
                     <div>
                       <FieldLabel htmlFor="openapi-specHttpCredentials">
@@ -543,26 +557,27 @@ export const AuthSection: React.FC<AuthSectionProps> = ({
                       <FieldLabel htmlFor="openapi-specApiKeyIn">
                         {t('server.openapi.apiKeyIn')}
                       </FieldLabel>
-                      <select
+                      <Select
                         id="openapi-specApiKeyIn"
+                        className="w-full"
                         value={formData.openapi?.specApiKeyIn || 'header'}
-                        onChange={(e) => {
+                        onChange={(nextValue) => {
                           onFieldMutated();
                           setFormData((prev) => ({
                             ...prev,
                             openapi: {
                               ...prev.openapi,
                               url: prev.openapi?.url || '',
-                              specApiKeyIn: e.target.value as 'header' | 'query' | 'cookie',
+                              specApiKeyIn: nextValue as 'header' | 'query' | 'cookie',
                             },
                           }));
                         }}
-                        className={FORM_CONTROL_CLASS}
-                      >
-                        <option value="header">{t('server.openapi.apiKeyInHeader')}</option>
-                        <option value="query">{t('server.openapi.apiKeyInQuery')}</option>
-                        <option value="cookie">{t('server.openapi.apiKeyInCookie')}</option>
-                      </select>
+                        options={[
+                          { value: 'header', label: t('server.openapi.apiKeyInHeader') },
+                          { value: 'query', label: t('server.openapi.apiKeyInQuery') },
+                          { value: 'cookie', label: t('server.openapi.apiKeyInCookie') },
+                        ]}
+                      />
                     </div>
                     <div>
                       <FieldLabel htmlFor="openapi-specApiKeyValue">

@@ -6,6 +6,7 @@ import {
   getAvailableServerFormTabs,
   getServerFormConfiguredTabs,
   validateServerForm,
+  GRAPHQL_RULES,
 } from './serverFormUi';
 
 const createBaseForm = (overrides: Partial<ServerFormData> = {}): ServerFormData => ({
@@ -312,5 +313,191 @@ describe('serverFormUi helpers', () => {
         }
       }
     });
+  });
+});
+
+describe('validateServerForm: #1767 credential slot prefix', () => {
+  const formWithSlot = (slot: Record<string, unknown>) =>
+    createBaseForm({
+      type: 'streamable-http',
+      url: 'http://127.0.0.1:9/mcp',
+      credentialTemplate: [
+        { target: 'headers', name: 'X-Token', label: 'Token', ...slot },
+      ],
+    } as Partial<ServerFormData>);
+
+  it('accepts a valid headers-slot prefix', () => {
+    expect(validateServerForm({ formData: formWithSlot({ prefix: 'Bearer ' }), serverType: 'streamable-http' })).toBeNull();
+  });
+
+  it('rejects a prefix with a leading space and targets the prefix input', () => {
+    expect(
+      validateServerForm({ formData: formWithSlot({ prefix: ' Bearer' }), serverType: 'streamable-http' }),
+    ).toEqual({
+      tab: 'access',
+      messageKey: 'server.validationCredentialSlotPrefixInvalid',
+      focusId: 'credential-slot-prefix-0',
+    });
+  });
+
+  it('rejects a prefix longer than 64 chars', () => {
+    expect(
+      validateServerForm({ formData: formWithSlot({ prefix: 'x'.repeat(65) }), serverType: 'streamable-http' }),
+    ).toEqual({
+      tab: 'access',
+      messageKey: 'server.validationCredentialSlotPrefixInvalid',
+      focusId: 'credential-slot-prefix-0',
+    });
+  });
+
+  it('ignores prefix rules for stdio and url slots', () => {
+    expect(
+      validateServerForm({
+        formData: createBaseForm({
+          command: 'npx',
+          credentialTemplate: [{ target: 'env', name: 'K', prefix: ' leading' }],
+        }),
+        serverType: 'stdio',
+      }),
+    ).toBeNull();
+    expect(
+      validateServerForm({
+        formData: formWithSlot({ target: 'url', allowed: ['http://a'], prefix: ' leading' }),
+        serverType: 'streamable-http',
+      }),
+    ).toBeNull();
+  });
+});
+
+describe('graphql form (T8.2/T8.3)', () => {
+  const createGraphqlForm = (overrides: Partial<ServerFormData> = {}): ServerFormData =>
+    createBaseForm({
+      type: 'graphql',
+      command: '',
+      graphql: {
+        endpoint: 'https://api.example.com/graphql',
+        schemaInputMode: 'inline',
+        schema: 'type Query { a: String }',
+        operations: [{ inputMode: 'inline', document: 'query A { a }' }],
+        securityType: 'none',
+        passthroughHeaders: '',
+      },
+      ...overrides,
+    });
+
+  const expectRule = (
+    formData: ServerFormData,
+    messageKey: string,
+    focusId: string,
+  ) => {
+    expect(validateServerForm({ formData, serverType: 'graphql' })).toEqual({
+      tab: 'connection',
+      messageKey,
+      focusId,
+    });
+  };
+
+  it('exposes exactly the three non-runtime tabs for graphql', () => {
+    expect(getAvailableServerFormTabs('graphql')).toEqual(['connection', 'auth', 'access']);
+  });
+
+  it('marks the auth tab configured from securityType or passthroughHeaders', () => {
+    const configured = getServerFormConfiguredTabs({
+      formData: createGraphqlForm({ graphql: { ...createGraphqlForm().graphql!, securityType: 'apiKey' } }),
+      serverType: 'graphql',
+    });
+    expect(configured.auth).toBe(true);
+
+    const passthrough = getServerFormConfiguredTabs({
+      formData: createGraphqlForm({
+        graphql: { ...createGraphqlForm().graphql!, passthroughHeaders: 'Authorization' },
+      }),
+      serverType: 'graphql',
+    });
+    expect(passthrough.auth).toBe(true);
+
+    const none = getServerFormConfiguredTabs({
+      formData: createGraphqlForm(),
+      serverType: 'graphql',
+    });
+    expect(none.auth).toBe(false);
+  });
+
+  it('keeps the rule table in sync with the case table (7 rules)', () => {
+    expect(GRAPHQL_RULES).toHaveLength(7);
+    expect(GRAPHQL_RULES.map((rule) => rule.id)).toEqual([
+      'endpoint',
+      'root',
+      'schemaPath',
+      'schema',
+      'operations',
+      'operationPath',
+      'operationDocument',
+    ]);
+  });
+
+  it('runs the 7 connection rules in order and returns the first failure', () => {
+    const cases: Array<{
+      name: string;
+      graphql: Partial<NonNullable<ServerFormData['graphql']>>;
+      messageKey: string;
+      focusId: string;
+    }> = [
+      {
+        name: '① endpoint',
+        graphql: { endpoint: 'not-a-url' },
+        messageKey: 'server.validationGraphQLEndpointRequired',
+        focusId: 'graphql-endpoint',
+      },
+      {
+        name: '② root required for file source',
+        graphql: { schemaInputMode: 'path', schemaPath: 'schema.graphql', root: '' },
+        messageKey: 'server.validationGraphQLRootRequired',
+        focusId: 'graphql-root',
+      },
+      {
+        name: '③ schemaPath required in path mode',
+        graphql: { schemaInputMode: 'path', schemaPath: '', root: '/srv' },
+        messageKey: 'server.validationGraphQLSchemaPathRequired',
+        focusId: 'graphql-schema-path',
+      },
+      {
+        name: '④ schema required in inline mode',
+        graphql: { schema: '' },
+        messageKey: 'server.validationGraphQLSchemaRequired',
+        focusId: 'graphql-schema',
+      },
+      {
+        name: '⑤ at least one operation',
+        graphql: { operations: [] },
+        messageKey: 'server.validationGraphQLOperationsRequired',
+        focusId: 'graphql-operations',
+      },
+      {
+        name: '⑥ operation path required',
+        graphql: {
+          schemaInputMode: 'path',
+          schemaPath: 'schema.graphql',
+          root: '/srv',
+          operations: [{ inputMode: 'path', path: '' }],
+        },
+        messageKey: 'server.validationGraphQLOperationPathRequired',
+        focusId: 'graphql-operation-0',
+      },
+      {
+        name: '⑦ operation document required',
+        graphql: { operations: [{ inputMode: 'inline', document: '' }] },
+        messageKey: 'server.validationGraphQLOperationRequired',
+        focusId: 'graphql-operation-0',
+      },
+    ];
+    expect(cases).toHaveLength(GRAPHQL_RULES.length);
+    for (const c of cases) {
+      expectRule(createGraphqlForm({ graphql: { ...createGraphqlForm().graphql!, ...c.graphql } }), c.messageKey, c.focusId);
+    }
+  });
+
+  it('passes a fully filled graphql form', () => {
+    expect(validateServerForm({ formData: createGraphqlForm(), serverType: 'graphql' })).toBeNull();
   });
 });

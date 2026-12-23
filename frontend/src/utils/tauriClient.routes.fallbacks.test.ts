@@ -122,7 +122,7 @@ describe('mapRestToCommand: null-body default fallbacks', () => {
       'POST',
       '/smart-routing/search',
       'smart_routing_search',
-      { payload: { query: '', scope: 'all', limit: undefined } },
+      { payload: { query: '', scope: 'all', limit: undefined, tags: null, servers: null } },
     ],
     ['POST', '/tools/call', 'call_tool', { serverName: '', toolName: '', arguments: {} }],
     ['POST', '/tools/call/srv', 'call_tool', { serverName: 'srv', toolName: '', arguments: {} }],
@@ -139,11 +139,10 @@ describe('mapRestToCommand: null-body default fallbacks', () => {
     ['PUT', '/groups/g1', 'update_group', { id: 'g1', payload: { name: '', description: undefined, servers: [] } }],
     ['POST', '/servers', 'add_server', { config: { name: undefined } }],
     ['POST', '/auth/register', 'register', { username: undefined, password: undefined }],
-    ['GET', '/cloud/servers/search', '__cloud_server_search__', { query: '' }],
     ['GET', '/market/servers/search', 'list_market_servers', { q: '' }],
     ['GET', '/activities/filter-options', 'get_activity_filter_options', { field: '', search: null, page: 1, pageSize: 50 }],
     ['GET', '/activities/stats', 'get_activity_stats', { server: null, status: null, tool: null, groupName: null, keyName: null }],
-    ['DELETE', '/activities/cleanup', 'cleanup_activity_logs', { daysOld: 30 }],
+    ['DELETE', '/activities/cleanup', 'cleanup_activity_logs', { daysOld: null }],
     ['GET', '/logs', 'get_logs', { query: {} }],
     ['GET', '/registry/servers', 'list_registry_servers', { limit: null, cursor: null, search: null }],
     ['GET', '/mcp-settings/export', 'export_settings', {}],
@@ -164,13 +163,6 @@ describe('mapRestToCommand: null-body default fallbacks', () => {
   it('maps create routes for nested builtin ids', () => {
     expect(mapRestToCommand('POST', '/prompts/p1', { a: 1 }).command).toBe('create_builtin_prompt');
     expect(mapRestToCommand('POST', '/resources/r1', { a: 1 }).command).toBe('create_builtin_resource');
-  });
-
-  it('treats an empty server segment in cloud paths as the list route', () => {
-    expect(mapRestToCommand('GET', '/cloud/servers/')).toEqual({
-      command: 'list_cloud_servers',
-      args: {},
-    });
   });
 
   it('parses fuzzy open-api pattern types', () => {

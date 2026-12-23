@@ -4,6 +4,8 @@ import { useUserData } from '@/hooks/useUserData';
 import { useAuth } from '@/contexts/AuthContext';
 import { User, UserUpdateData } from '@/types';
 import { mapUserError } from '@/utils/userErrors';
+import UserGroupSelection from '@/components/UserGroupSelection';
+import { useUserGroupOptions } from '@/hooks/useUserGroupOptions';
 
 interface EditUserFormProps {
   user: User;
@@ -15,6 +17,7 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
   const { t } = useTranslation();
   const { updateUser } = useUserData();
   const { auth, reloadAuth } = useAuth();
+  const { options: userGroupOptions } = useUserGroupOptions();
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -24,6 +27,7 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
     email: user.email || '',
     allowUserSkillImport: (user as User & { allowUserSkillImport?: boolean }).allowUserSkillImport ?? false,
     allowStdioInstall: (user as User & { allowStdioInstall?: boolean }).allowStdioInstall ?? false,
+    userGroups: user.userGroups ?? [],
     newPassword: '',
     confirmPassword: '',
   });
@@ -51,6 +55,8 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
         email: formData.email,
         allowUserSkillImport: formData.allowUserSkillImport,
         allowStdioInstall: formData.allowStdioInstall,
+        // #1777：名字数组全量发送（与原值相同则服务层幂等）
+        userGroups: formData.userGroups,
         // 改名：与原用户名不同才携带（后端校验唯一/保留名；自改名返回重签 token）
         newUsername:
           formData.username.trim() && formData.username.trim() !== user.username
@@ -115,6 +121,7 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
                 type="text"
                 id="edit-username"
                 name="username"
+                autoComplete="off"
                 value={formData.username}
                 onChange={handleInputChange}
                 placeholder={t('users.usernamePlaceholder')}
@@ -180,6 +187,7 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
                     type="password"
                     id="newPassword"
                     name="newPassword"
+                    autoComplete="new-password"
                     value={formData.newPassword}
                     onChange={handleInputChange}
                     placeholder={t('users.newPasswordPlaceholder')}
@@ -200,6 +208,7 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
                       type="password"
                       id="confirmPassword"
                       name="confirmPassword"
+                      autoComplete="new-password"
                       value={formData.confirmPassword}
                       onChange={handleInputChange}
                       placeholder={t('users.confirmPasswordPlaceholder')}
@@ -212,7 +221,15 @@ const EditUserForm = ({ user, onEdit, onCancel }: EditUserFormProps) => {
             </div>
 
             <div className="border-t border-gray-100 dark:border-gray-700 pt-4 mt-2">
-              <p className="text-xs text-gray-500 uppercase font-semibold tracking-wider mb-3">
+              <UserGroupSelection
+              options={userGroupOptions}
+              selected={formData.userGroups ?? []}
+              onChange={(groups) => setFormData((prev) => ({ ...prev, userGroups: groups }))}
+              hint={t('users.userGroupsHint')}
+              disabled={isSubmitting}
+            />
+
+            <p className="text-xs text-gray-500 uppercase font-semibold tracking-wider mb-3">
                 {t('users.permissions', '权限')}
               </p>
             {user.username !== 'admin' && (

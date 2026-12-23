@@ -1,14 +1,32 @@
-import i18n from 'i18next';
+import i18n, { type ResourceKey } from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import LanguageDetector from 'i18next-browser-languagedetector';
+import { languageOption } from './languageOption';
 
-// Import shared translations from root locales directory
-import enTranslation from '../../locales/en.json';
-import viTranslation from '../../locales/vi.json';
-import zhTranslation from '../../locales/zh.json';
-import frTranslation from '../../locales/fr.json';
-import trTranslation from '../../locales/tr.json';
-import esTranslation from '../../locales/es.json';
+const translations = import.meta.glob<ResourceKey>('../../locales/*.json', {
+  eager: true,
+  import: 'default',
+});
+
+const resources = Object.fromEntries(
+  Object.entries(translations).map(([path, translation]) => {
+    const code = path.slice(path.lastIndexOf('/') + 1, -'.json'.length);
+    return [code, { translation }];
+  }),
+);
+
+export const fallbackLanguage = 'en';
+const supportedLanguages = Object.keys(resources).sort();
+const codesByLowercase = new Map(supportedLanguages.map((code) => [code.toLowerCase(), code]));
+
+export const languageOptions = supportedLanguages.map(languageOption);
+
+// 检测偏好不匹配时返回 ''，让后续检测器项（navigator/htmlTag）继续生效。
+function matchDetectedLanguage(preference: string): string {
+  const normalized = preference.trim().toLowerCase();
+  const base = normalized.split('-')[0];
+  return codesByLowercase.get(normalized) ?? codesByLowercase.get(base) ?? '';
+}
 
 i18n
   // Detect user language
@@ -17,27 +35,9 @@ i18n
   .use(initReactI18next)
   // Initialize i18next
   .init({
-    resources: {
-      en: {
-        translation: enTranslation,
-      },
-      vi: {
-        translation: viTranslation,
-      },
-      zh: {
-        translation: zhTranslation,
-      },
-      fr: {
-        translation: frTranslation,
-      },
-      tr: {
-        translation: trTranslation,
-      },
-      es: {
-        translation: esTranslation,
-      },
-    },
-    fallbackLng: 'en',
+    resources,
+    supportedLngs: supportedLanguages,
+    fallbackLng: fallbackLanguage,
     debug: import.meta.env.DEV,
 
     // Common namespace used for all translations
@@ -54,7 +54,15 @@ i18n
       order: ['localStorage', 'cookie', 'navigator', 'htmlTag'],
       // Cache the language in localStorage
       caches: ['localStorage', 'cookie'],
+      convertDetectedLanguage: matchDetectedLanguage,
     },
   });
+
+// T11.10（上游 #1802）：语言切换时同步 <html> 的 lang 与 dir，阿拉伯语启用 RTL。
+i18n.on('languageChanged', (lng) => {
+  const language = lng ?? fallbackLanguage;
+  document.documentElement.lang = language;
+  document.documentElement.dir = i18n.dir(language);
+});
 
 export default i18n;

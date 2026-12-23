@@ -56,6 +56,7 @@ pub async fn smart_routing_status(session: State<'_, SessionState>) -> Result<Sm
             &servers_list,
             settings.progressive_disclosure,
             None,
+            &[],
         );
         let cm = settings.code_mode.unwrap_or_default().normalized();
         tools.extend(crate::smart_routing::code_mode::build_listing_tools(&cm));
@@ -137,6 +138,11 @@ pub struct SmartSearchPayload {
     pub scope: Option<String>,
     #[serde(default)]
     pub limit: Option<u32>,
+    /// #1720 L1: tags/servers 过滤（null/缺失 = 不过滤）。
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub servers: Option<Vec<String>>,
 }
 
 /// Pure scope resolution for the relevance search (unit tested): `None` =
@@ -210,6 +216,18 @@ pub fn normalize_search_query(query: &str) -> Result<String, String> {
     Ok(q.to_string())
 }
 
+/// SmartSearchDialog 搜索响应（列表 envelope：items + total + 过滤引导字段）。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SmartSearchResponse {
+    pub items: Vec<crate::smart_routing::search::SmartSearchResult>,
+    pub total: usize,
+    /// 未匹配的过滤值（无值 = 空数组，前端恒可读）
+    pub unmatched_tags: Vec<String>,
+    pub unmatched_servers: Vec<String>,
+    pub available_tags: Vec<String>,
+}
+
 /// Relevance search over the Smart Routing tool index (ServersPage dialog).
 /// Same hybrid search the $smart meta tool uses; the scope selector narrows
 /// the candidate set to one group's members or a single server.
@@ -217,7 +235,7 @@ pub fn normalize_search_query(query: &str) -> Result<String, String> {
 pub async fn smart_routing_search(
     session: tauri::State<'_, crate::commands::auth::SessionState>,
     payload: SmartSearchPayload,
-) -> Result<Vec<crate::smart_routing::search::SmartSearchResult>, String> {
+) -> Result<SmartSearchResponse, String> {
     crate::commands::config::require_access(&session, "servers.call").await?;
     let query = normalize_search_query(&payload.query)?;
     let allowed_servers = match payload.scope.as_deref() {
@@ -242,9 +260,80 @@ pub async fn smart_routing_search(
             resolve_search_scope(s, &visible)
         }
     };
-    crate::smart_routing::search::search(&query, payload.limit, allowed_servers, None, Some(0.0))
-        .await
-        .map_err(|e| e.to_string())
+    // 命令面没有 aliases 映射：「对外名」= 真实服务器名；全局 scope 必须显式
+    // 展开成候选名单，否则 unmatched_servers 判定会误短路。
+    let available_server_names: Vec<String> = match &allowed_servers {
+        Some(list) => list.clone(),
+        None => {
+            let mut names: Vec<String> = crate::mcp::pool::get_all_statuses()
+                .await
+                .into_iter()
+                .filter(|s| s.connected || s.start_on_demand)
+                .map(|s| s.name)
+                .collect();
+            if crate::rag::service::builtin_server_active() {
+                names.push(crate::rag::service::BUILTIN_SERVER_NAME.to_string());
+            }
+            names
+        }
+    };
+    let tag_index =
+        crate::smart_routing::meta::build_scope_tag_index(allowed_servers.as_deref()).await;
+    let filters = crate::smart_routing::meta::search_filters_from_args(&serde_json::json!({
+        "tags": payload.tags, "servers": payload.servers,
+    }))?;
+    let (unmatched_tags, unmatched_servers) = crate::smart_routing::meta::unmatched_filters(
+        &filters,
+        &tag_index.available_tags,
+        &available_server_names,
+    );
+    let server_scoped_empty = !filters.servers.is_empty()
+        && available_server_names.iter().all(|n| !filters.servers.contains(n));
+    let tags_all_unmatched = !filters.tags.is_empty()
+        && filters
+            .tags
+            .iter()
+            .all(|t| !tag_index.available_tags.iter().any(|a| a.eq_ignore_ascii_case(t)));
+    if server_scoped_empty || tags_all_unmatched {
+        return Ok(SmartSearchResponse {
+            items: Vec::new(),
+            total: 0,
+            unmatched_tags,
+            unmatched_servers,
+            available_tags: tag_index.available_tags,
+        });
+    }
+    let items = crate::smart_routing::search::search(
+        &query,
+        payload.limit,
+        allowed_servers,
+        None,
+        Some(0.0),
+    )
+    .await
+    .map_err(|e| e.to_string())?
+    .into_iter()
+    .filter(|r| {
+        let server_tags = tag_index
+            .server_tags
+            .get(&r.server_name)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        crate::smart_routing::meta::hit_passes_filters(
+            &filters,
+            &r.server_name,
+            &crate::smart_routing::meta::effective_tool_tags(server_tags, None),
+        )
+    })
+    .collect::<Vec<_>>();
+    let total = items.len();
+    Ok(SmartSearchResponse {
+        items,
+        total,
+        unmatched_tags,
+        unmatched_servers,
+        available_tags: tag_index.available_tags,
+    })
 }
 
 #[cfg(test)]
@@ -266,6 +355,7 @@ mod smart_search_tests {
             shared_with_users: None,
             shared_with_user_groups: None,
             skills_delivery: None,
+            plugin_name: None,
         }
     }
 

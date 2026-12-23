@@ -16,7 +16,7 @@
 //!   by the caller and surfaced through `CompressionContext`.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 
 pub const DEFAULT_MIN_TOKENS: u64 = 2000;
@@ -35,6 +35,17 @@ pub struct ToolResultCompressionConfig {
     pub max_output_tokens: u64,
     #[serde(default = "default_strategy")]
     pub strategy: String,
+    #[serde(default = "default_binary_payload_max_tokens")]
+    pub binary_payload_max_tokens: u64,
+    #[serde(default)]
+    pub excluded_servers: Vec<String>,
+}
+
+pub const DEFAULT_BINARY_PAYLOAD_MAX_TOKENS: u64 = 25000;
+pub const MAX_EXCLUDED_SERVERS: usize = 200;
+
+fn default_binary_payload_max_tokens() -> u64 {
+    DEFAULT_BINARY_PAYLOAD_MAX_TOKENS
 }
 
 fn default_min_tokens() -> u64 {
@@ -54,6 +65,8 @@ impl Default for ToolResultCompressionConfig {
             min_tokens: DEFAULT_MIN_TOKENS,
             max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
             strategy: "auto".to_string(),
+            binary_payload_max_tokens: DEFAULT_BINARY_PAYLOAD_MAX_TOKENS,
+            excluded_servers: Vec::new(),
         }
     }
 }
@@ -75,11 +88,16 @@ impl ToolResultCompressionConfig {
             .filter(|s| VALID_STRATEGIES.contains(s))
             .unwrap_or("auto")
             .to_string();
+        let binary_payload_max_tokens =
+            positive_int(v.get("binaryPayloadMaxTokens"), DEFAULT_BINARY_PAYLOAD_MAX_TOKENS);
+        let excluded_servers = normalize_excluded_servers(v.get("excludedServers"));
         Self {
             enabled,
             min_tokens,
             max_output_tokens,
             strategy,
+            binary_payload_max_tokens,
+            excluded_servers,
         }
     }
 }
@@ -102,6 +120,26 @@ fn positive_int(value: Option<&Value>, fallback: u64) -> u64 {
         Some(n) if n > 0 => n,
         _ => fallback,
     }
+}
+
+/// 非串忽略 / trim / 去重 / 截 200（表驱动上限常量）。
+pub fn normalize_excluded_servers(value: Option<&Value>) -> Vec<String> {
+    let Some(list) = value.and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = Vec::new();
+    for item in list {
+        let Some(s) = item.as_str() else { continue };
+        let s = s.trim();
+        if s.is_empty() || out.iter().any(|e| e == s) {
+            continue;
+        }
+        out.push(s.to_string());
+        if out.len() >= MAX_EXCLUDED_SERVERS {
+            break;
+        }
+    }
+    out
 }
 
 /// Approximate token count (4 chars ≈ 1 token) — the desktop's token
@@ -310,7 +348,7 @@ fn re(pattern: &'static str) -> &'static fancy_regex::Regex {
         .unwrap_or_else(|| panic!("static regex not precompiled: {pattern}"))
 }
 
-// 预热：进程内首次使用前由 ensure_static_regexes 填充。
+// 预热：`re` 首次访问时经 CACHE_ONCE 惰性初始化。
 static REGEX_PATTERNS: &[&str] = &[
     r"(?m)^(diff --git|diff --combined |diff --cc |--- a/|@@\s+-\d+)",
     r"(?m)\b(ERROR|FAIL|FAILED|FATAL|CRITICAL|WARN|WARNING)\b|Traceback \(most recent call last\)|^\s*at\s+[\w.$]+\(",
@@ -324,11 +362,6 @@ static REGEX_PATTERNS: &[&str] = &[
     r"^(diff --git|diff --combined |diff --cc |index |--- |\+\+\+ |@@|Binary files|new file mode|deleted file mode)",
     r"^[+-](?![+-])",
 ];
-
-/// 预热静态正则（可选调用；`re` 首次访问也会惰性初始化）。
-pub(crate) fn ensure_static_regexes() {
-    let _ = CACHE_ONCE.get();
-}
 
 static CACHE_ONCE: std::sync::OnceLock<std::collections::HashMap<&'static str, fancy_regex::Regex>> =
     std::sync::OnceLock::new();
@@ -658,26 +691,247 @@ fn fit_to_token_budget(text: &str, max_output_tokens: u64) -> String {
     format!("{head}\n[... content omitted to fit output budget]\n{tail}")
 }
 
-fn compress_text_block(text: &str, config: &ToolResultCompressionConfig) -> String {
+fn compress_text_block(text: &str, config: &ToolResultCompressionConfig) -> BlockOutcome {
     let original_tokens = count_tokens(text);
-    if original_tokens < config.min_tokens {
-        return text.to_string();
+    // ① 低于 min_tokens 且不超 binary 上限 → 原样
+    if original_tokens < config.min_tokens && original_tokens <= config.binary_payload_max_tokens {
+        return BlockOutcome::Pass;
     }
-
-    let strategy = detect_strategy(text, &config.strategy);
-    let result = compress_by_strategy(text, strategy);
+    // ② 整块编码载荷：≤ 上限放行；> 上限整块拒发（禁截断——截断即损坏）
+    let ratio = encoded_payload_ratio(text);
+    if contains_encoded_binary_payload(text) {
+        if original_tokens <= config.binary_payload_max_tokens {
+            return BlockOutcome::Pass;
+        }
+        return BlockOutcome::Refuse(binary_payload_too_large_message(
+            original_tokens,
+            config.binary_payload_max_tokens,
+        ));
+    }
+    // ③ 低于 min_tokens → 原样
+    if original_tokens < config.min_tokens {
+        return BlockOutcome::Pass;
+    }
+    // ④ 内嵌编码 run 占位替换（禁截断）后走既有压缩链
+    let (text, omitted_base64_chars) = if ratio > 0.0 {
+        omit_embedded_encoded_runs(text)
+    } else {
+        (text.to_string(), 0)
+    };
+    let original_tokens = count_tokens(&text);
+    let strategy = detect_strategy(&text, &config.strategy);
+    let result = compress_by_strategy(&text, strategy);
     let fitted = fit_to_token_budget(&result.text, config.max_output_tokens);
     let compressed_tokens = count_tokens(&fitted);
 
     if compressed_tokens >= original_tokens {
-        return text.to_string();
+        return BlockOutcome::Pass;
     }
 
+    let mut marker = result.metadata.marker(original_tokens, compressed_tokens);
+    if omitted_base64_chars > 0 {
+        marker = format!("{marker} omitted_base64_chars={omitted_base64_chars}");
+    }
+    BlockOutcome::Compress(format!("{marker}\n{fitted}"))
+}
+
+/// 文本块处理结果（状态模式，禁布尔旗标）。
+pub enum BlockOutcome {
+    Pass,
+    Compress(String),
+    Refuse(String),
+}
+
+/// 拒发文案（协议面英文，与 marker 同风格）。
+fn binary_payload_too_large_message(tokens: u64, limit: u64) -> String {
     format!(
-        "{}\n{}",
-        result.metadata.marker(original_tokens, compressed_tokens),
-        fitted
+        "[mcphub:binary-payload-too-large tokens={tokens} limit={limit}]\n\
+This tool result contains encoded binary data (base64). MCPHub never shortens encoded data, \
+because a cut payload is corrupt, and this result is larger than \
+toolResultCompression.binaryPayloadMaxTokens ({limit}). Request the data in smaller pieces \
+instead, for example with an offset/length or chunked read tool of the same server, or ask an \
+administrator to raise the limit or exclude this server from compression."
     )
+}
+
+// ── 编码载荷检测（上游 483fd697 toolResultCompression.ts parity）──
+
+// ── 阈值常量表（上游 483fd697 逐值对应）──
+const ENCODED_RUN_MIN_CHARS: usize = 256; // 无断续 base64/base64url run 阈值
+const ENCODED_UNIFORM_RUN_MIN_CHARS: usize = 1024; // 均匀填充（AAAA…）类 run 阈值
+const ENCODED_DOMINANT_RATIO: f64 = 0.5; // 编码占比达到即视为「整块编码载荷」
+const MIME_LINE_WIDTH_RANGE: (usize, usize) = (60, 120); // MIME 固宽行宽区间
+const MIME_MIN_FULL_LINES: usize = 3; // MIME 块最少整行数
+
+/// 字符表（base64 与 base64url 两行；run 扫描按表逐字符聚积，禁正则依赖）。
+const ENCODED_ALPHABETS: [&str; 2] = [
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=",
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_=",
+];
+
+/// 同时含大写+小写+数字。
+fn has_encoding_mix(run: &str) -> bool {
+    run.chars().any(|c| c.is_ascii_uppercase())
+        && run.chars().any(|c| c.is_ascii_lowercase())
+        && run.chars().any(|c| c.is_ascii_digit())
+}
+
+/// run 是否为编码载荷：有大小写数字混合，或足够长且属 alphabet 且非纯 - _ = 填充。
+fn is_encoded_run(run: &str) -> bool {
+    if has_encoding_mix(run) {
+        return true;
+    }
+    if run.len() < ENCODED_UNIFORM_RUN_MIN_CHARS {
+        return false;
+    }
+    let all_in = run
+        .chars()
+        .all(|c| ENCODED_ALPHABETS.iter().any(|a| a.contains(c)));
+    let only_fillers = run.chars().all(|c| c == '-' || c == '_' || c == '=');
+    all_in && !only_fillers
+}
+
+/// 把 MIME 固宽（60–120）整行块拼回单行（≥3 整行 + 可选短尾行；行分隔含 \n 与转义 \\n）。
+/// join 条件 = 全整行等宽且尾行 ≤ 宽，且 joined 有 encoding-mix 或（≥1024 且单字符重复 + 可选 = 尾）。
+fn join_mime_blocks(text: &str) -> String {
+    let lines: Vec<&str> = text.split('\n').collect();
+    if lines.len() < MIME_MIN_FULL_LINES {
+        return String::new();
+    }
+    let (min_w, max_w) = MIME_LINE_WIDTH_RANGE;
+    let full = &lines[..lines.len() - 1];
+    let tail = lines[lines.len() - 1];
+    if !full.iter().all(|l| {
+        let w = l.chars().count();
+        (min_w..=max_w).contains(&w)
+    }) {
+        return String::new();
+    }
+    // 全整行等宽
+    let w0 = full[0].chars().count();
+    if !full.iter().all(|l| l.chars().count() == w0) {
+        return String::new();
+    }
+    if tail.chars().count() > w0 {
+        return String::new();
+    }
+    // 行内容须属某 alphabet
+    let all_lines_in = full
+        .iter()
+        .chain(std::iter::once(&tail))
+        .all(|l| l.chars().all(|c| ENCODED_ALPHABETS.iter().any(|a| a.contains(c))));
+    if !all_lines_in {
+        return String::new();
+    }
+    let joined: String = full.iter().copied().chain(std::iter::once(tail)).collect::<Vec<&str>>().join("");
+    let uniform_repeat = joined.chars().all(|c| {
+        joined.chars().next() == Some(c) || c == '='
+    });
+    if has_encoding_mix(&joined) || (joined.len() >= ENCODED_UNIFORM_RUN_MIN_CHARS && uniform_repeat) {
+        joined
+    } else {
+        String::new()
+    }
+}
+
+/// 编码载荷占比：① MIME 块 ② 两 alphabet 的 run（≥256，is_encoded_run 过滤）取总长 max
+/// （两 alphabet 重叠，取 max 不求和）③ max_total / 文本总长。
+fn encoded_payload_ratio(text: &str) -> f64 {
+    let total = text.chars().count();
+    if total == 0 {
+        return 0.0;
+    }
+    let mut max_total = join_mime_blocks(text).chars().count();
+    for alphabet in ENCODED_ALPHABETS {
+        let mut run = String::new();
+        let mut runs: Vec<usize> = Vec::new();
+        for c in text.chars() {
+            if alphabet.contains(c) {
+                run.push(c);
+            } else {
+                if run.chars().count() >= ENCODED_RUN_MIN_CHARS && is_encoded_run(&run) {
+                    runs.push(run.chars().count());
+                }
+                run.clear();
+            }
+        }
+        if run.chars().count() >= ENCODED_RUN_MIN_CHARS && is_encoded_run(&run) {
+            runs.push(run.chars().count());
+        }
+        let sum: usize = runs.iter().sum();
+        if sum > max_total {
+            max_total = sum;
+        }
+    }
+    max_total as f64 / total as f64
+}
+
+fn contains_encoded_binary_payload(text: &str) -> bool {
+    encoded_payload_ratio(text) >= ENCODED_DOMINANT_RATIO
+}
+
+/// 内嵌编码 run 占位替换（不截断）：MIME 块先行整体替换，再逐 run 替换为
+/// "[mcphub:omitted {n} base64 chars]"；返回 (文本, 省略字符数)。
+fn omit_embedded_encoded_runs(text: &str) -> (String, u64) {
+    let mut omitted: u64 = 0;
+    // ① MIME 块整体替换（按行扫描，命中 join_mime_blocks 的连续行段）
+    let lines: Vec<&str> = text.split('\n').collect();
+    let mut out_lines: Vec<String> = Vec::new();
+    let mut i = 0usize;
+    while i < lines.len() {
+        // 尝试从 i 起找最长 MIME 块（≥3 整行 + 可选尾行）
+        let mut matched = 0usize;
+        for end in ((i + MIME_MIN_FULL_LINES)..=lines.len()).rev() {
+            let candidate = lines[i..end].join("\n");
+            if !join_mime_blocks(&candidate).is_empty() {
+                matched = end - i;
+                break;
+            }
+        }
+        if matched > 0 {
+            let block: String = lines[i..i + matched].join("\n");
+            let joined = join_mime_blocks(&block);
+            omitted += joined.chars().count() as u64;
+            out_lines.push(format!("[mcphub:omitted {} base64 chars]", joined.chars().count()));
+            i += matched;
+        } else {
+            out_lines.push(lines[i].to_string());
+            i += 1;
+        }
+    }
+    let text2 = out_lines.join("\n");
+    // ② 逐 run 替换
+    let mut out = String::new();
+    let mut run = String::new();
+    for c in text2.chars() {
+        if ENCODED_ALPHABETS.iter().any(|a| a.contains(c)) {
+            run.push(c);
+        } else {
+            if run.chars().count() >= ENCODED_RUN_MIN_CHARS && is_encoded_run(&run) {
+                omitted += run.chars().count() as u64;
+                out.push_str(&format!("[mcphub:omitted {} base64 chars]", run.chars().count()));
+            } else {
+                out.push_str(&run);
+            }
+            run.clear();
+            out.push(c);
+        }
+    }
+    if run.chars().count() >= ENCODED_RUN_MIN_CHARS && is_encoded_run(&run) {
+        omitted += run.chars().count() as u64;
+        out.push_str(&format!("[mcphub:omitted {} base64 chars]", run.chars().count()));
+    } else {
+        out.push_str(&run);
+    }
+    (out, omitted)
+}
+
+/// excludedServers 短路判定（提纯）。
+fn is_excluded(cfg: &ToolResultCompressionConfig, server: Option<&str>) -> bool {
+    match server {
+        Some(name) => cfg.excluded_servers.iter().any(|e| e == name),
+        None => false,
+    }
 }
 
 /// Compress a tool result's text content blocks (origin
@@ -694,6 +948,10 @@ pub fn maybe_compress_tool_result(
     if context.disable_result_compression || !config.enabled {
         return result;
     }
+    // excludedServers 短路：命中服务器整结果原样返回。
+    if is_excluded(config, context.server_name.as_deref()) {
+        return result;
+    }
     let is_error = result
         .get("isError")
         .and_then(|v| v.as_bool())
@@ -706,6 +964,7 @@ pub fn maybe_compress_tool_result(
     };
 
     let mut changed = false;
+    let mut refused: Option<String> = None;
     let mut new_content = Vec::with_capacity(content.len());
     for block in content {
         let is_text = block.get("type").and_then(|v| v.as_str()) == Some("text");
@@ -715,20 +974,40 @@ pub fn maybe_compress_tool_result(
             .map(|s| s.to_string());
         match (is_text, text) {
             (true, Some(text)) => {
-                let compressed = compress_text_block(&text, config);
-                if compressed == text {
-                    new_content.push(block);
-                } else {
-                    let mut b = block;
-                    if let Some(obj) = b.as_object_mut() {
-                        obj.insert("text".to_string(), Value::String(compressed));
+                match compress_text_block(&text, config) {
+                    BlockOutcome::Pass => new_content.push(block),
+                    BlockOutcome::Compress(compressed) => {
+                        let mut b = block;
+                        if let Some(obj) = b.as_object_mut() {
+                            obj.insert("text".to_string(), Value::String(compressed));
+                        }
+                        changed = true;
+                        new_content.push(b);
                     }
-                    changed = true;
-                    new_content.push(b);
+                    BlockOutcome::Refuse(msg) => {
+                        // 拒发：整结果替换为 isError 提示（丢弃 structured_content）。
+                        if refused.is_none() {
+                            log::warn!(
+                                "[compression] refusing oversized encoded payload (server={:?} tool={:?})",
+                                context.server_name,
+                                context.tool_name
+                            );
+                        }
+                        refused = Some(msg);
+                        new_content.clear();
+                        break;
+                    }
                 }
             }
             _ => new_content.push(block),
         }
+    }
+
+    if let Some(msg) = refused {
+        return json!({
+            "content": [{ "type": "text", "text": msg }],
+            "isError": true
+        });
     }
 
     if !changed {
@@ -737,6 +1016,7 @@ pub fn maybe_compress_tool_result(
     let mut out = result;
     if let Some(obj) = out.as_object_mut() {
         obj.insert("content".to_string(), Value::Array(new_content));
+        // 拒发不在此分支；普通压缩保留 structured_content 原样。
     }
     out
 }
@@ -752,6 +1032,8 @@ mod tests {
             min_tokens: min,
             max_output_tokens: max,
             strategy: strategy.to_string(),
+            binary_payload_max_tokens: DEFAULT_BINARY_PAYLOAD_MAX_TOKENS,
+            excluded_servers: Vec::new(),
         }
     }
 
@@ -781,14 +1063,14 @@ mod tests {
     #[test]
     fn below_min_tokens_passes_through() {
         let cfg = config(true, 2000, 1200, "auto");
-        assert_eq!(compress_text_block("short", &cfg), "short");
+        assert!(matches!(compress_text_block("short", &cfg), BlockOutcome::Pass));
     }
 
     #[test]
     fn text_strategy_keeps_head_and_tail() {
         let cfg = config(true, 10, 1200, "text");
         let body: Vec<String> = (0..100).map(|i| format!("line-{i}")).collect();
-        let out = compress_text_block(&body.join("\n"), &cfg);
+        let BlockOutcome::Compress(out) = compress_text_block(&body.join("\n"), &cfg) else { panic!("expected Compress") };
         assert!(out.contains("[mcphub:compressed-tool-result strategy=text"));
         assert!(out.contains("omitted_lines="));
         assert!(out.contains("\nline-0"));
@@ -801,7 +1083,7 @@ mod tests {
         let cfg = config(true, 10, 1200, "auto");
         let items: Vec<String> = (0..50).map(|i| format!("\"item-{i}\"")).collect();
         let body = format!("{{\"results\": [{}]}}", items.join(","));
-        let out = compress_text_block(&body, &cfg);
+        let BlockOutcome::Compress(out) = compress_text_block(&body, &cfg) else { panic!("expected Compress") };
         assert!(out.contains("strategy=json"));
         assert!(out.contains("omitted_items=45"));
         assert!(out.contains("\"totalItems\": 50"));
@@ -814,7 +1096,7 @@ mod tests {
         let cfg = config(true, 10, 1200, "auto");
         let mut lines: Vec<String> = (0..60).map(|i| format!("info line {i}")).collect();
         lines[30] = "ERROR: something broke".to_string();
-        let out = compress_text_block(&lines.join("\n"), &cfg);
+        let BlockOutcome::Compress(out) = compress_text_block(&lines.join("\n"), &cfg) else { panic!("expected Compress") };
         assert!(out.contains("strategy=log"));
         assert!(out.contains("ERROR: something broke"));
         // Same-shape lines dedupe to the first representative (line 28 is
@@ -833,7 +1115,7 @@ mod tests {
         for i in 0..10 {
             lines.push(format!("src/util.rs:{}:fn util_{i}() {{}}", i + 1));
         }
-        let out = compress_text_block(&lines.join("\n"), &cfg);
+        let BlockOutcome::Compress(out) = compress_text_block(&lines.join("\n"), &cfg) else { panic!("expected Compress") };
         assert!(out.contains("strategy=search"));
         assert!(out.contains("src/main.rs:1:fn main_0() {}"));
         assert!(out.contains("more matches in src/main.rs"));
@@ -850,7 +1132,7 @@ mod tests {
         for i in 0..40 {
             lines.push(format!("context2 {i}"));
         }
-        let out = compress_text_block(&lines.join("\n"), &cfg);
+        let BlockOutcome::Compress(out) = compress_text_block(&lines.join("\n"), &cfg) else { panic!("expected Compress") };
         assert!(out.contains("strategy=diff"));
         assert!(out.contains("diff --git a/x b/x"));
         assert!(out.contains("+added line"));
@@ -861,7 +1143,7 @@ mod tests {
     fn no_compression_when_not_smaller() {
         let cfg = config(true, 1, 1200, "text");
         let body = "a\nb\nc";
-        assert_eq!(compress_text_block(body, &cfg), body);
+        assert!(matches!(compress_text_block(body, &cfg), BlockOutcome::Pass));
     }
 
     #[test]
@@ -928,5 +1210,115 @@ mod tests {
         assert!(parse_search_line("12:34:body-56-more").is_none());
         // Timestamp-prefixed → unparsed.
         assert!(parse_search_line("2026-12-03 something").is_none());
+    }
+    // ── T3.9：编码载荷拒发 + excludedServers ──
+    fn b64_run(n: usize) -> String {
+        // 大小写数字混合的伪 base64（is_encoded_run 命中）
+        let alpha = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        (0..n).map(|i| alpha[i % 62] as char).collect()
+    }
+
+    #[test]
+    fn encoded_payload_detection_thresholds() {
+        // ≥256 混合 run 命中
+        assert!(contains_encoded_binary_payload(&b64_run(300)));
+        // <256 不命中
+        assert!(!contains_encoded_binary_payload(&b64_run(100)));
+        // 均匀填充 run（≥1024，非纯 -_=）命中
+        let uniform = format!("{}{}", "A".repeat(1100), "=");
+        assert!(contains_encoded_binary_payload(&uniform));
+        // MIME 固宽 3 整行命中
+        let line = b64_run(64);
+        let mime = format!("{line}\n{line}\n{line}");
+        assert!(contains_encoded_binary_payload(&mime));
+        // 2 行不命中
+        let mime2 = format!("{line}\n{line}");
+        assert!(!contains_encoded_binary_payload(&mime2));
+        // hash 列表（短行、含 - 等非编码形态）不误报
+        let hashes: Vec<String> = (0..10).map(|i| format!("commit-{i}: {i:08x}deadbeef")).collect();
+        assert!(!contains_encoded_binary_payload(&hashes.join("\n")));
+        // ratio 阈值边界：编码占恰一半命中
+        let half = format!("{}{}", b64_run(400), "x".repeat(400));
+        assert!(encoded_payload_ratio(&half) >= 0.5);
+        assert!(contains_encoded_binary_payload(&half));
+    }
+
+    #[test]
+    fn dominant_encoded_payload_refused_as_error() {
+        let mut cfg = config(true, 10, 1200, "text");
+        cfg.binary_payload_max_tokens = 50; // 故意调低
+        let ctx = CompressionContext::default();
+        let big = b64_run(2000); // tokens ≈ 500 > 50
+        let result = json!({ "content": [{ "type": "text", "text": big }], "structuredContent": {"x": 1} });
+        let out = maybe_compress_tool_result(result, &ctx, &cfg);
+        assert_eq!(out.get("isError").and_then(|v| v.as_bool()), Some(true));
+        let text = out.get("content").and_then(|c| c.as_array()).and_then(|c| c.first())
+            .and_then(|b| b.get("text")).and_then(|v| v.as_str()).expect("text");
+        assert!(text.contains("[mcphub:binary-payload-too-large"));
+        assert!(out.get("structuredContent").is_none(), "structured content must be dropped on refusal");
+        // 整块编码但 ≤ 上限 → 原样放行
+        cfg.binary_payload_max_tokens = 25000;
+        let small = json!({ "content": [{ "type": "text", "text": b64_run(300) }] });
+        let out2 = maybe_compress_tool_result(small.clone(), &ctx, &cfg);
+        assert_eq!(out2, small);
+    }
+
+    #[test]
+    fn embedded_encoded_runs_replaced_not_truncated() {
+        let cfg = config(true, 10, 1200, "text");
+        let ctx = CompressionContext::default();
+        let run = b64_run(400);
+        let prose: String = (0..60).map(|i| format!("plain prose line {i} with words\n")).collect();
+        let body = format!("{prose}HEAD\n{run}\nTAIL");
+        let result = json!({ "content": [{ "type": "text", "text": body }] });
+        let out = maybe_compress_tool_result(result, &ctx, &cfg);
+        let text = out.get("content").and_then(|c| c.as_array()).and_then(|c| c.first())
+            .and_then(|b| b.get("text")).and_then(|v| v.as_str()).expect("text");
+        assert!(text.contains("[mcphub:omitted "), "run must be replaced by a placeholder: {text}");
+        assert!(text.contains("omitted_base64_chars="), "marker must carry omitted count");
+        assert!(text.contains("HEAD") && text.contains("TAIL"), "surrounding text must survive");
+        assert!(!text.contains(&run[..50]), "the raw run must not remain");
+    }
+
+    #[test]
+    fn excluded_servers_short_circuits_compression() {
+        let mut cfg = config(true, 10, 1200, "text");
+        cfg.binary_payload_max_tokens = 10;
+        cfg.excluded_servers = vec!["big-binary".to_string()];
+        let mut ctx = CompressionContext::default();
+        ctx.server_name = Some("big-binary".to_string());
+        let big = b64_run(2000);
+        let result = json!({ "content": [{ "type": "text", "text": big }] });
+        // 命中排除表：超限块也不拒发，原样返回
+        assert_eq!(maybe_compress_tool_result(result.clone(), &ctx, &cfg), result);
+        // 未命中：拒发生效
+        ctx.server_name = Some("other".to_string());
+        let out = maybe_compress_tool_result(result, &ctx, &cfg);
+        assert_eq!(out.get("isError").and_then(|v| v.as_bool()), Some(true));
+    }
+
+    #[test]
+    fn utf8_multibyte_truncation_does_not_panic() {
+        let cfg = config(true, 1, 50, "text");
+        // 中文 + emoji 多字节文本走 fit_to_token_budget 不 panic
+        let body: Vec<String> = (0..200).map(|i| format!("中文行-{i}-🚀🎉")).collect();
+        let out = compress_text_block(&body.join("\n"), &cfg);
+        match out {
+            BlockOutcome::Compress(text) => assert!(text.contains("中文")),
+            BlockOutcome::Pass => {} // 未压缩也合法
+            BlockOutcome::Refuse(m) => panic!("unexpected refuse: {m}"),
+        }
+    }
+
+    #[test]
+    fn normalize_excluded_servers_rules() {
+        use serde_json::json;
+        assert!(normalize_excluded_servers(None).is_empty());
+        assert!(normalize_excluded_servers(Some(&json!("not-a-list"))).is_empty());
+        let v = json!([" a ", "b", "a", "", 42, "c"]);
+        assert_eq!(normalize_excluded_servers(Some(&v)), vec!["a", "b", "c"]);
+        let many: Vec<String> = (0..300).map(|i| format!("s{i}")).collect();
+        let got = normalize_excluded_servers(Some(&json!(many)));
+        assert_eq!(got.len(), MAX_EXCLUDED_SERVERS);
     }
 }

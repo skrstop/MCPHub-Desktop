@@ -1,11 +1,15 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, Zap } from 'lucide-react';
+import { Check, Star, Zap } from 'lucide-react';
 import { MarketServer } from '@/types';
 
 interface MarketServerCardProps {
   server: MarketServer;
   onClick: (server: MarketServer) => void;
+  stars?: number;
+  toolCount?: number;
+  transports?: string[];
+  featured?: boolean;
 }
 
 const getInitials = (name: string) =>
@@ -16,7 +20,14 @@ const getInitials = (name: string) =>
     .toUpperCase()
     .slice(0, 2);
 
-const MarketServerCard: React.FC<MarketServerCardProps> = ({ server, onClick }) => {
+const MarketServerCard: React.FC<MarketServerCardProps> = ({
+  server,
+  onClick,
+  stars,
+  toolCount,
+  transports,
+  featured,
+}) => {
   const { t } = useTranslation();
   const tags = (server.tags || []).slice(0, 3);
   const category = server.categories?.[0];
@@ -68,6 +79,12 @@ const MarketServerCard: React.FC<MarketServerCardProps> = ({ server, onClick }) 
           </div>
         </div>
 
+        {featured && (
+          <span className="shrink-0 self-start whitespace-nowrap rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-medium text-amber-900 dark:bg-[oklch(0.3_0.04_80)] dark:text-[oklch(0.78_0.08_80)]">
+            {t('registry.featured')}
+          </span>
+        )}
+
         <div
           className="flex-1 line-clamp-2"
           style={{ fontSize: 12.5, color: 'var(--hub-ink-2)', lineHeight: 1.5 }}
@@ -94,14 +111,22 @@ const MarketServerCard: React.FC<MarketServerCardProps> = ({ server, onClick }) 
         }}
       >
         <div
-          className="hub-mono flex items-center gap-3"
+          className="hub-mono flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1"
           style={{ fontSize: 11.5, color: 'var(--hub-ink-3)' }}
         >
+          {stars !== undefined && stars > 0 && (
+            <span className="inline-flex items-center gap-1">
+              <Star size={11} /> {stars.toLocaleString()}
+            </span>
+          )}
           <span className="inline-flex items-center gap-1">
             <Zap size={11} />
-            {server.tools?.length ?? 0} {t('server.tools').toLowerCase()}
+            {toolCount ?? server.tools?.length ?? 0} {t('common.countTool', { count: toolCount ?? server.tools?.length ?? 0 })}
           </span>
           {category && <span className="truncate">{category}</span>}
+          {transports?.map((transport) => (
+            <span key={transport}>{transport}</span>
+          ))}
         </div>
       </div>
     </div>

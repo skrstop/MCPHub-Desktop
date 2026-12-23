@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { X, Search, ArrowUpRight, Loader2, Globe } from 'lucide-react';
+import { X, Search, ArrowUpRight, Loader2, Globe, HelpCircle } from 'lucide-react';
 import { SkillSearchResult, ScannedSkill } from '@/types';
 import { useToast } from '@/contexts/ToastContext';
 import Markdown from '@/components/ui/Markdown';
@@ -231,6 +231,7 @@ const DiscoverDialog: React.FC<Props> = ({ onClose, onImported }) => {
                 return (
                   <div
                     key={r.url}
+                    title={imported ? t('skills.replaceHelp') : undefined}
                     className="hub-card flex flex-col justify-between gap-3 cursor-pointer transition-colors hover:border-[var(--hub-accent)]"
                     style={{ padding: 16, minHeight: 128 }}
                     onClick={() => setDetailTarget({ source: r.source, skillId: r.url.split('/').pop() ?? '', name: r.name })}
@@ -285,6 +286,13 @@ const DiscoverDialog: React.FC<Props> = ({ onClose, onImported }) => {
                           <Loader2 size={12} className="animate-spin" />
                         ) : null}
                         {t(imported ? 'skills.reimport' : 'skills.import')}
+                        {imported && (
+                          <HelpCircle
+                            size={12}
+                            aria-hidden="true"
+                            style={{ color: 'var(--hub-ink-3)' }}
+                          />
+                        )}
                       </button>
                     </div>
                   </div>

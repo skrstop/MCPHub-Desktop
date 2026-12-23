@@ -1,9 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useLocation, useParams } from 'react-router-dom';
-import { Menu } from 'lucide-react';
+import { useLocation, useParams } from 'react-router';
+import { Gauge, Menu } from 'lucide-react';
 import ThemeSwitch from '@/components/ui/ThemeSwitch';
 import LanguageSwitch from '@/components/ui/LanguageSwitch';
+import SystemResourceDialog from '@/components/ui/SystemResourceDialog';
 import GitHubIcon from '@/components/icons/GitHubIcon';
 import { useEmbeddingSync } from '@/contexts/EmbeddingSyncContext';
 import { useBranding } from '@/contexts/BrandingContext';
@@ -44,6 +45,7 @@ const useCrumbs = (): string[] => {
 };
 
 const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
+  const [showResource, setShowResource] = useState(false);
   const { t } = useTranslation();
   const { activeSyncs } = useEmbeddingSync();
   const crumbs = useCrumbs();
@@ -105,7 +107,7 @@ const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
         )}
       </div>
 
-      <div className="ml-auto flex items-center gap-1 shrink-0">
+      <div className="ms-auto flex items-center gap-1 shrink-0">
         <a
           href="https://github.com/skrstop/mcphub-desktop"
           target="_blank"
@@ -121,7 +123,19 @@ const Header: React.FC<HeaderProps> = ({ onToggleSidebar }) => {
         </a>
         <ThemeSwitch />
         <LanguageSwitch />
+        {/* 系统资源占用入口（语言切换右侧）。 */}
+        <button
+          type="button"
+          className="hub-icon-btn"
+          aria-label={t('settings.resourceUsageTitle')}
+          title={t('settings.resourceUsageTitle')}
+          onClick={() => setShowResource(true)}
+        >
+          <Gauge className="h-4 w-4" />
+        </button>
       </div>
+
+      {showResource && <SystemResourceDialog onClose={() => setShowResource(false)} />}
     </header>
   );
 };

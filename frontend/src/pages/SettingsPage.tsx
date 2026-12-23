@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { Search, ChevronRight } from 'lucide-react';
 
 
@@ -38,11 +38,11 @@ import PasswordSection from '@/components/settings/PasswordSection';
 import AppearanceSection from '@/components/settings/AppearanceSection';
 import CredentialsSection from '@/components/settings/CredentialsSection';
 import ExportConfigSection from '@/components/settings/ExportConfigSection';
-import McpRouterSection from '@/components/settings/McpRouterSection';
 import ToolResultCompressionSection from '@/components/settings/ToolResultCompressionSection';
 import InstallConfigSection from '@/components/settings/InstallConfigSection';
 import RouteConfigSection from '@/components/settings/RouteConfigSection';
 import BearerKeysSection from '@/components/settings/BearerKeysSection';
+import { AdminMcpSection } from '@/components/settings/AdminMcpSection';
 import OAuthServerSection from '@/components/settings/OAuthServerSection';
 import SmartRoutingSection from '@/components/settings/SmartRoutingSection';
 import DataCleanupSection from '@/components/settings/DataCleanupSection';
@@ -68,11 +68,11 @@ const SettingsPage: React.FC = () => {
   // Hooks called UNCONDITIONALLY (auth.user flips null → value on load).
   const showSecRouting = usePermissionPoint('settings.routing');
   const showSecBearerKeys = usePermissionPoint('settings.bearerKeys');
+  const showSecAdminMcp = usePermissionPoint('settings');
   const showSecSmartRouting = usePermissionPoint('settings.smartRouting');
   const showSecToolPolicies = usePermissionPoint('settings.toolPolicies');
   const showSecToolCompression = usePermissionPoint('settings.toolCompression');
   const showSecOauth = usePermissionPoint('settings.oauth');
-  const showSecMcpRouter = usePermissionPoint('settings.mcpRouter');
   const showSecNameSeparator = usePermissionPoint('settings.nameSeparator');
   const showSecModels = usePermissionPoint('settings.models');
   const showSecInstall = usePermissionPoint('settings.install');
@@ -91,7 +91,6 @@ const SettingsPage: React.FC = () => {
     toolResultCompressionConfig: canSmartRouting,
     routingConfig: canRouteConfig,
     installConfig: canInstallConfig,
-    mcpRouterConfig: canInstallConfig,
     nameSeparator: canSystemConfig,
     oauthServerConfig: canOAuthServer,
     exportConfig: canExportConfig,
@@ -134,7 +133,6 @@ const SettingsPage: React.FC = () => {
     installConfig: savedInstallConfig,
     smartRoutingConfig,
     toolResultCompressionConfig,
-    mcpRouterConfig,
     oauthServerConfig,
     nameSeparator,
     enableSessionRebuild,
@@ -154,7 +152,6 @@ const SettingsPage: React.FC = () => {
     updateSmartRoutingConfigBatch,
     updateToolResultCompressionConfig,
     updateToolResultCompressionConfigBatch,
-    updateMCPRouterConfig,
     updateOAuthServerConfig,
     updateNameSeparator,
     updateSessionRebuild,
@@ -213,7 +210,6 @@ const SettingsPage: React.FC = () => {
     smartRoutingConfig: false,
     toolResultCompressionConfig: false,
     oauthServerConfig: false,
-    mcpRouterConfig: false,
     nameSeparator: false,
     password: false,
     exportConfig: false,
@@ -275,7 +271,6 @@ const SettingsPage: React.FC = () => {
       | 'toolPolicies'
       | 'toolResultCompressionConfig'
       | 'oauthServerConfig'
-      | 'mcpRouterConfig'
       | 'nameSeparator'
       | 'password'
       | 'exportConfig'
@@ -414,13 +409,13 @@ const SettingsPage: React.FC = () => {
     () => ({
       toolPolicies: { titleKey: 'settings.toolPolicies.title', visible: showSecToolPolicies },
       bearerKeys: { titleKey: 'settings.bearerKeysSectionTitle', visible: showSecBearerKeys },
+      adminMcpConfig: { titleKey: 'settings.adminMcp.title', visible: showSecAdminMcp },
       smartRoutingConfig: { titleKey: 'pages.settings.smartRouting', visible: showSecSmartRouting },
       toolResultCompressionConfig: {
         titleKey: 'settings.toolResultCompressionTitle',
         visible: showSecToolCompression,
       },
       oauthServerConfig: { titleKey: 'pages.settings.oauthServer', visible: showSecOauth },
-      mcpRouterConfig: { titleKey: 'settings.mcpRouterConfig', visible: !isTauri() && showSecMcpRouter },
       nameSeparator: { titleKey: 'settings.systemSettings', visible: showSecNameSeparator },
       localModelSettings: { titleKey: 'settings.localModelSettings', visible: isTauri() && showSecModels },
       vectorModel: { titleKey: 'settings.vectorModelTitle', visible: isTauri() && showSecModels },
@@ -433,7 +428,7 @@ const SettingsPage: React.FC = () => {
       dataCleanup: { titleKey: 'settings.dataCleanup.title', visible: showSecDataCleanup },
       appearance: { titleKey: 'pages.settings.appearance', visible: true },
     }),
-    [showSecToolPolicies, showSecBearerKeys, showSecSmartRouting, showSecToolCompression, showSecOauth, showSecMcpRouter, showSecNameSeparator, showSecModels, showSecRouting, showSecInstall, showSecExport, showSecDataCleanup, auth.skipAuth],
+    [showSecToolPolicies, showSecBearerKeys, showSecAdminMcp, showSecSmartRouting, showSecToolCompression,  showSecModels, showSecRouting, showSecInstall, showSecExport, showSecDataCleanup, auth.skipAuth],
   );
 
   const navGroups = useMemo(
@@ -643,6 +638,10 @@ const SettingsPage: React.FC = () => {
         users={users}
       />
       )}</div>
+      <div id="settings-sec-adminMcpConfig" className="scroll-mt-6">{showSecAdminMcp && inActiveGroup('adminMcpConfig') && sectionShown('adminMcpConfig') && (
+      <AdminMcpSection />
+      )}</div>
+
 
       <div id="settings-sec-oauthServerConfig" className="scroll-mt-6">{showSecOauth && inActiveGroup('oauthServerConfig') && sectionShown('oauthServerConfig') && (
       <OAuthServerSection
@@ -711,16 +710,6 @@ const SettingsPage: React.FC = () => {
         loading={loading}
         expanded={sectionExpanded('dataCleanup', sectionsVisible.dataCleanup)}
         onToggle={() => toggleSection('dataCleanup')}
-      />
-      )}</div>
-
-      <div id="settings-sec-mcpRouterConfig" className="scroll-mt-6">{showSecMcpRouter && inActiveGroup('mcpRouterConfig') && sectionShown('mcpRouterConfig') && (
-      <McpRouterSection
-        expanded={sectionExpanded('mcpRouterConfig', sectionsVisible.mcpRouterConfig)}
-        onToggle={() => toggleSection('mcpRouterConfig')}
-        loading={loading}
-        mcpRouterConfig={mcpRouterConfig}
-        updateMCPRouterConfig={updateMCPRouterConfig}
       />
       )}</div>
 

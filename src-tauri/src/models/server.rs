@@ -11,6 +11,10 @@ pub enum ServerType {
     #[serde(rename = "streamable-http")]
     StreamableHttp,
     Openapi,
+    /// GraphQL server type (upstream #1663): a fixed set of predefined query
+    /// operations exposed as MCP tools. No process — the pool serves the
+    /// tools from the configured schema + operation documents.
+    Graphql,
     /// A virtual app-level server (no process / no DB row). Currently the RAG
     /// server, which exposes rag_search/rag_get/rag_tag_search. Builtin
     /// servers are injected into `list_servers` when their feature is enabled
@@ -71,6 +75,19 @@ pub struct OpenApiHttpAuth {
 #[serde(rename_all = "camelCase")]
 pub struct OpenApiOAuth2 {
     pub token: String,
+    /// Client-credentials flow fields (upstream #1663 graphql). Optional so
+    /// the existing openapi `oauth2: { token }` shape keeps deserializing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scopes: Option<Vec<String>>,
+    /// Access token expiration (epoch milliseconds). Absent = no expiry known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,6 +124,35 @@ pub struct OpenApiConfig {
 
 fn default_openapi_version() -> String {
     "3.1.0".to_string()
+}
+
+/// GraphQL server configuration (upstream #1663, `ServerConfig.graphql`).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphqlConfig {
+    /// Inline SDL schema document
+    pub schema: Option<String>,
+    /// Schema document path, resolved inside `root`
+    pub schema_path: Option<String>,
+    /// Directory boundary for `schemaPath` and operation paths
+    pub root: Option<String>,
+    pub operations: Option<Vec<GraphqlOperationConfig>>,
+    /// Reuses the openapi security shape (apiKey/http/oauth2/openIdConnect)
+    pub security: Option<OpenApiSecurity>,
+    /// Header names to pass through from tool calls to the GraphQL endpoint
+    #[serde(default)]
+    pub passthrough_headers: Option<Vec<String>>,
+}
+
+/// One predefined GraphQL operation exposed as a tool (#1663). Exactly one of
+/// `document` (inline) or `path` (file inside `graphql.root`) must be set.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphqlOperationConfig {
+    pub document: Option<String>,
+    pub path: Option<String>,
+    /// Tool description override; the operation name stays the tool name
+    pub description: Option<String>,
 }
 
 /// Proxychains4 proxy configuration for STDIO servers (upstream field kept for
@@ -213,6 +259,10 @@ pub struct ServerConfig {
     pub options: Option<ServerOptions>,
     // openapi fields
     pub openapi: Option<OpenApiConfig>,
+    /// GraphQL specific configuration (upstream #1663). Only predefined query
+    /// operations are exposed; mutations and subscriptions are rejected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graphql: Option<GraphqlConfig>,
     /// When true, each downstream HTTP MCP session (`mcp-session-id`) gets its
     /// own dedicated upstream client/connection/process instead of sharing the
     /// pool's single client. Intended for stateful servers (e.g. Playwright).
@@ -252,6 +302,12 @@ pub struct ServerConfig {
     /// `protocolNegotiation`.
     #[serde(default)]
     pub protocol_negotiation: Option<String>,
+    /// 上游 #1787：streamable-http 服务器直连路由默认代理其上游 MCP Skills
+    /// （skills/list + SKILL.md 资源读取）。仅 streamable-http 携带 boolean，
+    /// 其他 type 归一化为 None（照上游 serverConfigPersistence 语义）。
+    /// None = 启用（上游 `proxySkills !== false` 判定）。
+    #[serde(default, rename = "proxySkills", skip_serializing_if = "Option::is_none")]
+    pub proxy_skills: Option<bool>,
     /// Extra headers passed through to the upstream on every request
     /// (sse/streamable-http). Persisted for round-trip; consumed by the rmcp
     /// transport's request headers once wired.
@@ -519,9 +575,10 @@ pub struct ToolCallResult {
     pub raw_meta: Option<serde_json::Value>,
 }
 
-/// Origin #1385: background reconnect recovery state for remote
-/// (sse/streamable-http) servers. Runtime-only (never persisted); exposed to
-/// the dashboard so ServerCard can show "Reconnecting…"/"Retry at {time}".
+/// Origin #1385 + #1764: background reconnect recovery state for remote
+/// (sse/streamable-http) and always-on stdio servers. Runtime-only (never
+/// persisted); exposed to the dashboard so ServerCard can show
+/// "Reconnecting…"/"Retry at {time}".
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecoveryInfo {
@@ -548,8 +605,9 @@ pub struct ServerInfo {
     /// only for the builtin "mcphub-desktop" server.
     #[serde(default)]
     pub resources: Vec<crate::models::resource::BuiltinResource>,
-    /// Origin #1385 reconnect recovery state (remote servers only). `None`
-    /// when the server is not recovering (connected / stdio / disabled).
+    /// Origin #1385 + #1764 reconnect recovery state (remote and always-on
+    /// stdio servers). `None`
+    /// when the server is not recovering (connected / on-demand / disabled).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery: Option<RecoveryInfo>,
     /// 上游 #1646：出口脱敏后被剥离值的键名列表（env/headers）。仅命令出口

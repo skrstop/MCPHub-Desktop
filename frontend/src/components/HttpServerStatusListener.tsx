@@ -72,7 +72,7 @@ const KIND_KEY: Record<string, string> = {
 
 /** Localized one-line cause for a failure, keyed by the backend's errorKind. */
 export const localizedFailureReason = (
-  t: (k: string, opts?: Record<string, unknown>) => string,
+  t: import('i18next').TFunction,
   failure: HttpServerFailure,
 ): string =>
   t(`pages.dashboard.httpFailCause${KIND_KEY[failure.errorKind ?? ''] ?? 'Other'}`, {
@@ -81,7 +81,7 @@ export const localizedFailureReason = (
 
 /** Localized one-line suggestion for a failure, keyed by the backend's errorKind. */
 export const localizedFailureSuggestion = (
-  t: (k: string, opts?: Record<string, unknown>) => string,
+  t: import('i18next').TFunction,
   failure: HttpServerFailure,
 ): string =>
   t(`pages.dashboard.httpFailAction${KIND_KEY[failure.errorKind ?? ''] ?? 'Other'}`, {

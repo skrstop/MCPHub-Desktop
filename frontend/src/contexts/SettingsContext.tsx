@@ -34,6 +34,8 @@ interface InstallConfig {
   pythonIndexUrl: string;
   npmRegistry: string;
   baseUrl: string;
+  /** #1930：OAuth 优先覆盖（后端下发；缺省时前端按 oauthServerConfig 推导）。 */
+  marketplaceOAuth?: boolean;
 }
 
 export interface SmartRoutingConfig {
@@ -84,6 +86,7 @@ export interface SmartRoutingCodeModeConfig {
   cpuTimeoutMs?: number;
   memoryLimitMb?: number;
   maxToolCalls?: number;
+  maxSearchCalls?: number;
 }
 
 type ToolResultCompressionStrategy = 'auto' | 'json' | 'log' | 'search' | 'diff' | 'text';
@@ -93,13 +96,14 @@ interface ToolResultCompressionConfig {
   minTokens: number;
   maxOutputTokens: number;
   strategy: ToolResultCompressionStrategy;
+  binaryPayloadMaxTokens: number;
+  excludedServers: string[];
 }
 
-interface MCPRouterConfig {
-  apiKey: string;
-  referer: string;
-  title: string;
-  baseUrl: string;
+interface AdminMcpConfig {
+  enabled: boolean;
+  readOnly: boolean;
+  envOverridden?: boolean;
 }
 
 interface OAuthServerConfig {
@@ -125,9 +129,9 @@ interface SystemSettings {
     install?: InstallConfig;
     smartRouting?: SmartRoutingConfig;
     toolResultCompression?: ToolResultCompressionConfig;
-    mcpRouter?: MCPRouterConfig;
     nameSeparator?: string;
     oauthServer?: OAuthServerConfig;
+    adminMcp?: { enabled: boolean; readOnly: boolean; envOverridden?: boolean };
     enableSessionRebuild?: boolean;
     activityLog?: {
       storeToolPayload?: boolean;
@@ -156,8 +160,9 @@ interface SettingsContextValue {
   installConfig: InstallConfig;
   smartRoutingConfig: SmartRoutingConfig;
   toolResultCompressionConfig: ToolResultCompressionConfig;
-  mcpRouterConfig: MCPRouterConfig;
   oauthServerConfig: OAuthServerConfig;
+  adminMcpConfig: AdminMcpConfig;
+  updateAdminMcpConfig: (patch: Partial<AdminMcpConfig>) => Promise<boolean | undefined>;
   nameSeparator: string;
   enableSessionRebuild: boolean;
   storeToolPayload: boolean;
@@ -189,8 +194,6 @@ interface SettingsContextValue {
     updates: Partial<ToolResultCompressionConfig>,
   ) => Promise<boolean | undefined>;
   updateRoutingConfigBatch: (updates: Partial<RoutingConfig>) => Promise<boolean | undefined>;
-  updateMCPRouterConfig: (key: keyof MCPRouterConfig, value: any) => Promise<boolean | undefined>;
-  updateMCPRouterConfigBatch: (updates: Partial<MCPRouterConfig>) => Promise<boolean | undefined>;
   updateOAuthServerConfig: (
     key: keyof OAuthServerConfig,
     value: any,
@@ -282,6 +285,11 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
     baseUrl: 'http://localhost:23333',
   });
 
+  const [adminMcpConfig, setAdminMcpConfig] = useState<AdminMcpConfig>({
+    enabled: false,
+    readOnly: true,
+    envOverridden: false,
+  });
   const [smartRoutingConfig, setSmartRoutingConfig] = useState<SmartRoutingConfig>({
     enabled: false,
     dbUrl: '',
@@ -317,14 +325,9 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
       minTokens: 2000,
       maxOutputTokens: 1200,
       strategy: 'auto',
+      binaryPayloadMaxTokens: 25000,
+      excludedServers: [],
     });
-
-  const [mcpRouterConfig, setMCPRouterConfig] = useState<MCPRouterConfig>({
-    apiKey: '',
-    referer: 'https://www.mcphub.app',
-    title: 'MCPHub',
-    baseUrl: 'https://api.mcprouter.to/v1',
-  });
 
   const [oauthServerConfig, setOAuthServerConfig] = useState<OAuthServerConfig>(
     getDefaultOAuthServerConfig(),
@@ -403,6 +406,15 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
       if (data.success) {
         setAllowedCidrs(data.data?.systemConfig?.network?.allowedCidrs ?? []);
       }
+      if (data.success) {
+        // T5.3：get_settings 返回 adminMcp 生效值（含 env 覆盖标记）直接灌入。
+        const am = data.data?.systemConfig?.adminMcp;
+        setAdminMcpConfig({
+          enabled: am?.enabled ?? false,
+          readOnly: am?.readOnly ?? true,
+          envOverridden: am?.envOverridden ?? false,
+        });
+      }
       if (data.success && data.data?.systemConfig?.smartRouting) {
         setSmartRoutingConfig({
           enabled: data.data.systemConfig.smartRouting.enabled ?? false,
@@ -460,14 +472,8 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
           strategy: ['auto', 'json', 'log', 'search', 'diff', 'text'].includes(strategy)
             ? strategy
             : 'auto',
-        });
-      }
-      if (data.success && data.data?.systemConfig?.mcpRouter) {
-        setMCPRouterConfig({
-          apiKey: data.data.systemConfig.mcpRouter.apiKey || '',
-          referer: data.data.systemConfig.mcpRouter.referer || 'https://www.mcphub.app',
-          title: data.data.systemConfig.mcpRouter.title || 'MCPHub',
-          baseUrl: data.data.systemConfig.mcpRouter.baseUrl || 'https://api.mcprouter.to/v1',
+          binaryPayloadMaxTokens: toolResultCompression.binaryPayloadMaxTokens ?? 25000,
+          excludedServers: toolResultCompression.excludedServers ?? [],
         });
       }
       if (data.success) {
@@ -679,6 +685,30 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
     }
   };
 
+  // T5.3：admin MCP 端点开关（写 systemConfig.adminMcp，走既有 system-config 映射）。
+  const updateAdminMcpConfig = async (patch: Partial<AdminMcpConfig>) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await apiPut('/system-config', { adminMcp: patch });
+      if (data.success) {
+        setAdminMcpConfig((prev) => ({ ...prev, ...patch }));
+        showToast(t('settings.systemConfigUpdated'));
+        return true;
+      }
+      setError(data.error || 'Failed to update admin MCP config');
+      showToast(data.error || t('settings.adminMcp.saveFailed'));
+      return false;
+    } catch (error) {
+      console.error('Failed to update admin MCP config', { patch, error });
+      setError(error instanceof Error ? error.message : 'Failed to update admin MCP config');
+      showToast(t('settings.adminMcp.saveFailed'));
+      return false;
+    } finally {
+      setLoading(false);
+    }
+  };
+
   // Batch update smart routing configuration
   const updateSmartRoutingConfigBatch = async (updates: Partial<SmartRoutingConfig>) => {
     setLoading(true);
@@ -823,72 +853,6 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
           ? error.message
           : t('errors.failedToUpdateRoutingConfig'),
       );
-      return false;
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Update MCP Router configuration
-  const updateMCPRouterConfig = async (key: keyof MCPRouterConfig, value: any) => {
-    setLoading(true);
-    setError(null);
-
-    try {
-      const data = await apiPut('/system-config', {
-        mcpRouter: {
-          [key]: value,
-        },
-      });
-
-      if (data.success) {
-        setMCPRouterConfig((prev) => ({
-          ...prev,
-          [key]: value,
-        }));
-        showToast(t('settings.systemConfigUpdated'));
-        return true;
-      } else {
-        setError(data.error || 'Failed to update MCP Router config');
-        showToast(data.error || t('errors.failedToUpdateMCPRouterConfig'));
-        return false;
-      }
-    } catch (error) {
-      console.error('Failed to update MCP Router config', { key, value, error });
-      setError(error instanceof Error ? error.message : 'Failed to update MCP Router config');
-      showToast(t('errors.failedToUpdateMCPRouterConfig'));
-      return false;
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Batch update MCP Router configuration
-  const updateMCPRouterConfigBatch = async (updates: Partial<MCPRouterConfig>) => {
-    setLoading(true);
-    setError(null);
-
-    try {
-      const data = await apiPut('/system-config', {
-        mcpRouter: updates,
-      });
-
-      if (data.success) {
-        setMCPRouterConfig((prev) => ({
-          ...prev,
-          ...updates,
-        }));
-        showToast(t('settings.systemConfigUpdated'));
-        return true;
-      } else {
-        setError(data.error || 'Failed to update MCP Router config');
-        showToast(data.error || t('errors.failedToUpdateMCPRouterConfig'));
-        return false;
-      }
-    } catch (error) {
-      console.error('Failed to batch update MCP Router config', { updates, error });
-      setError(error instanceof Error ? error.message : 'Failed to update MCP Router config');
-      showToast(t('errors.failedToUpdateMCPRouterConfig'));
       return false;
     } finally {
       setLoading(false);
@@ -1243,8 +1207,9 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
     installConfig,
     smartRoutingConfig,
     toolResultCompressionConfig,
-    mcpRouterConfig,
     oauthServerConfig,
+    adminMcpConfig,
+    updateAdminMcpConfig,
     nameSeparator,
     enableSessionRebuild,
     storeToolPayload,
@@ -1263,8 +1228,6 @@ export const SettingsProvider: React.FC<SettingsProviderProps> = ({ children }) 
     updateToolResultCompressionConfig,
     updateToolResultCompressionConfigBatch,
     updateRoutingConfigBatch,
-    updateMCPRouterConfig,
-    updateMCPRouterConfigBatch,
     updateOAuthServerConfig,
     updateOAuthServerConfigBatch,
     updateNameSeparator,

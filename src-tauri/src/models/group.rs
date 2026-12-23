@@ -50,6 +50,10 @@ pub struct Group {
     /// tools（技能暴露为 MCP 工具）| both | off。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skills_delivery: Option<String>,
+    /// T16.3（上游 #1883）：Git 插件市场发布名（≤48，小写字母/数字/连词符）；
+    /// None = 由分组名派生（marketplace_plugin_name）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_name: Option<String>,
 }
 
 fn default_group_visibility() -> String { "private".to_string() }
@@ -74,6 +78,9 @@ pub struct GroupPayload {
     /// 上游 #1587：分组技能投递模式（native/tools/both/off）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skills_delivery: Option<String>,
+    /// T16.3（上游 #1883）：Git 插件市场发布名（仅 admin 可改）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_name: Option<String>,
 }
 
 /// A page of group-search results (searchable group dropdown / list search).

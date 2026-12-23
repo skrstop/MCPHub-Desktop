@@ -5,7 +5,7 @@ use crate::commands::auth::SessionState;
 use crate::{
     mcp::{pool, progress},
     models::server::{ServerConfig, ServerInfo, ServerPage, ServerStatus, ServerType},
-    services::{mcp_manager, server_service, server_tool_config_service, runtime_env},
+    services::{server_service, server_tool_config_service, runtime_env},
 };
 
 
@@ -343,272 +343,25 @@ pub async fn add_server(
     // Arbitrary command/args/env injection executes at app privileges on
     // next connect — admin-gated in multi-user mode (skipAuth short-circuits).
     crate::commands::config::require_access(&session, "servers.manage").await?;
-    // 归属注入：owner=创建者（admin/免登录创建的归 admin）。前端传来的
-    // owner 仅 admin 可指定（代管）；普通用户强制为本人。
-    let mut config = config;
     let principal = crate::services::data_scope::principal_from_session(&session)
         .await
         .map_err(|e| e.to_string())?
         .ok_or("Not authenticated")?;
-    if principal.is_admin {
-        if config.owner.is_none() {
-            config.owner = Some(principal.username.clone());
-        }
-    } else {
-        config.owner = Some(principal.username.clone());
-    }
-
-    // 上游 #1628：特权配置门控（权限点之外的第三道门）。非 admin（持有
-    // servers.manage 权限点）仅当 allow_stdio_install 时可创建/编辑 stdio 形
-    // 配置；调用方头转发 / HTTP OAuth token 例外始终 admin 专属。非 admin
-    // 保存的 stdio 配置置位 requires_stdio_owner_grant（owner 失权后不可再
-    // 启动）；admin 保存清除该标记（运行时资格保留）。
-    {
-        let principal = crate::services::data_scope::principal_from_session(&session)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or("Not authenticated")?;
-        if !principal.is_admin {
-            if server_service::has_admin_only_options(&config) {
-                return Err("Only admins can manage servers with caller header forwarding or HTTP OAuth token exceptions".to_string());
-            }
-            if server_service::is_stdio_shaped(&config) {
-                let granted = crate::services::user_service::allow_stdio_install_of(&principal.username)
-                    .await
-                    .unwrap_or(false);
-                if !granted {
-                    return Err("Only admins can create or modify stdio-based servers (ask an administrator for stdio install permission)".to_string());
-                }
-                config.requires_stdio_owner_grant = Some(true);
-            }
-        } else if server_service::is_stdio_shaped(&config) {
-            config.requires_stdio_owner_grant = Some(false);
-        }
-    }
-    let saved = server_service::create(&config).await.map_err(|e| e.to_string())?;
-    if saved.enabled {
-        // Connect in background so the API returns immediately
-        let saved_clone = saved.clone();
-        tauri::async_runtime::spawn(async move {
-            pool::connect_server(&saved_clone).await;
-        });
-    }
-    let status = ServerStatus {
-        name: saved.name.clone(),
-        connected: false,
-        starting: saved.enabled,
-        start_on_demand: saved.start_on_demand.unwrap_or(false),
-        tool_count: 0,
-        error: None,
-        last_connected: None,
-        server_version: None,
-        protocol_version: None,
-    };
-    let recovery_info = crate::mcp::recovery::get(&status.name).await;
-    Ok(mask_egress(ServerInfo { config: saved, status, tools: vec![], prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None }))
+    server_service::add_server_service(config, &principal).await
 }
 
 #[tauri::command]
 pub async fn update_server(
     session: State<'_, SessionState>,
     name: String,
-    mut config: ServerConfig,
+    config: ServerConfig,
 ) -> Result<ServerInfo, String> {
     crate::commands::config::require_access(&session, "servers.manage").await?;
-    // Mirror of upstream #1055 ("avoid unnecessary runtime reloads when editing
-    // a server"): if no connection-relevant field changed, persist + refresh the
-    // in-memory access metadata only, WITHOUT tearing down and reconnecting the
-    // live client. Otherwise (previously) editing a server's description would
-    // kill the MCP connection and restart the stdio process for nothing.
-    //
-    // We still `disconnect_server` first on the connection-changed path (also
-    // covers the rename case: the old name's runtime is closed before the row is
-    // rewritten to the new name, so no stdio child is orphaned).
-    let existing = server_service::get_by_name(&name).await.map_err(|e| e.to_string())?;
-
-    // 归属守卫：仅 owner 或 admin 可改（权限点之外的第二道门）。普通用户
-    // 不能改归属（owner 强制保持原值）。
-    {
-        let principal = crate::services::data_scope::principal_from_session(&session)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or("Not authenticated")?;
-        if let Some(prev) = &existing {
-            if !crate::services::data_scope::can_edit_server(&principal, prev) {
-                return Err("Permission denied".to_string());
-            }
-            if !principal.is_admin {
-                config.owner = prev.owner.clone();
-            }
-        }
-    }
-
-    // 上游 #1646：值可见性合并——前端对已保存且不可见的值不回传明文，改传
-    // retain/remove/expected/echoed 键列表；这里与存量配置合并出完整明文。
-    if let Some(prev) = &existing {
-        crate::services::server_value_visibility::apply_server_value_updates(&mut config, prev)?;
-    }
-
-    // 上游 #1628：特权配置门控（权限点之外的第三道门）。非 admin（持有
-    // servers.manage 权限点）仅当 allow_stdio_install 时可创建/编辑 stdio 形
-    // 配置；调用方头转发 / HTTP OAuth token 例外始终 admin 专属。非 admin
-    // 保存的 stdio 配置置位 requires_stdio_owner_grant（owner 失权后不可再
-    // 启动）；admin 保存清除该标记（运行时资格保留）。
-    {
-        let principal = crate::services::data_scope::principal_from_session(&session)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or("Not authenticated")?;
-        if !principal.is_admin {
-            if server_service::has_admin_only_options(&config) {
-                return Err("Only admins can manage servers with caller header forwarding or HTTP OAuth token exceptions".to_string());
-            }
-            if server_service::is_stdio_shaped(&config) {
-                let granted = crate::services::user_service::allow_stdio_install_of(&principal.username)
-                    .await
-                    .unwrap_or(false);
-                if !granted {
-                    return Err("Only admins can create or modify stdio-based servers (ask an administrator for stdio install permission)".to_string());
-                }
-                config.requires_stdio_owner_grant = Some(true);
-            }
-        } else if server_service::is_stdio_shaped(&config) {
-            config.requires_stdio_owner_grant = Some(false);
-        }
-    }
-
-    // A rename changes the pool key (old-name entry must be torn down + a new
-    // one inserted under the new name), so it ALWAYS needs a reconnect even if
-    // no connection-relevant field changed. Mirrors upstream #1055's
-    // `if (isRenaming) { closeServer(name); }` + `if (!isRenaming && !hasConnectionRelevantChange)`.
-    let is_renaming = existing.as_ref().map(|e| e.name != config.name).unwrap_or(false);
-    let connection_relevant_changed = match &existing {
-        Some(prev) => has_connection_relevant_change(prev, &config),
-        // No existing row (e.g. direct API call for a missing server): persist +
-        // (re)connect from scratch, same as before.
-        None => true,
-    };
-    let needs_reconnect = connection_relevant_changed || is_renaming;
-
-    // Persist first - this must not be blocked by the connect attempt.
-    let saved = server_service::update(&name, &config)
+    let principal = crate::services::data_scope::principal_from_session(&session)
         .await
-        .map_err(|e| e.to_string())?;
-
-    // Smart Routing index (Phase 3): a rename orphans the old name's rows, and
-    // any update can change the server-level searchable text (description).
-    // Both are background best-effort; the skip check makes no-op updates free.
-    if is_renaming {
-        let old = name.clone();
-        tauri::async_runtime::spawn(async move {
-            if let Err(e) = crate::smart_routing::index::remove_server_embeddings(&old).await {
-                log::warn!("[smart] remove embeddings for renamed server '{}': {}", old, e);
-            }
-        });
-    }
-    {
-        let saved_for_index = saved.clone();
-        // `needs_reconnect` (computed above) means the live runtime is about to
-        // be torn down below — get_entry_info could still see the STALE entry
-        // if this spawn raced ahead of the teardown, saving outdated tools.
-        // When reconnecting, conservatively drop embeddings here and let the
-        // reconnect's update/rebuild path re-save with fresh tools.
-        let reconnecting = needs_reconnect;
-        tauri::async_runtime::spawn(async move {
-            let n = saved_for_index.name.clone();
-            let desc = saved_for_index.description.clone();
-            if !saved_for_index.enabled || reconnecting {
-                let _ = crate::smart_routing::index::remove_server_embeddings(&n).await;
-                return;
-            }
-            if let Some((_, tools)) = crate::mcp::pool::get_entry_info(&n).await {
-                if tools.is_empty() {
-                    let _ = crate::smart_routing::index::remove_server_embeddings(&n).await;
-                } else {
-                    let _ = crate::smart_routing::index::save_server_embeddings(&n, desc.as_deref(), &tools, None).await;
-                }
-            } else {
-                // Entry genuinely absent (server never connected / already
-                // torn down). Conservatively drop old embeddings — the next
-                // successful connect's update/rebuild path re-saves with
-                // fresh tools; keeping stale rows would leak outdated
-                // searchable text indefinitely.
-                let _ = crate::smart_routing::index::remove_server_embeddings(&n).await;
-            }
-        });
-    }
-
-    if needs_reconnect && saved.enabled {
-        // Connection-relevant field changed (command/url/args/env/headers/
-        // options/openapi/perSessionClient/startOnDemand/idleTimeoutMs/proxy/
-        // keepAlive/type) OR the server was renamed: tear down the old runtime
-        // (keyed by the OLD name on rename) and reconnect in the background.
-        // The DB write above already persists the config; connecting is a
-        // best-effort side effect that may take minutes (npx/uvx downloads,
-        // unreachable remotes) and must not hold the save response hostage.
-        pool::disconnect_server(&name).await.ok();
-        let saved_clone = saved.clone();
-        tauri::async_runtime::spawn(async move {
-            pool::connect_server(&saved_clone).await;
-        });
-        // A reconnect was triggered, so the live runtime is gone: report a
-        // synthesized "starting" status for the freshly-spawned connect.
-        let status = ServerStatus {
-            name: saved.name.clone(),
-            connected: false,
-            starting: saved.enabled,
-            start_on_demand: saved.start_on_demand.unwrap_or(false),
-            tool_count: 0,
-            error: None,
-            last_connected: None,
-            server_version: None,
-            protocol_version: None,
-        };
-        let recovery_info = crate::mcp::recovery::get(&status.name).await;
-        return Ok(mask_egress(ServerInfo { config: saved, status, tools: vec![], prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None }));
-    }
-
-    if needs_reconnect {
-        // Connection-relevant change (or rename) on a now-disabled server, or an
-        // edit that disabled it: tear down the live runtime but do not reconnect.
-        pool::disconnect_server(&name).await.ok();
-    }
-
-    // Access/metadata-only edit (description etc.), a disabled server, or a
-    // no-op edit: the live runtime is left untouched. The pool entry's in-memory
-    // config is NOT refreshed here, but `list_servers` re-reads config from the
-    // DB so the edited fields surface immediately. Reflect the LIVE pool status
-    // (connected/tools/version) back to the caller instead of synthesizing a
-    // blank "disconnected" status — otherwise the frontend would flicker the
-    // server to "disconnected / 0 tools" on a description-only edit even though
-    // the connection never dropped.
-    log::info!(
-        "[{}] update_server: no connection-relevant change, kept live runtime",
-        name
-    );
-    let (live_status, live_tools) = pool::get_entry_info(&saved.name)
-        .await
-        .unwrap_or_else(|| (
-            ServerStatus {
-                name: saved.name.clone(),
-                connected: false,
-                starting: false,
-                start_on_demand: saved.start_on_demand.unwrap_or(false),
-                tool_count: 0,
-                error: None,
-                last_connected: None,
-                server_version: None,
-                protocol_version: None,
-            },
-            vec![],
-        ));
-    // Apply tool enabled/description configs the same way `list_servers` does,
-    // so a no-op edit does not drop the per-tool override display.
-    let tools = server_tool_config_service::apply_tool_filters(&saved.name, live_tools)
-        .await
-        .unwrap_or_default();
-    let recovery_info = crate::mcp::recovery::get(&saved.name).await;
-    Ok(mask_egress(ServerInfo { config: saved, status: live_status, tools, prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None }))
+        .map_err(|e| e.to_string())?
+        .ok_or("Not authenticated")?;
+    server_service::update_server_service(&name, config, None, &principal).await
 }
 
 /// Fields baked into the live MCP client/transport at connect time. Editing any
@@ -621,147 +374,17 @@ pub async fn update_server(
 /// normalized JSON of just these fields between the existing and incoming
 /// config. The request timeout default (60000) is treated as equivalent to
 /// "not set" so a stored explicit 60000 and an absent one compare as equal.
-fn has_connection_relevant_change(prev: &ServerConfig, next: &ServerConfig) -> bool {
-    to_connection_relevant(prev) != to_connection_relevant(next)
-}
-
-/// Extract + normalize the connection-relevant subset of a `ServerConfig` as a
-/// JSON value for deep comparison. Omits all access/metadata fields.
-fn to_connection_relevant(cfg: &ServerConfig) -> serde_json::Value {
-    // Serialize the whole config, then drop the non-connection keys. Cheaper and
-    // less error-prone than hand-listing every field (stays in sync with model
-    // changes), at the cost of serializing a few extra fields that we then strip.
-    let mut v = match serde_json::to_value(cfg) {
-        Ok(v) => v,
-        Err(e) => {
-            // Serialization failure is impossible for ServerConfig in practice,
-            // but failing closed (force reconnect) is safer than failing open
-            // (Null == Null would silently swallow the change).
-            log::warn!("[update_server] failed to serialize config for comparison: {}", e);
-            return serde_json::Value::String("__serialization_failed__".to_string());
-        }
-    };
-    let obj = match v.as_object_mut() {
-        Some(o) => o,
-        None => return v,
-    };
-    for key in [
-        "id",
-        "name",
-        "description",
-        // Tags (origin #1507) are purely organizational: editing them must NOT
-        // force a reconnect (matches origin's comparable() which strips tags).
-        "tags",
-        // visibility/owner/sharedWithUsers are access metadata (desktop keeps
-        // them off the Rust model anyway); a change must NOT force a reconnect.
-    ] {
-        obj.remove(key);
-    }
-    // NOTE: `enabled` is intentionally KEPT in the comparison: toggling enabled
-    // via update_server must connect/disconnect the runtime, same as before.
-    // Treat the default request timeout (60000, the dashboard form default) as
-    // equivalent to "not set": an explicit 60000 stored via API/file import and
-    // an absent timeout resolve to the same effective connect timeout.
-    // Normalize boolean flags: the DB stores NOT NULL DEFAULT 0, so map_row
-    // always emits `Some(false)` → serde `"perSessionClient": false`, while
-    // the frontend payload omits the key entirely when false → `None` →
-    // serde `null` → stripped by strip_empty. Without this normalization the
-    // `false != absent` mismatch made has_connection_relevant_change return
-    // true for EVERY server created via the UI (description-only edits
-    // forced reconnects, defeating #1055). Same shape as the timeout rule:
-    // `false` and "not set" are semantically identical (changing to `true`
-    // still compares unequal and triggers a reconnect).
-    for flag in ["perSessionClient", "startOnDemand"] {
-        if obj.get(flag).and_then(|f| f.as_bool()) == Some(false) {
-            obj.remove(flag);
-        }
-    }
-    if let Some(options) = obj.get_mut("options").and_then(|o| o.as_object_mut()) {
-        // Accept both numeric 60000 and string "60000" (JSON file import / API
-        // writes may store it as a string) — either form is equivalent to
-        // "not set" for comparison purposes.
-        let timeout_eq_default = match options.get("timeout") {
-            Some(serde_json::Value::Number(n)) => n.as_u64() == Some(60_000),
-            Some(serde_json::Value::String(s)) => s.trim().parse::<u64>() == Ok(60_000),
-            _ => false,
-        };
-        if timeout_eq_default {
-            options.remove("timeout");
-            if options.is_empty() {
-                obj.remove("options");
-            }
-        }
-    }
-    // Drop nulls AND empty containers so "unset/None" and "empty map/vec" compare
-    // equal. Without this, a stdio server stored with `env IS NULL` (DB NULL →
-    // Rust `None` → serde `null` → dropped) would mismatch the incoming edit's
-    // `env = {}` (frontend always sends a map, even when empty → Rust `Some({})`
-    // → serde `{}` → kept), causing a spurious reconnect on a description-only
-    // edit. Mirrors upstream #1055's `normalizeServerConfigForPersistence`, which
-    // normalizes empty records/arrays/options to `undefined` before comparison.
-    strip_empty(&mut v);
-    v
-}
-
-/// Recursively drop `null` values and empty objects/arrays, bottom-up. After
-/// stripping a child's own children, an emptied container is itself dropped by
-/// its parent, so an `{a: null}` collapses all the way to "absent".
-fn strip_empty(v: &mut serde_json::Value) {
-    match v {
-        serde_json::Value::Object(map) => {
-            map.values_mut().for_each(strip_empty);
-            map.retain(|_, child| !is_empty_or_null(child));
-        }
-        serde_json::Value::Array(items) => {
-            // Recurse so nested emptiness inside array elements (e.g. an array of
-            // objects each reduced to `{}`) collapses too. The array itself is
-            // kept here; its parent drops it if it ends up empty.
-            items.iter_mut().for_each(strip_empty);
-        }
-        _ => {}
-    }
-}
-
-fn is_empty_or_null(v: &serde_json::Value) -> bool {
-    v.is_null()
-        || matches!(v, serde_json::Value::Object(m) if m.is_empty())
-        || matches!(v, serde_json::Value::Array(a) if a.is_empty())
-}
-
 #[tauri::command]
 pub async fn delete_server(
     session: State<'_, SessionState>,
     name: String,
 ) -> Result<(), String> {
     crate::commands::config::require_access(&session, "servers.manage").await?;
-    // 归属守卫：仅 owner 或 admin 可删（权限点之外的第二道门）
-    {
-        let principal = crate::services::data_scope::principal_from_session(&session)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or("Not authenticated")?;
-        match server_service::get_by_name(&name).await.map_err(|e| e.to_string())? {
-            Some(cfg) => {
-                if !crate::services::data_scope::can_edit_server(&principal, &cfg) {
-                    return Err("Permission denied".to_string());
-                }
-            }
-            // fail-closed：服务器不存在直接报错，不留 TOCTOU 放行窗口。
-            None => return Err(format!("server '{}' not found", name)),
-        }
-    }
-    pool::disconnect_server(&name).await.ok();
-    server_service::delete(&name).await.map_err(|e| e.to_string())?;
-    // Closing TOCTOU guard: between the pre-delete disconnect and the delete
-    // commit, the 30s session-rebuild loop could see the still-enabled row
-    // and spawn a fresh connect — disconnect again after the delete commits
-    // so no live connection outlives a deleted server row.
-    pool::disconnect_server(&name).await.ok();
-    // Smart Routing index cleanup (best-effort; logged inside).
-    if let Err(e) = crate::smart_routing::index::remove_server_embeddings(&name).await {
-        log::warn!("[smart] remove embeddings for deleted '{}': {}", name, e);
-    }
-    Ok(())
+    let principal = crate::services::data_scope::principal_from_session(&session)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("Not authenticated")?;
+    server_service::delete_server_service(&name, &principal).await
 }
 
 #[tauri::command]
@@ -770,25 +393,14 @@ pub async fn toggle_server(
     name: String,
 ) -> Result<bool, String> {
     crate::commands::config::require_access(&session, "servers.manage").await?;
-    // 归属守卫：非 admin 不得操作他人 private 服务器（与 delete/update 同口径）
-    {
-        let principal = crate::services::data_scope::principal_from_session(&session)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or("Not authenticated")?;
-        match server_service::get_by_name(&name).await.map_err(|e| e.to_string())? {
-            Some(cfg) => {
-                if !crate::services::data_scope::can_edit_server(&principal, &cfg) {
-                    return Err("Permission denied".to_string());
-                }
-            }
-            // fail-closed：服务器不存在直接报错，不留 TOCTOU 放行窗口。
-            None => return Err(format!("server '{}' not found", name)),
-        }
-    }
-    mcp_manager::toggle_server(&name)
+    let principal = crate::services::data_scope::principal_from_session(&session)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?
+        .ok_or("Not authenticated")?;
+    let current = server_service::get_by_name(&name).await.map_err(|e| e.to_string())?;
+    let enabled = current.map(|c| !c.enabled).unwrap_or(true);
+    server_service::toggle_server_service(&name, enabled, &principal).await?;
+    Ok(enabled)
 }
 
 #[tauri::command]
@@ -797,41 +409,11 @@ pub async fn reload_server(
     name: String,
 ) -> Result<ServerStatus, String> {
     crate::commands::config::require_access(&session, "servers.manage").await?;
-    // 归属守卫：同 toggle_server
-    {
-        let principal = crate::services::data_scope::principal_from_session(&session)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or("Not authenticated")?;
-        match server_service::get_by_name(&name).await.map_err(|e| e.to_string())? {
-            Some(cfg) => {
-                if !crate::services::data_scope::can_edit_server(&principal, &cfg) {
-                    return Err("Permission denied".to_string());
-                }
-            }
-            // fail-closed：服务器不存在直接报错，不留 TOCTOU 放行窗口。
-            None => return Err(format!("server '{}' not found", name)),
-        }
-    }
-    mcp_manager::reload_server(&name)
+    let principal = crate::services::data_scope::principal_from_session(&session)
         .await
-        .map_err(|e| e.to_string())?;
-    // reload_server now connects in the background; the "starting" placeholder
-    // is inserted early inside connect_server, but to avoid a rare race where
-    // get_status runs before the spawned task inserts it, fall back to a
-    // synthesized starting status.
-    let status = pool::get_status(&name).await.unwrap_or(ServerStatus {
-        name: name.clone(),
-        connected: false,
-        starting: true,
-        start_on_demand: false,
-        tool_count: 0,
-        error: None,
-        last_connected: None,
-        server_version: None,
-        protocol_version: None,
-    });
-    Ok(status)
+        .map_err(|e| e.to_string())?
+        .ok_or("Not authenticated")?;
+    server_service::reload_server_service(&name, &principal).await
 }
 
 /// Resolve the npx package spec(s) from a server's args (origin #1182):
@@ -963,7 +545,10 @@ pub async fn reinstall_server(
         match server_service::get_by_name(&name).await.map_err(|e| e.to_string())? {
             Some(cfg) => {
                 if !crate::services::data_scope::can_edit_server(&principal, &cfg) {
-                    return Err("Permission denied".to_string());
+                    return Err(crate::services::data_scope::edit_denial_message(
+                        crate::services::data_scope::server_visible(&principal, &cfg),
+                        &format!("server '{}' not found", name),
+                    ));
                 }
             }
             // fail-closed：服务器不存在直接报错，不留 TOCTOU 放行窗口。
@@ -1253,12 +838,12 @@ mod connection_relevance_tests {
         // description-only edit does not force a reconnect.
         let prev = cfg_from(json!({"perSessionClient": false, "startOnDemand": false}));
         let next = cfg_from(json!({}));
-        assert!(!has_connection_relevant_change(&prev, &next));
-        assert!(!has_connection_relevant_change(&next, &prev));
+        assert!(!server_service::has_connection_relevant_change(&prev, &next));
+        assert!(!server_service::has_connection_relevant_change(&next, &prev));
 
         // Flipping to true is still connection-relevant.
         let next_on = cfg_from(json!({"perSessionClient": true}));
-        assert!(has_connection_relevant_change(&prev, &next_on));
+        assert!(server_service::has_connection_relevant_change(&prev, &next_on));
     }
 
     #[test]
@@ -1268,10 +853,10 @@ mod connection_relevance_tests {
         // to_connection_relevant is purely defensive (JSON Value level).
         let numeric = cfg_from(json!({"options": {"timeout": 60000}}));
         let none = cfg_from(json!({}));
-        assert!(!has_connection_relevant_change(&numeric, &none));
+        assert!(!server_service::has_connection_relevant_change(&numeric, &none));
 
         let changed = cfg_from(json!({"options": {"timeout": 30000}}));
-        assert!(has_connection_relevant_change(&numeric, &changed));
+        assert!(server_service::has_connection_relevant_change(&numeric, &changed));
     }
 
     #[test]
@@ -1280,11 +865,11 @@ mod connection_relevance_tests {
         // description-only edit of a server without oauth does not reconnect.
         let prev = cfg_from(json!({"description": "old"}));
         let next = cfg_from(json!({"description": "new", "oauth": null}));
-        assert!(!has_connection_relevant_change(&prev, &next));
+        assert!(!server_service::has_connection_relevant_change(&prev, &next));
 
         // An empty oauth object strips to absent as well.
         let empty = cfg_from(json!({"description": "new", "oauth": {}}));
-        assert!(!has_connection_relevant_change(&prev, &empty));
+        assert!(!server_service::has_connection_relevant_change(&prev, &empty));
 
         // But a real oauth block change is connection-relevant (endpoints/tokens
         // affect the upstream connection).
@@ -1292,23 +877,23 @@ mod connection_relevance_tests {
             "description": "new",
             "oauth": {"clientId": "cid", "tokenEndpoint": "https://up.example/token"}
         }));
-        assert!(has_connection_relevant_change(&prev, &with_oauth));
+        assert!(server_service::has_connection_relevant_change(&prev, &with_oauth));
 
         // Changing only the token endpoint inside oauth also reconnects.
         let oauth_b = cfg_from(json!({
             "description": "new",
             "oauth": {"clientId": "cid", "tokenEndpoint": "https://up.example/token2"}
         }));
-        assert!(has_connection_relevant_change(&with_oauth, &oauth_b));
+        assert!(server_service::has_connection_relevant_change(&with_oauth, &oauth_b));
     }
 
     #[test]
     fn description_only_edit_does_not_reconnect() {        let prev = cfg_from(json!({"description": "old"}));
         let next = cfg_from(json!({"description": "new"}));
-        assert!(!has_connection_relevant_change(&prev, &next));
+        assert!(!server_service::has_connection_relevant_change(&prev, &next));
 
         let cmd_changed = cfg_from(json!({"description": "old", "command": "uvx"}));
-        assert!(has_connection_relevant_change(&prev, &cmd_changed));
+        assert!(server_service::has_connection_relevant_change(&prev, &cmd_changed));
     }
 }
 

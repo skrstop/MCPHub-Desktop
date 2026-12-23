@@ -70,6 +70,7 @@ pub async fn call_tool_isolated(
     arguments: Value,
     elicitation: Option<crate::mcp::elicitation::ElicitationRelay>,
     user: Option<&str>,
+    fulfill_input: bool,
 ) -> Result<ToolCallResult> {
     // #1343: hidden parameters are dropped before the isolated client call
     // (the shared-pool path strips inside pool::call_tool_with_meta).
@@ -89,7 +90,7 @@ pub async fn call_tool_isolated(
                 "[session-pool] Reusing isolated client for session {} -> {} (tool '{}')",
                 session_id, server_name, tool
             );
-            return run_call(&key, &client_arc, tool, arguments, elicitation.clone()).await;
+            return run_call(&key, &client_arc, tool, arguments, elicitation.clone(), fulfill_input).await;
         }
     }
 
@@ -115,7 +116,7 @@ pub async fn call_tool_isolated(
                 "[session-pool] Isolated client created by a concurrent call for session {} -> {} (tool '{}')",
                 session_id, server_name, tool
             );
-            return run_call(&key, &client_arc, tool, arguments, elicitation.clone()).await;
+            return run_call(&key, &client_arc, tool, arguments, elicitation.clone(), fulfill_input).await;
         }
     }
 
@@ -141,7 +142,7 @@ pub async fn call_tool_isolated(
                 server_name, session_id, e
             );
             log::error!("{}", msg);
-            app_logger::log_to_db("error", &msg);
+            crate::services::app_logger::log_to_db_ctx("error", &msg, Some(server_name), Some(tool));
             anyhow!("Failed to load config for isolated server '{}': {}", server_name, e)
         })?
         .ok_or_else(|| {
@@ -150,7 +151,7 @@ pub async fn call_tool_isolated(
                 server_name, session_id
             );
             log::error!("{}", msg);
-            app_logger::log_to_db("error", &msg);
+            crate::services::app_logger::log_to_db_ctx("error", &msg, Some(server_name), Some(tool));
             anyhow!("Server '{}' not found for isolated call", server_name)
         })?;
 
@@ -162,7 +163,7 @@ pub async fn call_tool_isolated(
                 session_id, server_name, e
             );
             log::warn!("{}", msg);
-            app_logger::log_to_db("warn", &msg);
+            crate::services::app_logger::log_to_db_ctx("warn", &msg, Some(server_name), Some(tool));
             return Err(e);
         }
     };
@@ -180,7 +181,7 @@ pub async fn call_tool_isolated(
                 "[session-pool] Server '{server_name}' disabled/removed during connect; discarding isolated client for session {session_id}"
             );
             log::warn!("{msg}");
-            app_logger::log_to_db("warn", &msg);
+            crate::services::app_logger::log_to_db_ctx("warn", &msg, Some(server_name), Some(tool));
             // Disconnect before returning: the client (and its stdio child
             // process tree) is fully connected at this point — dropping the
             // Arc alone orphans the npx/uvx grandchildren, since nothing else
@@ -201,9 +202,9 @@ pub async fn call_tool_isolated(
         session_id, server_name
     );
     log::info!("{}", msg);
-    app_logger::log_to_db("info", &msg);
+    crate::services::app_logger::log_to_db_ctx("info", &msg, Some(server_name), Some(tool));
 
-    run_call(&key, &client_arc, tool, arguments, elicitation).await
+    run_call(&key, &client_arc, tool, arguments, elicitation, fulfill_input).await
 }
 
 /// Build a client from config and connect it within `CONNECT_TIMEOUT`.
@@ -264,6 +265,7 @@ async fn run_call(
     tool: &str,
     arguments: Value,
     elicitation: Option<crate::mcp::elicitation::ElicitationRelay>,
+    fulfill_input: bool,
 ) -> Result<ToolCallResult> {
     let call_start = std::time::Instant::now();
     // Known limitation (deliberate): the isolated path uses plain `call_tool`
@@ -301,7 +303,17 @@ async fn run_call(
             }
             None => None,
         };
-        client.call_tool(tool, arguments).await
+        // #1669 (D7): input_required fulfillment loop — only for isolated
+        // connections with a legacy downstream that registered a relay.
+        let result = match (fulfill_input, elicitation.as_ref()) {
+            (true, Some(relay)) => {
+                client
+                    .call_tool_with_input_fulfillment(tool, arguments, relay.clone())
+                    .await
+            }
+            _ => client.call_tool(tool, arguments).await,
+        };
+        result
     };
     match result {
         Ok(r) => {
@@ -356,7 +368,7 @@ async fn run_call(
                 tool, key.0, key.1, call_start.elapsed().as_millis(), e
             );
             log::warn!("{}", msg);
-            app_logger::log_to_db("warn", &msg);
+            crate::services::app_logger::log_to_db_ctx("warn", &msg, Some(&key.1), Some(tool));
             Err(e)
         }
     }
@@ -432,7 +444,7 @@ pub async fn cleanup_session(session_id: &str) {
         session_id
     );
     log::info!("{}", msg);
-    app_logger::log_to_db("info", &msg);
+    crate::services::app_logger::log_to_db_ctx("info", &msg, None, None);
 
     for client_arc in removed {
         let mut client = client_arc.lock().await;
@@ -493,7 +505,7 @@ pub async fn cleanup_server(server_name: &str) {
         server_name
     );
     log::info!("{}", msg);
-    app_logger::log_to_db("info", &msg);
+    crate::services::app_logger::log_to_db_ctx("info", &msg, Some(server_name), None);
 
     for ((sid, sname), client_arc) in removed {
         // 有界等待（pool::disconnect_server_inner 同模式）：慢工具调用持锁时
@@ -574,7 +586,7 @@ pub async fn cleanup_all() {
         removed.len()
     );
     log::info!("{}", msg);
-    app_logger::log_to_db("info", &msg);
+    crate::services::app_logger::log_to_db_ctx("info", &msg, None, None);
 
     let mut deferred: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     for ((sid, sname), client_arc) in removed {

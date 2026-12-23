@@ -6,6 +6,7 @@ import { useToast } from '@/contexts/ToastContext';
 import { PermissionChecker } from '@/components/PermissionChecker';
 import { PERMISSIONS } from '@/constants/permissions';
 import { SectionTitle } from '@/components/settings/SearchHighlight';
+import { isValidJsonBodyLimit } from '@/utils/jsonBodyLimit';
 
 interface RoutingConfig {
   enableGlobalRoute: boolean;
@@ -58,6 +59,11 @@ const RouteConfigSection: React.FC<RouteConfigSectionProps> = ({
 }) => {
   const { t } = useTranslation();
   const { showToast } = useToast();
+  // #1711：红字只在有草稿且非法时出现（初次加载的空草稿不误报）；
+  // 保存按钮的前置校验用完整规则（空串也拒）。
+  const jsonBodyLimitDraft = tempRoutingConfig.jsonBodyLimit;
+  const jsonBodyLimitInvalid =
+    jsonBodyLimitDraft.trim() !== '' && !isValidJsonBodyLimit(jsonBodyLimitDraft);
   const [tempAllowedCidrs, setTempAllowedCidrs] = useState('');
 
   useEffect(() => {
@@ -162,8 +168,17 @@ const RouteConfigSection: React.FC<RouteConfigSectionProps> = ({
                   className="flex-1 mt-1 block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
                   disabled={loading}
                 />
+                {jsonBodyLimitInvalid && (
+                  <p className="mt-1 text-xs text-[var(--hub-err)]">{t('settings.jsonBodyLimitInvalid')}</p>
+                )}
                 <button
-                  onClick={() => onRoutingConfigChange('jsonBodyLimit', tempRoutingConfig.jsonBodyLimit)}
+                  onClick={() => {
+                    if (!isValidJsonBodyLimit(jsonBodyLimitDraft)) {
+                      showToast(t('settings.jsonBodyLimitInvalid'), 'error');
+                      return;
+                    }
+                    void onRoutingConfigChange('jsonBodyLimit', jsonBodyLimitDraft);
+                  }}
                   disabled={loading}
                   className="hub-btn primary"
                 >

@@ -98,6 +98,10 @@ pub struct ImportResultItem {
     pub dir_name: String,
     pub success: bool,
     pub message: Option<String>,
+    /// B13/T14.1：dir_name 已存在且 import_mode=="ask" 时置 true——
+    /// 前端据此弹三选（覆盖现有[旧内容留历史]/新增[派生名]/取消）。
+    #[serde(default)]
+    pub conflict: bool,
 }
 
 /// Summary of an import operation (counts + per-item results).
@@ -124,6 +128,12 @@ pub struct ImportItem {
     /// "already imported". Used by DiscoverDialog re-import.
     #[serde(default)]
     pub replace_existing: bool,
+    /// B13/T14.1 同名导入模式：ask=冲突时返回标记由前端三选后重提（默认）；
+    /// overwrite=旧内容归档为历史修订后原子替换（覆盖必留修订）；
+    /// add=派生新目录名共存（`<base>-2`、`<base>-3`…首个空闲）。
+    /// 不同名导入不读此字段。
+    #[serde(default)]
+    pub import_mode: Option<String>,
 }
 
 /// A page of library-skill search results. `page` is 0-based.

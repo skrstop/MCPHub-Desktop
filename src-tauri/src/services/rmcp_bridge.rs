@@ -294,8 +294,51 @@ impl HubBridge {
     /// Per-request scope from the mounted path: `/mcp` -> "" (global),
     /// `/mcp/$smart`, `/mcp/{group}` etc. Mirror the dispatch semantics
     /// (scope = the raw path segment after /mcp).
-    fn scope_from_ctx(context: &RequestContext<RoleServer>) -> String {
-        context
+    /// 上游 #1787：直连路由（scope == 单个 streamable-http 服务器名，非组）
+    /// 的上游 Skills 代理。门禁（上游 getMcpServerDescriptor proxy 条件 +
+    /// upstreamSkills() 前置）任一不过 → None，调用方回退本地目录。
+    async fn direct_route_skills_proxy(
+        &self,
+        scope: &str,
+        bearer: Option<&crate::models::bearer_key::BearerKey>,
+        context: &RequestContext<RoleServer>,
+    ) -> Option<crate::mcp::upstream_skills::UpstreamSkillsProxy> {
+        let name = scope.trim_start_matches('/').trim().trim_end_matches('/');
+        if name.is_empty() || name.starts_with("$smart") {
+            return None;
+        }
+        // scope 必须是服务器名而非组（上游 !findRouteGroup(group)）。
+        if crate::services::group_service::find_by_name_or_id(name)
+            .await
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            return None;
+        }
+        // 可见性：scope filters 必须恰好解析到该服务器（单服务器直连路由）。
+        let filters = self.scope_filters(name, bearer).await;
+        if filters.len() != 1 || filters[0].name != name {
+            return None;
+        }
+        // 下游客户端广告 skills 扩展（上游 clientAdvertisesSkills）。
+        let advertises = context
+            .peer
+            .peer_info()
+            .and_then(|info| {
+                info.capabilities
+                    .extensions
+                    .as_ref()
+                    .map(|ext| ext.contains_key(crate::mcp::upstream_skills::SKILLS_EXTENSION_ID))
+            })
+            .unwrap_or(false);
+        if !advertises {
+            return None;
+        }
+        crate::mcp::upstream_skills::UpstreamSkillsProxy::for_direct_route(name).await
+    }
+
+    fn scope_from_ctx(context: &RequestContext<RoleServer>) -> String {        context
             .extensions
             .get::<http::request::Parts>()
             .map(|p| p.uri.path().to_string())
@@ -594,18 +637,21 @@ impl HubBridge {
             let bearer_list = get_allowed_servers(bearer)
                 .await
                 .map(|set| set.into_iter().collect::<Vec<_>>());
-            let (scope_description, servers_list, _) =
+            let (scope_description, servers_list, scope_allowed) =
                 crate::smart_routing::meta::compute_scope_with(scope, bearer_list).await;
             let full_n = if settings.progressive_disclosure {
                 None
             } else {
                 settings.full_schema_top_n
             };
+            let available_tags =
+                crate::smart_routing::meta::scope_available_tags(scope_allowed.as_deref()).await;
             let meta = crate::smart_routing::meta::build_meta_tools(
                 &scope_description,
                 &servers_list,
                 settings.progressive_disclosure,
                 full_n,
+                &available_tags,
             );
             let mut tools = to_rmcp_tools(&meta)?;
             // Code Mode (origin #1572): opt-in smart_code_execute(_read) on $smart
@@ -881,6 +927,7 @@ impl HubBridge {
             bearer
                 .filter(|k| k.kind == "user")
                 .map(|k| k.owner.as_str()),
+            bearer, // #1688②：bearer 已是 Option<&BearerKey>，禁 .as_ref()
         )
         .await
         {
@@ -1150,6 +1197,8 @@ fn to_call_response(
                 // InputRequiredResult returned to a pre-2026 peer into an
                 // opaque INVALID_REQUEST, losing the upstream semantics AND the
                 // tool content. Preserve visibility with an errored Complete.
+                // #1669：隔离连接 + relay 场景已在 input_fulfillment 内消解，
+                // 此处兜底无中继/共享池。
                 if !sep_2322 {
                     let mut out = CallToolResult::default();
                     out.is_error = Some(true);
@@ -1524,7 +1573,10 @@ impl HubBridge {
                 "smart_route_search" => {
                     let q = args.get("query").and_then(|v| v.as_str()).unwrap_or("");
                     let limit = args.get("limit").cloned().unwrap_or(json!(10));
-                    crate::smart_routing::meta::handle_search_tools(q, limit, allowed, group_gate.as_ref(), pinned_ref, policy_ref, &meta_aliases).await
+                    // #1720 L1: tags/servers 过滤（null/缺失 = 空过滤；非法形状 → invalid params）
+                    let filters = crate::smart_routing::meta::search_filters_from_args(&args)
+                        .map_err(|e| Self::invalid_params(e))?;
+                    crate::smart_routing::meta::handle_search_tools(q, limit, allowed, group_gate.as_ref(), pinned_ref, policy_ref, &meta_aliases, &filters).await
                 }
                 "smart_route_describe" => {
                     let tn = args.get("toolName").and_then(|v| v.as_str()).unwrap_or("");
@@ -1580,7 +1632,16 @@ impl HubBridge {
                                 "truncatedLogs": r.truncated_logs,
                                 "toolCalls": r.tool_calls,
                             })),
-                            Err(e) => Err(e.to_string()),
+                            Err(e) => match &e.partial {
+                                // #1863：失败响应携带 checkpoint 部分结果。
+                                Some(p) => Err(json!({
+                                    "kind": e.kind.as_str(),
+                                    "message": e.message,
+                                    "partial": p,
+                                })
+                                .to_string()),
+                                None => Err(e.to_string()),
+                            },
                         }
                     }
                 }
@@ -1651,6 +1712,7 @@ impl HubBridge {
                 bearer
                     .filter(|k| k.kind == "user")
                     .map(|k| k.owner.as_str()),
+                bearer, // #1688② 第 6 参 key：bearer 已是 Option<&BearerKey>
             )
             .await
             {
@@ -1849,6 +1911,10 @@ impl HubBridge {
                     args.clone(),
                     elicitation.clone(),
                     principal_user.as_deref(),
+                    // #1669 (D7): input_required fulfillment only for legacy
+                    // downstreams that registered a relay; 2026 (sep_2322)
+                    // sessions keep the pass-through + input_responses retry.
+                    !sep_2322 && elicitation.is_some(),
                 ),
             )
             .await;
@@ -2153,19 +2219,35 @@ impl ServerHandler for HubBridge {
         } else {
             Some(scope.as_str())
         });
+        // 裸 `$smart` 的 group_segment = Some("$smart")，find_by_name_or_id("$smart") →
+        // Ok(None)，放进 if let Ok(Some(group)) 会被整块跳过（上游 ed67be88）。
+        let builtin = if crate::smart_routing::meta::is_smart_scope(&scope) {
+            let settings = crate::smart_routing::models::get_settings().await;
+            crate::smart_routing::instructions::smart_routing_instructions(
+                &settings,
+                &crate::services::tool_i18n::current_tool_language(),
+            )
+        } else {
+            None
+        };
+        let mut group_text: Option<String> = None;
         if let Some(segment) = group_segment {
             if let Ok(Some(group)) =
                 crate::services::group_service::find_by_name_or_id(segment).await
             {
-                if let Some(text) = group
+                group_text = group
                     .instructions
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                {
-                    info.instructions = Some(text.to_string());
-                }
+                    .map(str::to_string);
             }
+        }
+        if let Some(text) = match (builtin, group_text) {
+            (Some(b), Some(g)) => Some(format!("{b}\n\n{g}")), // 内置在前、分组在后
+            (b, g) => b.or(g),
+        } {
+            info.instructions = Some(text);
         }
         Ok(info)
     }
@@ -2689,17 +2771,37 @@ impl ServerHandler for HubBridge {
         if crate::smart_routing::meta::is_smart_scope(scope.trim_start_matches('/').trim()) {
             return Err(Self::invalid_params(format!("Resource '{}' not found", uri)));
         }
+        // 上游 #1787：直连路由代理——URI 命中上游技能 manifest 时从 upstream
+        // 读取（完整性校验）；未命中 → None，回退普通资源处理（上游 read()
+        // 返回 None 的语义：catalog 失败不授权访问，仅普通资源处理器可继续
+        // 鉴权该 URI）。
+        if let Some(proxy) =
+            self.direct_route_skills_proxy(&scope, bearer.as_ref(), &context).await
+        {
+            if let Some(result) = proxy.read(&uri).await {
+                let value = result?;
+                let contents: Vec<ResourceContents> = serde_json::from_value(
+                    value.get("contents").cloned().unwrap_or(Value::Null),
+                )
+                .map_err(|e| Self::invalid_params(format!("invalid skill contents: {e}")))?;
+                return Ok(ReadResourceResult::new(contents).into());
+            }
+        }
         // SEP-2640 技能资源（skill://mcphub/<dir>/...）：上游在 resources/read
         // 拦截技能 URI（isHostedSkillUri → readHostedSkillResource）。技能面
         // 自带 visible_skills 门控（viewer= bearer owner），smart scope 已在
         // 上方拒绝。二进制走 base64 blob，文本走 text contents。
         if uri.starts_with(crate::services::skill_mcp_tools::SKILL_URI_PREFIX) {
-            let viewer = bearer.filter(|k| k.kind == "user").map(|k| k.owner.clone());
+            let viewer = bearer
+                .as_ref()
+                .filter(|k| k.kind == "user")
+                .map(|k| k.owner.clone());
             let scope_clean = scope.trim_start_matches('/').trim().to_string();
             let contents = crate::services::skill_mcp_tools::read_skill_resource(
                 &uri,
                 &scope_clean,
                 viewer.as_deref(),
+                bearer.as_ref(), // #1688②：bearer 是 owned Option<BearerKey>
             )
             .await
             .map_err(Self::invalid_params)?;
@@ -3120,6 +3222,31 @@ impl ServerHandler for HubBridge {
         if request.method == "skills/list" || request.method == "skills/get" {
             let params = request.params.clone().unwrap_or(Value::Null);
             let key = Self::bearer_from_ctx(&_context).await?;
+            // 上游 #1787：直连路由代理分支——代理激活时完全替代本地目录
+            // （上游 skillsDelivery 'off' 语义：绝不以本地目录顶替缺失的
+            // upstream 能力，反之亦然）。
+            if let Some(proxy) =
+                self.direct_route_skills_proxy(&scope, key.as_ref(), &_context).await
+            {
+                return match request.method.as_str() {
+                    "skills/list" => {
+                        let cursor = params.get("cursor").and_then(|v| v.as_str());
+                        proxy.list(cursor).await.map(CustomResult::new)
+                    }
+                    _ => {
+                        let uri = params.get("uri").and_then(|v| v.as_str()).unwrap_or("");
+                        if uri.is_empty() {
+                            Err(rmcp::ErrorData::new(
+                                ErrorCode::INVALID_PARAMS,
+                                "skills/get requires a uri",
+                                None,
+                            ))
+                        } else {
+                            proxy.get(uri).await.map(CustomResult::new)
+                        }
+                    }
+                };
+            }
             let viewer = key
                 .as_ref()
                 .filter(|k| k.kind == "user")
@@ -3183,6 +3310,12 @@ impl ServerHandler for HubBridge {
             // 发布模型门禁：按当前路由 scope 过滤可枚举的技能（BUG 12）。
             let scope = Self::scope_from_ctx(&_context);
             let key = Self::bearer_from_ctx(&_context).await?;
+            // 上游 #1787：直连路由代理分支（同 skills/list|get）。
+            if let Some(proxy) =
+                self.direct_route_skills_proxy(&scope, key.as_ref(), &_context).await
+            {
+                return proxy.read_directory(uri, cursor).await.map(CustomResult::new);
+            }
             return match crate::services::skill_mcp_tools::read_skill_directory(
                 uri,
                 cursor,

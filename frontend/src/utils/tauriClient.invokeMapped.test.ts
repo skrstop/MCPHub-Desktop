@@ -20,54 +20,6 @@ describe('invokeMapped', () => {
     await expect(invokeMapped('__stub__', {})).resolves.toEqual({ success: true });
   });
 
-  describe('__cloud_server_by_name__', () => {
-    it('finds servers by name or config_name', async () => {
-      invokeMock.mockResolvedValue([
-        { name: 'a', kind: 1 },
-        { config_name: 'b', kind: 2 },
-      ]);
-      await expect(invokeMapped('__cloud_server_by_name__', { name: 'a' })).resolves.toEqual({
-        success: true,
-        data: { name: 'a', kind: 1 },
-      });
-      await expect(invokeMapped('__cloud_server_by_name__', { name: 'b' })).resolves.toEqual({
-        success: true,
-        data: { config_name: 'b', kind: 2 },
-      });
-      expect(invokeMock).toHaveBeenCalledWith('list_cloud_servers', {});
-    });
-
-    it('reports not-found and tolerates null lists', async () => {
-      invokeMock.mockResolvedValue(null);
-      await expect(invokeMapped('__cloud_server_by_name__', { name: 'x' })).resolves.toEqual({
-        success: false,
-        message: 'Server not found',
-      });
-    });
-  });
-
-  describe('__cloud_server_search__', () => {
-    it('filters by name or description case-insensitively', async () => {
-      invokeMock.mockResolvedValue([
-        { name: 'Fast MCP', description: 'none' },
-        { name: 'slow', description: 'Very FAST server' },
-        { name: 'other', description: 'nope' },
-      ]);
-      await expect(invokeMapped('__cloud_server_search__', { query: 'fast' })).resolves.toEqual({
-        success: true,
-        data: [{ name: 'Fast MCP', description: 'none' }, { name: 'slow', description: 'Very FAST server' }],
-      });
-    });
-
-    it('returns everything for an empty query', async () => {
-      invokeMock.mockResolvedValue([{ name: 'a' }]);
-      await expect(invokeMapped('__cloud_server_search__', {})).resolves.toEqual({
-        success: true,
-        data: [{ name: 'a' }],
-      });
-    });
-  });
-
   describe('__batch_servers__', () => {
     it('adds each server and reports per-item results', async () => {
       invokeMock.mockImplementation((async (_cmd: string, args: { config: { name: string } }) => {

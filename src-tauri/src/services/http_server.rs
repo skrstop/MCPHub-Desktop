@@ -21,7 +21,7 @@ use crate::{
 use axum::response::IntoResponse;
 use axum::{
     body::Body,
-    extract::{connect_info::ConnectInfo, Form, Path, Query},
+    extract::{connect_info::ConnectInfo, Form, Path, Query, RawQuery},
     http::{header, HeaderMap, StatusCode},
     response::{
         Json, Response,
@@ -59,6 +59,8 @@ fn protected_resource_transport_path(full_path: &str) -> Option<String> {
     if transport_path.is_empty()
         || transport_path == "/mcp"
         || transport_path.starts_with("/mcp/")
+        // T5.2：/mcp-admin 是合法受保护资源（admin MCP 端点 401 challenge 指向它）。
+        || transport_path == "/mcp-admin"
     {
         Some(transport_path.to_string())
     } else {
@@ -70,14 +72,14 @@ fn protected_resource_transport_path(full_path: &str) -> Option<String> {
 /// their own per-path metadata URL; other faces keep the root URL.
 fn build_resource_metadata_url_at(headers: &HeaderMap, path: &str) -> Option<String> {
     let host = headers.get("host").and_then(|v| v.to_str().ok())?;
-    if path == "/mcp" || path.starts_with("/mcp/") {
+    if path == "/mcp" || path.starts_with("/mcp/") || path == "/mcp-admin" {
         Some(format!("http://{host}/.well-known/oauth-protected-resource{path}"))
     } else {
         Some(format!("http://{host}/.well-known/oauth-protected-resource"))
     }
 }
 
-fn build_oauth_401_at(headers: &HeaderMap, path: &str, reason: &str) -> Response {
+pub(crate) fn build_oauth_401_at(headers: &HeaderMap, path: &str, reason: &str) -> Response {
     let description = if reason == "missing" {
         "No authorization provided"
     } else {
@@ -135,29 +137,52 @@ struct ServerHandle {
     body_limit_bytes: usize,
 }
 
-/// Parse a body-limit string like "1mb", "512kb", "1048576" into bytes.
-/// Defaults to 1 MiB when the input is empty or unrecognisable.
-pub fn parse_body_limit(s: &str) -> usize {
+/// jsonBodyLimit 解析/校验的边界（#1711）。保存端与运行时共用，禁散落字面量。
+pub(crate) const BODY_LIMIT_DEFAULT_BYTES: usize = 1024 * 1024;   // 1 MiB
+pub(crate) const BODY_LIMIT_MIN_BYTES: usize = 1024;              // 1kb
+pub(crate) const BODY_LIMIT_MAX_BYTES: usize = 100 * 1024 * 1024; // 100mb
+/// 单位表（长后缀在前，防 "b" 抢配 "kb"）；加单位 = 加一行。
+const BODY_LIMIT_UNITS: &[(&str, f64)] = &[
+    ("gb", 1024.0 * 1024.0 * 1024.0),
+    ("mb", 1024.0 * 1024.0),
+    ("kb", 1024.0),
+    ("b", 1.0),
+];
+
+/// 解析 "1.5mb"/"512kb"/"1048576"/"0.05gb" -> 字节数（小数向下取整）。
+/// None = 无法识别（含负数、NaN/inf、超过 usize::MAX 的乘积）。
+/// 语法与前端 jsonBodyLimit.ts、保存校验三方同步；改语法必须三处同改。
+pub(crate) fn parse_body_limit_value(s: &str) -> Option<usize> {
     let s = s.trim().to_lowercase();
-    if let Some(num) = s.strip_suffix("mb") {
-        if let Ok(n) = num.trim().parse::<usize>() {
-            return n.saturating_mul(1024 * 1024);
+    if s.is_empty() {
+        return None;
+    }
+    // 纯数字（无后缀）按 "b" 同义处理：find_map 找不到后缀时退回首项 1.0。
+    let (num, factor) = BODY_LIMIT_UNITS
+        .iter()
+        .find_map(|(suffix, factor)| s.strip_suffix(suffix).map(|n| (n.trim(), *factor)))
+        .unwrap_or((s.as_str(), 1.0));
+    let bytes = num.parse::<f64>().ok()? * factor;
+    // 非有限 / 负数 / 乘积 ≥ usize::MAX → 一律 None（保持「不可解析→默认」语义，
+    // 不 panic、不静默 saturate 成 usize::MAX）。
+    if !bytes.is_finite() || bytes < 0.0 || bytes >= usize::MAX as f64 {
+        return None;
+    }
+    Some(bytes as usize)
+}
+
+pub fn parse_body_limit(s: &str) -> usize {
+    match parse_body_limit_value(s) {
+        Some(bytes) if bytes >= BODY_LIMIT_MIN_BYTES => bytes,
+        Some(bytes) => {
+            log::warn!(
+                "jsonBodyLimit '{}' resolves to {} bytes (< {} minimum); falling back to the default {} bytes",
+                s, bytes, BODY_LIMIT_MIN_BYTES, BODY_LIMIT_DEFAULT_BYTES
+            );
+            BODY_LIMIT_DEFAULT_BYTES
         }
+        None => BODY_LIMIT_DEFAULT_BYTES, // 无法识别沿用既有默认
     }
-    if let Some(num) = s.strip_suffix("kb") {
-        if let Ok(n) = num.trim().parse::<usize>() {
-            return n.saturating_mul(1024);
-        }
-    }
-    if let Some(num) = s.strip_suffix('b') {
-        if let Ok(n) = num.trim().parse::<usize>() {
-            return n.saturating_mul(1);
-        }
-    }
-    if let Ok(n) = s.parse::<usize>() {
-        return n;
-    }
-    1024 * 1024 // default 1 MiB
 }
 
 static SERVER_HANDLE: OnceLock<Arc<Mutex<Option<ServerHandle>>>> = OnceLock::new();
@@ -428,6 +453,17 @@ pub(crate) async fn check_bearer_auth(headers: &HeaderMap) -> Result<Option<Bear
 
 /// Path-aware variant: `path` (request path) only affects the advertised
 /// resource_metadata URL in 401 challenges (origin #1322 parity).
+/// 从 Host 头 + 请求路径推导受众（严格绑定，D2③）。Host 缺失/非法 → None（fail-closed 401）。
+/// **可见性定案 `pub(crate)`**：T5.2 的 `services/admin_mcp/authenticator.rs`（**另一个模块**）
+/// 要跨模块复用本函数推导 `/mcp-admin` 受众——写成私有 `fn` 会直接 E0603（private function）。
+pub(crate) fn derive_expected_resource(headers: &HeaderMap, path: &str) -> Option<String> {
+    let host = headers.get(header::HOST)?.to_str().ok()?;
+    if host.is_empty() || host.contains('/') || host.contains('#') {
+        return None;
+    }
+    Some(format!("http://{host}{path}")) // path 不含 query
+}
+
 pub(crate) async fn check_bearer_auth_at(
     headers: &HeaderMap,
     path: &str,
@@ -483,7 +519,12 @@ pub(crate) async fn check_bearer_auth_at(
 
     // Track 1 — OAuth access token (provider enabled only).
     if oauth_enabled {
-        match oauth_provider::validate_access_token(token).await {
+        // #1667 D2③：受众严格绑定——Host 缺失/非法 → fail-closed 401。
+        let expected = match derive_expected_resource(headers, path) {
+            Some(v) => v,
+            None => return Err(build_oauth_401_at(headers, path, "invalid")),
+        };
+        match oauth_provider::validate_access_token(token, &expected).await {
             Ok(Some((client_id, scope))) => {
                 let client_name = oauth_provider::find_client(&client_id)
                     .await
@@ -725,6 +766,39 @@ pub(crate) async fn get_allowed_servers(key: Option<&BearerKey>) -> Option<HashS
 /// by the bridge's group-scope filter to short-circuit the whole scope).
 /// A group lookup failure returns false — the intersection path fails closed
 /// on its own, so this helper never widens access.
+/// #1688②: bearer key 是否持有「分组发布物」授予（发布物 = 发布到分组的
+/// 技能内容；成员服务器工具不受此门控制，仍按 get_allowed_servers）。
+/// 上游 keyHasGroupGrant 语义：
+/// - all -> 全授予；exclude -> 该组未被排除即授予（排除判定与
+///   bearer_excludes_group 同源语义）；
+/// - groups/custom -> 须点名：user key 按组 id 匹配、system key 按组名或 id；
+/// - servers/未知 -> 无分组发布物授权（fail-closed）；
+/// - ""（legacy 无限制行，get_allowed_servers 同款处理）-> 授予；
+/// - 无 key（Tauri/内部调用）-> 不受 key 限制。
+pub(crate) fn key_has_group_grant(
+    key: Option<&BearerKey>,
+    group_name: &str,
+    group_id: &str,
+) -> bool {
+    let Some(key) = key else { return true };
+    match key.access_type.as_str() {
+        "all" => true,
+        "exclude" => !key
+            .excluded_groups
+            .iter()
+            .any(|e| e == group_name || e == group_id),
+        "groups" | "custom" => key.allowed_groups.iter().any(|e| {
+            if key.kind == "user" {
+                e == group_id
+            } else {
+                e == group_id || e == group_name
+            }
+        }),
+        "" => true, // legacy 无限制行（与 get_allowed_servers 对齐）
+        _ => false, // "servers" 与未知值：无分组发布物授权（fail-closed）
+    }
+}
+
 pub(crate) async fn bearer_excludes_group(
     key: Option<&BearerKey>,
     group_name: &str,
@@ -749,6 +823,203 @@ pub(crate) async fn bearer_excludes_group(
             );
             false
         }
+    }
+}
+
+// ── T15.9（上游 #1882）：分组级 Claude Code 私有插件市场 ────────────────────
+// 路由：GET /plugins/claude/marketplace.json（索引）
+//       GET /plugins/claude/{id}/{digest}.zip（下载）
+// 鉴权：必须持有有效 bearer key（bearer auth 关闭 → 401，对齐上游）；
+//       分组授予 key_has_group_grant + 目录可见性（user key 走数据视角，
+//       system key 仅 public 分组）。无 mcpConnectionRateLimiter（桌面 /mcp
+//       同样无限流，桌面口径）。
+
+fn marketplace_digest_ok(digest: &str) -> bool {
+    digest.len() == 64 && digest.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+/// 从请求头提取 bearer token（bearerAuthHeaderName / authorization）。
+fn marketplace_token<'a>(headers: &'a HeaderMap, header_name: &str) -> Option<&'a str> {
+    let auth = headers
+        .get(header_name)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let lower = auth.get(..7).map(|p| p.to_ascii_lowercase());
+    match lower.as_deref() {
+        Some("bearer ") => Some(auth[7..].trim()),
+        _ => None,
+    }
+}
+
+async fn claude_marketplace_core(headers: &HeaderMap, id: Option<&str>, digest: Option<&str>) -> Response {
+    const NO_STORE: &str = "private, no-store";
+    let not_found = || StatusCode::NOT_FOUND.into_response();
+    // 参数先于鉴权校验形态（不泄露存在性；对齐上游 404 优先）。
+    if id.is_some() && !crate::services::plugin_marketplace::marketplace_group_id_ok(id.unwrap()) {
+        return not_found();
+    }
+    if digest.is_some() && !marketplace_digest_ok(digest.unwrap()) {
+        return not_found();
+    }
+    let config = match config_service::get_strict().await {
+        Ok(c) => c,
+        Err(e) => {
+            log::warn!("[http] marketplace config read failed: {e}; failing closed (500)");
+            return (StatusCode::INTERNAL_SERVER_ERROR, [("Cache-Control", NO_STORE)]).into_response();
+        }
+    };
+    let bearer_enabled = config
+        .get("routing")
+        .and_then(|r| r.get("enableBearerAuth"))
+        .and_then(|v| v.as_bool())
+        .or_else(|| config.get("bearerKeyEnabled").and_then(|v| v.as_bool()))
+        .unwrap_or(false);
+    let header_name = config
+        .get("routing")
+        .and_then(|r| r.get("bearerAuthHeaderName"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("authorization")
+        .to_lowercase();
+    let unauthorized = || (
+        StatusCode::UNAUTHORIZED,
+        [("Cache-Control", NO_STORE)],
+    )
+        .into_response();
+    if !bearer_enabled {
+        return unauthorized();
+    }
+    let Some(token) = marketplace_token(headers, &header_name) else {
+        return unauthorized();
+    };
+    let key = match bearer_key_service::find_by_token(token).await {
+        Ok(Some(k)) if k.enabled && !crate::models::bearer_key::is_expired(&k, chrono::Utc::now()) => k,
+        _ => return unauthorized(),
+    };
+    // 上游 403 门：accessType 须为 all/groups/custom（custom 须点名非空）；
+    // 桌面 legacy 空 access_type 视同 all（get_allowed_servers 同口径）。
+    let grant_ok = matches!(key.access_type.as_str(), "all" | "groups" | "" )
+        || (key.access_type == "custom" && !key.allowed_groups.is_empty());
+    if !grant_ok {
+        return (
+            StatusCode::FORBIDDEN,
+            [("Cache-Control", NO_STORE)],
+        )
+            .into_response();
+    }
+    // base：install.baseUrl 归一；无有效 base 或技能库不可用 → 503。
+    let raw_base = config
+        .get("install")
+        .and_then(|i| i.get("baseUrl"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let Some(base) = crate::services::plugin_marketplace::marketplace_base(raw_base) else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            [("Cache-Control", NO_STORE)],
+        )
+            .into_response();
+    };
+    let Some(app) = crate::mcp::progress::get_app_handle() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            [("Cache-Control", NO_STORE)],
+        )
+            .into_response();
+    };
+    let skills = match crate::services::skill_service::list_library(app).await {
+        Ok(s) => s,
+        Err(e) => {
+            log::warn!("[http] marketplace skill list failed: {e}");
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [("Cache-Control", NO_STORE)],
+            )
+                .into_response();
+        }
+    };
+    let lib_root = match crate::services::skill_service::library_dir(app) {
+        Ok(p) => p,
+        Err(_) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [("Cache-Control", NO_STORE)],
+            )
+                .into_response()
+        }
+    };
+    let library = crate::services::plugin_marketplace::SkillLibrary::new(skills, lib_root);
+    // 分组过滤：UUID 形 id + 分组授予 + 目录可见性。
+    let principal = rest_data_principal(Some(&key)).await;
+    let groups = match group_service::list_all().await {
+        Ok(gs) => gs
+            .into_iter()
+            .filter(|g| {
+                id.map(|want| want == g.id).unwrap_or(true)
+                    && crate::services::plugin_marketplace::marketplace_group_id_ok(&g.id)
+                    && key_has_group_grant(Some(&key), &g.name, &g.id)
+                    && match &principal {
+                        Some(p) => crate::services::data_scope::group_visible(p, g),
+                        None => g.visibility == "public",
+                    }
+            })
+            .collect::<Vec<_>>(),
+        Err(e) => {
+            log::warn!("[http] marketplace group list failed: {e}; failing closed (500)");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                [("Cache-Control", NO_STORE)],
+            )
+                .into_response();
+        }
+    };
+    if id.is_some() && groups.is_empty() {
+        return not_found();
+    }
+    schedule_bearer_key_usage(&key.id);
+    let result = crate::services::plugin_marketplace::build_marketplace(
+        &groups,
+        &base,
+        Some(&header_name),
+        &library,
+        digest,
+    );
+    match result {
+        Ok(crate::services::plugin_marketplace::MarketplaceResponse::Index(v)) => (
+            StatusCode::OK,
+            [("Cache-Control", NO_STORE)],
+            Json(v),
+        )
+            .into_response(),
+        Ok(crate::services::plugin_marketplace::MarketplaceResponse::Zip(bytes)) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "application/zip"),
+                (header::CACHE_CONTROL, NO_STORE),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Ok(crate::services::plugin_marketplace::MarketplaceResponse::NotFound) => not_found(),
+        Err(crate::services::plugin_marketplace::MarketplaceLimit) => (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            [("Cache-Control", NO_STORE)],
+        )
+            .into_response(),
+    }
+}
+
+async fn claude_marketplace_index(headers: HeaderMap) -> Response {
+    claude_marketplace_core(&headers, None, None).await
+}
+
+async fn claude_marketplace_download(
+    headers: HeaderMap,
+    Path((id, digest_zip)): Path<(String, String)>,
+) -> Response {
+    let digest = digest_zip.strip_suffix(".zip");
+    match digest {
+        Some(d) => claude_marketplace_core(&headers, Some(&id), Some(d)).await,
+        None => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
@@ -1010,7 +1281,10 @@ async fn call_server_tool(
         // Pool unreachable: let the call below report the real error.
         Err(_) => true,
     };
-    let args = req.arguments.unwrap_or(json!({}));
+    let args = match crate::services::call_args::validate_call_arguments(req.arguments) {
+        Ok(a) => a,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+    };
     // #1299 parity: opt-in pre-call guard for high-risk arguments.
     // Code Mode exemption (R23, bridge parity — see commands/tools.rs).
     // R34: exemption additionally requires the BUILTIN server — an upstream
@@ -1118,6 +1392,8 @@ async fn list_group_tools(
     headers: HeaderMap,
     Path(group_name): Path<String>,
 ) -> Response {
+    // REST 分组端点不投递技能发布物；发布物投递面在 rmcp_bridge/skill_mcp_tools，
+    // 授予门在彼处（#1688②）。
     let bearer_key = match check_bearer_auth(&headers).await {
         Ok(k) => k,
         Err(r) => return r,
@@ -1188,6 +1464,8 @@ async fn call_group_tool(
     Path(group_name): Path<String>,
     Json(req): Json<SmartCallRequest>,
 ) -> Response {
+    // REST 分组端点不投递技能发布物；发布物投递面在 rmcp_bridge/skill_mcp_tools，
+    // 授予门在彼处（#1688②）。
     let bearer_key = match check_bearer_auth(&headers).await {
         Ok(k) => k,
         Err(r) => return r,
@@ -1348,7 +1626,10 @@ async fn call_group_tool(
             }
         }
     }
-    let args = req.arguments.unwrap_or(json!({}));
+    let args = match crate::services::call_args::validate_call_arguments(req.arguments) {
+        Ok(a) => a,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": e.to_string() }))).into_response(),
+    };
     // #1299 parity: opt-in pre-call guard for high-risk arguments.
     if let Err(msg) = crate::services::tool_call_guard::assert_safe(&args).await {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response();
@@ -2115,6 +2396,13 @@ struct AuthorizeQuery {
     resource: Option<String>,
 }
 
+/// #1667 D2③：统计 raw query 串中某参数出现次数（重复必拒，禁取末值）。
+fn count_query_param(raw: &str, key: &str) -> usize {
+    url::form_urlencoded::parse(raw.as_bytes())
+        .filter(|(k, _)| k == key)
+        .count()
+}
+
 fn redirect_error(redirect_uri: &str, state: &str, error: &str, description: &str) -> Response {
     let sep = if redirect_uri.contains('?') { '&' } else { '?' };
     let mut url = format!("{redirect_uri}{sep}error={error}");
@@ -2170,8 +2458,11 @@ fn consume_consent_nonce(nonce: &str) -> bool {
 /// Self-contained consent page (browser-only flow — local single-user hub).
 async fn oauth_authorize_page(
     Query(q): Query<AuthorizeQuery>,
+    RawQuery(raw): RawQuery,
     ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
 ) -> Response {
+    // RawQuery 是 Option<String>：无 query 串 → ""（count=0，不触发 Duplicate）。
+    let raw = raw.as_deref().unwrap_or("");
     // consent 页仅本机可达（与 submit 同一防线）。
     if !peer.ip().is_loopback() {
         return (StatusCode::FORBIDDEN, "oauth consent is local-only").into_response();
@@ -2191,6 +2482,19 @@ async fn oauth_authorize_page(
     if !oauth_provider::client_redirect_uris(&client).iter().any(|u| u == &redirect) {
         return (StatusCode::BAD_REQUEST, "redirect_uri not registered").into_response();
     }
+    // #1667 D2③：resource 校验（顺序固定：Duplicate → Missing → normalize），
+    // 置于 consent 记忆快路径之前。
+    if count_query_param(raw, "resource") > 1 {
+        let (e, d) = oauth_provider::ResourceUriError::Duplicate.oauth_error();
+        return redirect_error(&redirect, q.state.as_deref().unwrap_or(""), e, d);
+    }
+    let resource = match oauth_provider::normalize_resource_uri(q.resource.as_deref().unwrap_or("")) {
+        Ok(v) => v,
+        Err(err) => {
+            let (e, d) = err.oauth_error();
+            return redirect_error(&redirect, q.state.as_deref().unwrap_or(""), e, d);
+        }
+    };
     if q.response_type.as_deref() != Some("code") {
         return redirect_error(&redirect, q.state.as_deref().unwrap_or(""), "unsupported_response_type", "only code is supported");
     }
@@ -2206,12 +2510,12 @@ async fn oauth_authorize_page(
     }
     // consent 记忆（#1461 parity）：该 client+scope 已批准过 → 跳过同意页
     // 直接发码（302 回 redirect_uri）。
-    if oauth_provider::has_approval(&client.client_id, &scope).await.unwrap_or(false) {
+    if oauth_provider::has_approval(&client.client_id, &scope, &resource).await.unwrap_or(false) {
         return match oauth_provider::store_code(
             &client.client_id,
             q.challenge.as_deref().unwrap_or(""),
             &scope,
-            q.resource.as_deref().unwrap_or(""),
+            &resource,
             &redirect,
             cfg.authorization_code_lifetime,
         )
@@ -2348,9 +2652,17 @@ async fn oauth_authorize_submit(
     if !oauth_provider::scope_allowed(&cfg, &form.scope) {
         return redirect_error(&form.redirect_uri, &form.state, "invalid_scope", "requested scope is not permitted");
     }
-    // consent 记忆：批准即持久化（下次同 scope 跳过同意页）
-    let _ = oauth_provider::record_approval(&client.client_id, &form.scope).await;
-    match oauth_provider::store_code(&client.client_id, &form.code_challenge, &form.scope, &form.resource, &form.redirect_uri, cfg.authorization_code_lifetime).await {
+    // #1667 D2③：POST 防御性重验 resource（与 GET 共用同一 normalize 单点）。
+    let resource = match oauth_provider::normalize_resource_uri(&form.resource) {
+        Ok(v) => v,
+        Err(err) => {
+            let (e, d) = err.oauth_error();
+            return redirect_error(&form.redirect_uri, &form.state, e, d);
+        }
+    };
+    // consent 记忆：批准即持久化（下次同 client+scope+resource 跳过同意页）
+    let _ = oauth_provider::record_approval(&client.client_id, &form.scope, &resource).await;
+    match oauth_provider::store_code(&client.client_id, &form.code_challenge, &form.scope, &resource, &form.redirect_uri, cfg.authorization_code_lifetime).await {
         Ok(code) => {
             let mut url = format!(
                 "{}?code={}",
@@ -3107,27 +3419,132 @@ fn is_full_decimal(s: &str) -> bool {
     i == b.len()
 }
 
+/// #1795: 十进制分解 — (负号, 去前后零的有效数字, 10 的幂)。
+/// 语义：value = ±digits × 10^exponent，使 `1.50` 与 `15e-1` 判等。
+/// 对齐上游 faithfulNumber.ts decimalParts；零归一化为 (false, "0", 0)。
+/// 尾随零剥离必须单次扫描（16000 位长零串输入，禁 O(n^2)）。
+fn decimal_parts(s: &str) -> (bool, String, i64) {
+    let b = s.as_bytes();
+    let mut i = 0;
+    let negative = i < b.len() && b[i] == b'-';
+    if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
+        i += 1;
+    }
+    let int_start = i;
+    while i < b.len() && b[i].is_ascii_digit() {
+        i += 1;
+    }
+    let int_digits = &s[int_start..i];
+    let mut frac_digits = "";
+    if i < b.len() && b[i] == b'.' {
+        i += 1;
+        let frac_start = i;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        frac_digits = &s[frac_start..i];
+    }
+    // 指数：解析失败即不可信（超长指数溢出 i64）→ 哨兵，禁 unwrap/expect。
+    let mut exponent: i64 = 0;
+    if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
+        i += 1;
+        let exp_sign_neg = i < b.len() && b[i] == b'-';
+        if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
+            i += 1;
+        }
+        let exp_start = i;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i == exp_start {
+            return (false, "0".to_string(), 0);
+        }
+        match parse_exponent(&s[exp_start..i]) {
+            Some(e) => exponent = if exp_sign_neg { -e } else { e },
+            None => return (negative, String::new(), EXPONENT_UNPARSEABLE),
+        }
+    }
+    if i != b.len() {
+        // 非十进制形态（调用方 is_full_decimal 已过滤；防御性归零）
+        return (false, "0".to_string(), 0);
+    }
+    exponent -= frac_digits.len() as i64;
+    let mut digits: String = format!("{int_digits}{frac_digits}");
+    // 去前导 '0'（exponent 不变）
+    let leading = digits.len() - digits.trim_start_matches('0').len();
+    digits.drain(..leading);
+    // 去尾随 '0'（每去一位 exponent += 1）——单次扫描
+    let trailing = digits.len() - digits.trim_end_matches('0').len();
+    digits.truncate(digits.len() - trailing);
+    exponent += trailing as i64;
+    if digits.is_empty() {
+        return (false, "0".to_string(), 0);
+    }
+    (negative, digits, exponent)
+}
+
+/// 指数解析（单点，禁 unwrap/expect）：超长/非数字指数 → None（调用方按「不可规范化」处理）。
+fn parse_exponent(raw: &str) -> Option<i64> {
+    raw.parse::<i64>().ok()
+}
+
+/// 哨兵：`decimal_parts` 遇到不可解析指数时返回的 exponent 值（真实指数不可能取到）。
+const EXPONENT_UNPARSEABLE: i64 = i64::MIN;
+
+fn is_faithful_decimal(raw: &str, wire: &str) -> bool {
+    let a = decimal_parts(raw);
+    let b = decimal_parts(wire);
+    if a.2 == EXPONENT_UNPARSEABLE || b.2 == EXPONENT_UNPARSEABLE {
+        return false; // 超长指数：不可比较 → 不等价 → 保字符串
+    }
+    a == b
+}
+
+/// 纯整数字面量（可选 +/- + 全 ASCII 数字，无小数点/指数）。
+fn is_integer_literal(s: &str) -> bool {
+    let d = s.strip_prefix(['+', '-']).unwrap_or(s);
+    !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit())
+}
+
+/// i64::MAX as f64 rounds UP to 2^63; integral values below this bound
+/// serialize exactly as JSON integers (origin #1392 parity).
+const I64_UPPER_EXCLUSIVE_F64: f64 = 9_223_372_036_854_775_808.0;
+
 /// Coerce a string query parameter to a declared numeric type without
-/// truncation (origin #1392): only complete decimal strings (including
-/// scientific notation) convert; fractional values for `integer`, non-finite
-/// results, and invalid strings are preserved verbatim.
+/// truncation (origin #1392 + #1795 fidelity): only complete decimal strings
+/// (including scientific notation) convert; the conversion is accepted only
+/// when the result re-serializes to a decimal equivalent of the input.
+/// 整数字面量在 i64/u64 范围内走精确路径（强于上游 JS double，有意差异）。
 fn convert_numeric_param(value: &str, prop_type: &str) -> serde_json::Value {
     let normalized = value.trim();
+    // Path 1：纯整数字面量 -> serde_json::Number 精确保真（i64/u64）。
+    // §3 P0「Rust 落地」句：强于 JS double。
+    if is_integer_literal(normalized) {
+        if let Ok(n) = normalized.parse::<i64>() {
+            return json!(serde_json::Number::from(n));
+        }
+        if let Ok(n) = normalized.parse::<u64>() {
+            return json!(serde_json::Number::from(n));
+        }
+        // 超 u64::MAX 的整数字面量落入 Path 2 按判据处理（预期保字符串）。
+    }
+    // Path 2：小数/指数/超界 -> f64 + 保真判据。
     if !is_full_decimal(normalized) {
         return json!(value);
     }
     let n: f64 = match normalized.parse::<f64>() {
         Ok(n) if n.is_finite() => n,
-        _ => return json!(value),
+        _ => return json!(value), // 上溢 inf/NaN -> 保字符串
     };
     if prop_type == "integer" && n.fract() != 0.0 {
         // Fractional value for an integer parameter — keep the string.
         return json!(value);
     }
-    // Strict upper bound: i64::MAX as f64 rounds UP to 2^63, so `<=` would
-    // let 2^63 through and `as i64` would saturate to i64::MAX (off-by-one
-    // vs origin, which forwards the exact float). Use an open bound at 2^63.
-    if n.fract() == 0.0 && n >= i64::MIN as f64 && n < 9_223_372_036_854_775_808.0 {
+    let wire = serde_json::Value::from(n).to_string(); // JSON 实际上线的十进制
+    if !is_faithful_decimal(normalized.trim_start_matches('+'), &wire) {
+        return json!(value); // 数值不等价 -> 保留原字符串
+    }
+    if n.fract() == 0.0 && n >= i64::MIN as f64 && n < I64_UPPER_EXCLUSIVE_F64 {
         // Integral values serialize as JSON integers (origin Number parity:
         // Number("1e3") === 1000, not 1000.0).
         json!(n as i64)
@@ -4385,6 +4802,13 @@ fn build_router(body_limit_bytes: usize, sdk_cancel: tokio_util::sync::Cancellat
             "/.well-known/oauth-protected-resource/{*resource_path}",
             get(oauth_protected_resource),
         )
+        // T5.2：admin MCP stateless 端点（自建 JSON-RPC 分发，不复用 rmcp 数据面）。
+        .route(
+            "/mcp-admin",
+            get(crate::services::admin_mcp::server::admin_mcp_request)
+                .post(crate::services::admin_mcp::server::admin_mcp_request)
+                .delete(crate::services::admin_mcp::server::admin_mcp_request),
+        )
         // OAuth Provider (active only when oauthServer.enabled; each handler
         // self-gates so the routes can sit unconditionally in the router).
         .route("/.well-known/oauth-authorization-server", get(oauth_authorization_server_metadata))
@@ -4435,6 +4859,15 @@ fn build_router(body_limit_bytes: usize, sdk_cancel: tokio_util::sync::Cancellat
         // §3.9.2).
         .route_service("/mcp", rmcp_service(sdk_cancel.clone()))
         .route_service("/mcp/{*path}", rmcp_service(sdk_cancel.clone()))
+        // T15.9（上游 #1882）：分组级 Claude Code 私有插件市场（bearer 门控）。
+        .route(
+            "/plugins/claude/marketplace.json",
+            get(claude_marketplace_index),
+        )
+        .route(
+            "/plugins/claude/{id}/{digest_zip}",
+            get(claude_marketplace_download),
+        )
         .layer(axum::middleware::from_fn(mcp_route_gate_middleware))
         .layer(axum::middleware::from_fn(mcp_session_cleanup_middleware))
         .layer(axum::middleware::from_fn(mcp_leniency_middleware))
@@ -5178,6 +5611,38 @@ mod openapi_tests {
     }
 
     #[test]
+    fn router_builds_with_marketplace_routes() {
+        // T15.9：/plugins/claude/* 路由注册成功（重复注册会 panic）。
+        let _ = build_router(1024 * 1024, Default::default());
+    }
+
+    #[test]
+    fn marketplace_param_validation() {
+        assert!(crate::services::plugin_marketplace::marketplace_group_id_ok(
+            "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+        ));
+        assert!(!crate::services::plugin_marketplace::marketplace_group_id_ok("GroupA"));
+        assert!(!crate::services::plugin_marketplace::marketplace_group_id_ok(
+            "a1b2c3d4e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+        ));
+        let d = "a".repeat(64);
+        assert!(super::marketplace_digest_ok(&d));
+        assert!(!super::marketplace_digest_ok(&"a".repeat(63)));
+        assert!(!super::marketplace_digest_ok(&"g".repeat(64)));
+    }
+
+    #[test]
+    fn marketplace_token_extraction() {
+        let mut h = HeaderMap::new();
+        h.insert("authorization", "Bearer abc".parse().unwrap());
+        assert_eq!(super::marketplace_token(&h, "authorization"), Some("abc"));
+        let mut h2 = HeaderMap::new();
+        h2.insert("x-auth", "Bearer tok".parse().unwrap());
+        assert_eq!(super::marketplace_token(&h2, "x-auth"), Some("tok"));
+        assert_eq!(super::marketplace_token(&h2, "authorization"), None);
+    }
+
+    #[test]
     fn coerce_query_args_converts_schema_types() {
         let tool = Tool {
             hidden_params: None,
@@ -5235,17 +5700,16 @@ mod openapi_tests {
         assert_eq!(convert_numeric_param("  3.14  ", "number"), json!(3.14));
         // Large integral value stays numeric (Number.isInteger(1e20) === true).
         assert_eq!(convert_numeric_param("1e20", "integer"), json!(1e20));
-        // 2^63 exactly: must NOT saturate to i64::MAX (origin forwards the
-        // exact float 9223372036854775808).
+        // 2^63 exactly: pure integer literal within u64 → exact Number (Rust
+        // enhancement over origin JS double, #1795 判据消解注).
         assert_eq!(
             convert_numeric_param("9223372036854775808", "integer"),
-            json!(9223372036854775808.0f64)
+            json!(serde_json::Number::from(9223372036854775808u64))
         );
-        // i64::MAX string: f64 rounds it to 2^63 — origin's Number() does the
-        // same, so the forwarded value is the float, not a saturated i64.
+        // i64::MAX string: pure integer literal → exact i64 (Rust enhancement).
         assert_eq!(
             convert_numeric_param("9223372036854775807", "integer"),
-            json!(9223372036854775808.0f64)
+            json!(9223372036854775807i64)
         );
         // Rejected / preserved verbatim.
         assert_eq!(convert_numeric_param("3.14abc", "number"), json!("3.14abc"));
@@ -5264,6 +5728,94 @@ mod openapi_tests {
         // Integer special cases.
         assert_eq!(convert_numeric_param("3.5", "integer"), json!("3.5"));
         assert_eq!(convert_numeric_param("3.0", "integer"), json!(3));
+    }
+
+    /// #1795 保真判据对照表（判据 = 转换结果序列化后与输入十进制等价则转，
+    /// 否则保字符串；纯整数字面量 i64/u64 范围内走 Path 1 精确路径）。
+    #[test]
+    fn convert_numeric_param_fidelity() {
+        // 等价 → 转 number
+        let faithful: [(&str, serde_json::Value, &str); 7] = [
+            ("1.50", json!(1.5), "number"),
+            ("1e3", json!(1000), "integer"),
+            ("007", json!(7), "integer"),
+            ("9007199254740992", json!(9007199254740992u64), "integer"),
+            ("5.", json!(5), "number"),
+            ("+2", json!(2), "integer"),
+            ("1.0", json!(1), "number"),
+        ];
+        for (raw, expected, ty) in faithful {
+            assert_eq!(convert_numeric_param(raw, ty), expected, "{raw}");
+        }
+        // 不等价 → 保字符串（f64 路径）
+        for raw in [
+            "9007199254740993.0",
+            "1.0000000000000000001",
+            "1e400",
+            "1e-400",
+            "-1.152921504606846976e18",
+        ] {
+            assert_eq!(convert_numeric_param(raw, "number"), json!(raw), "{raw}");
+        }
+        // array items 同语义
+        let mut q = std::collections::HashMap::new();
+        q.insert("ids".to_string(), "9007199254740993.0,42".to_string());
+        let tool = Tool {
+            name: "t".to_string(),
+            description: None,
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "ids": {"type": "array", "items": {"type": "integer"}}
+                }
+            }),
+            server_name: "srv".to_string(),
+            enabled: true,
+            annotations: None,
+            output_schema: None,
+            title: None,
+            execution: None,
+            icons: None,
+            meta: None,
+            description_overridden: false,
+            disable_result_compression: None,
+            hidden_params: None,
+        };
+        let out = coerce_query_args(q, &tool);
+        assert_eq!(out["ids"], json!(["9007199254740993.0", 42]));
+    }
+
+    /// #1795 判据消解注的 Rust 增强：纯整数字面量 i64/u64 范围内精确转 number
+    ///（上游 JS 保字符串，有意差异，勿「修正」回 JS 行为）。
+    #[test]
+    fn convert_numeric_param_integer_literal_enhanced() {
+        assert_eq!(
+            convert_numeric_param("9007199254740993", "integer"),
+            json!(9007199254740993u64)
+        );
+        assert_eq!(
+            convert_numeric_param("-1152921504606846976", "integer"),
+            json!(-1152921504606846976i64)
+        );
+    }
+
+    /// #1795：长零串健壮性 + 超长指数回退（EXPONENT_UNPARSEABLE 哨兵）。
+    #[test]
+    fn decimal_parts_long_zero_strings() {
+        let zeros = "0".repeat(16_000);
+        // 长零串：单次扫描剥离，不得 O(n^2) 卡死
+        assert_eq!(
+            convert_numeric_param(&format!("1.{zeros}1"), "number"),
+            json!(format!("1.{zeros}1"))
+        );
+        assert_eq!(convert_numeric_param(&format!("1.5{zeros}"), "number"), json!(1.5));
+        assert_eq!(convert_numeric_param(&format!("7{zeros}e-16000"), "number"), json!(7));
+        // 超长指数：parse::<i64>() 失败 → 哨兵 → 保字符串（禁 unwrap/expect/panic）
+        for raw in ["1e99999999999999999999", "1e-99999999999999999999"] {
+            assert_eq!(decimal_parts(raw).2, EXPONENT_UNPARSEABLE, "{raw}");
+            assert!(!is_faithful_decimal(raw, "1"), "{raw} must not be faithful");
+            assert_eq!(convert_numeric_param(raw, "number"), json!(raw), "{raw} must stay a string");
+        }
     }
 
     #[test]
@@ -5518,13 +6070,18 @@ async fn smart_rest_search(
     )
     .await;
     let policy_ref = if policy.is_active() { Some(&policy) } else { None };
+    // #1720 L1: tags/servers 过滤（null/缺失 = 空过滤；非法形状 → 400）
+    let filters = match crate::smart_routing::meta::search_filters_from_args(&p) {
+        Ok(f) => f,
+        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response(),
+    };
     // Root $smart scope has no group tool whitelist — gate applies only to
     // /$smart/{group} (bridge handles that path).
     // NOTE (deliberate, matches /call below): the REST $smart face does NOT
     // narrow to pinned tools — REST search and REST call both see the full
     // scope, internally consistent. Pin parity (search=list=call) applies to
     // the MCP $smart face inside the bridge.
-    match crate::smart_routing::meta::handle_search_tools(query, limit, allowed, None, None, policy_ref, &std::collections::HashMap::new()).await {
+    match crate::smart_routing::meta::handle_search_tools(query, limit, allowed, None, None, policy_ref, &std::collections::HashMap::new(), &filters).await {
         Ok(v) => (StatusCode::OK, Json(v)).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e}))).into_response(),
     }
@@ -5682,10 +6239,33 @@ mod limit_and_version_tests {
         assert_eq!(parse_body_limit("1048576"), 1048576);
         assert_eq!(parse_body_limit(""), 1024 * 1024);
         assert_eq!(parse_body_limit("garbage"), 1024 * 1024);
-        // saturating: a huge-but-parseable value must not panic in debug
-        assert_eq!(parse_body_limit("18014398509481983mb"), usize::MAX);
+        // #1711: 超过 usize::MAX → None → 默认
+        assert_eq!(parse_body_limit("18014398509481983mb"), 1024 * 1024);
         // values beyond usize::MAX fail to parse and fall back to the default
         assert_eq!(parse_body_limit("99999999999999999999mb"), 1024 * 1024);
+    }
+
+    /// #1711：单位表解析表驱动（小数向下取整；大小写不敏感；非法 → None）。
+    #[test]
+    fn parse_body_limit_value_table() {
+        assert_eq!(parse_body_limit_value("1.5mb"), Some(1572864));
+        assert_eq!(parse_body_limit_value("0.05gb"), Some(53687091));
+        assert_eq!(parse_body_limit_value("1kb"), Some(1024));
+        assert_eq!(parse_body_limit_value("1024"), Some(1024));
+        assert_eq!(parse_body_limit_value("4096b"), Some(4096));
+        assert_eq!(parse_body_limit_value("1.5MB"), Some(1572864));
+        assert_eq!(parse_body_limit_value("abc"), None);
+        assert_eq!(parse_body_limit_value(""), None);
+        assert_eq!(parse_body_limit_value("-1kb"), None);
+    }
+
+    /// #1711：<1KB 的已解析值运行时回退默认 1MiB 并 warn；无法识别沿用默认。
+    #[test]
+    fn parse_body_limit_falls_back_below_minimum() {
+        assert_eq!(parse_body_limit("0"), BODY_LIMIT_DEFAULT_BYTES);
+        assert_eq!(parse_body_limit("0kb"), BODY_LIMIT_DEFAULT_BYTES);
+        assert_eq!(parse_body_limit("512"), BODY_LIMIT_DEFAULT_BYTES);
+        assert_eq!(parse_body_limit("abc"), BODY_LIMIT_DEFAULT_BYTES);
     }
 
     #[test]
@@ -5878,7 +6458,7 @@ mod bearer_exclude_tests {
         visibility: None,
         shared_with_users: None,
         shared_with_user_groups: None,
- skills_delivery: None,})
+ skills_delivery: None, plugin_name: None,})
         .await
         .unwrap();
 
@@ -5919,7 +6499,7 @@ mod bearer_exclude_tests {
         visibility: None,
         shared_with_users: None,
         shared_with_user_groups: None,
- skills_delivery: None,})
+ skills_delivery: None, plugin_name: None,})
         .await
         .unwrap();
 
@@ -5952,7 +6532,7 @@ mod bearer_exclude_tests {
         visibility: None,
         shared_with_users: None,
         shared_with_user_groups: None,
- skills_delivery: None,})
+ skills_delivery: None, plugin_name: None,})
         .await
         .unwrap();
 
@@ -5987,7 +6567,7 @@ mod bearer_exclude_tests {
         visibility: None,
         shared_with_users: None,
         shared_with_user_groups: None,
- skills_delivery: None,})
+ skills_delivery: None, plugin_name: None,})
         .await
         .unwrap();
 
@@ -6130,5 +6710,119 @@ mod skill_resources_auth_tests {
         // 空分组：无成员服务器过滤器（或仅 builtin），聚合不 panic
         let _ = &filters;
         crate::services::group_service::delete(&created.id).await.ok();
+    }
+}
+
+#[cfg(test)]
+mod key_group_grant_tests {
+    use super::key_has_group_grant;
+    use crate::models::bearer_key::BearerKey;
+
+    fn key(access_type: &str, kind: &str, allowed: &[&str], excluded: &[&str]) -> BearerKey {
+        BearerKey {
+            id: "k".into(),
+            name: "k".into(),
+            token: "t".into(),
+            enabled: true,
+            kind: kind.into(),
+            owner: "admin".into(),
+            access_type: access_type.into(),
+            allowed_groups: allowed.iter().map(|s| s.to_string()).collect(),
+            allowed_servers: Vec::new(),
+            excluded_groups: excluded.iter().map(|s| s.to_string()).collect(),
+            excluded_servers: Vec::new(),
+            created_at: String::new(),
+            expires_at: None,
+            last_used_at: None,
+        }
+    }
+
+    /// #1688② 授予矩阵：access_type × user/system key（组名 g / 组 id gid）。
+    #[test]
+    fn key_has_group_grant_matrix() {
+        // (access_type, user_allowed, system_allowed, want_user, want_system)
+        const GRANT_MATRIX: [(&str, &[&str], &[&str], bool, bool); 10] = [
+            ("all", &[], &[], true, true),
+            ("exclude", &[], &[], true, true), // 该组不在 excluded_groups
+            ("groups", &["gid"], &["gid"], true, true),  // 命中组 id
+            ("custom", &["gid"], &["gid"], true, true),  // 同上
+            ("groups", &["g"], &["g"], false, true),     // 仅命中组名：user 按 id → false
+            ("custom", &["g"], &["g"], false, true),     // 同上
+            ("groups", &["other"], &["other"], false, false), // 未点名该组
+            ("servers", &[], &[], false, false),
+            ("", &[], &[], true, true),   // legacy 无限制行
+            ("bogus", &[], &[], false, false), // 未知值 fail-closed
+        ];
+        for (access_type, user_allowed, system_allowed, want_user, want_system) in GRANT_MATRIX {
+            let user_key = match access_type {
+                "exclude" => key(access_type, "user", &[], &["other"]),
+                _ => key(access_type, "user", user_allowed, &[]),
+            };
+            let system_key = match access_type {
+                "exclude" => key(access_type, "system", &[], &["other"]),
+                _ => key(access_type, "system", system_allowed, &[]),
+            };
+            assert_eq!(
+                key_has_group_grant(Some(&user_key), "g", "gid"),
+                want_user,
+                "{access_type} user"
+            );
+            assert_eq!(
+                key_has_group_grant(Some(&system_key), "g", "gid"),
+                want_system,
+                "{access_type} system"
+            );
+        }
+        // exclude：组名或组 id 在 excluded_groups → false
+        let ex_name = key("exclude", "user", &[], &["g"]);
+        let ex_id = key("exclude", "user", &[], &["gid"]);
+        assert!(!key_has_group_grant(Some(&ex_name), "g", "gid"));
+        assert!(!key_has_group_grant(Some(&ex_id), "g", "gid"));
+    }
+
+    /// #1688②：无 key（Tauri/内部调用）→ 不受限。
+    #[test]
+    fn key_has_group_grant_none_key_is_true() {
+        assert!(key_has_group_grant(None, "g", "gid"));
+    }
+}
+
+#[cfg(test)]
+mod oauth_resource_tests {
+    use super::*;
+    use axum::http::{HeaderMap, HeaderValue};
+
+    /// #1667 D2③：重复 query 参数计数（重复必拒，禁取末值）。
+    #[test]
+    fn count_query_param_counts_duplicates() {
+        assert_eq!(count_query_param("resource=a", "resource"), 1);
+        assert_eq!(count_query_param("resource=a&resource=b", "resource"), 2);
+        assert_eq!(count_query_param("resource=a&resource=a&resource=a", "resource"), 3);
+        assert_eq!(count_query_param("resource=a&state=s", "state"), 1);
+        assert_eq!(count_query_param("resource=a", "state"), 0);
+        assert_eq!(count_query_param("", "resource"), 0);
+        // 键名精确匹配：子串/前缀不算
+        assert_eq!(count_query_param("xresource=a&resource_id=b", "resource"), 0);
+    }
+
+    /// #1667 D2③：受众推导 —— Host 缺失/非法 → None（fail-closed 401）。
+    #[test]
+    fn derive_expected_resource_rejects_bad_host() {
+        let mut h = HeaderMap::new();
+        assert_eq!(derive_expected_resource(&h, "/mcp/a"), None, "Host 缺失必须 None");
+        h.insert(header::HOST, HeaderValue::from_static("127.0.0.1:23333"));
+        assert_eq!(
+            derive_expected_resource(&h, "/mcp/a"),
+            Some("http://127.0.0.1:23333/mcp/a".to_string())
+        );
+        let mut bad = HeaderMap::new();
+        bad.insert(header::HOST, HeaderValue::from_static(""));
+        assert_eq!(derive_expected_resource(&bad, "/mcp/a"), None, "空 Host");
+        let mut slash = HeaderMap::new();
+        slash.insert(header::HOST, HeaderValue::from_static("h/x"));
+        assert_eq!(derive_expected_resource(&slash, "/mcp/a"), None, "Host 含 '/'");
+        let mut hash = HeaderMap::new();
+        hash.insert(header::HOST, HeaderValue::from_static("h#x"));
+        assert_eq!(derive_expected_resource(&hash, "/mcp/a"), None, "Host 含 '#'");
     }
 }

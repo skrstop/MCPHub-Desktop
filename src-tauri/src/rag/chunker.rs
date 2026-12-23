@@ -107,6 +107,18 @@ trait ChunkStrategy {
     ) -> Vec<String>;
 }
 
+/// 分块策略注册表（策略模式，用户直接指令 2026-12-21）：`(id, i18n key)` 表。
+/// `auto` = 现行语义分派（按扩展名/抽取产物路由 text/markdown/code）；
+/// 后续模型分块等新策略在此加行 + 在 `build_strategy` 加分派臂即可接入。
+pub const CHUNK_STRATEGIES: &[(&str, &str)] = &[("auto", "rag.chunkStrategyAuto")];
+
+pub const DEFAULT_CHUNK_STRATEGY: &str = "auto";
+
+/// 注册表校验：未知 id 一律归一为 `auto`（读取/保存双侧同口径）。
+pub fn is_valid_chunk_strategy(id: &str) -> bool {
+    CHUNK_STRATEGIES.iter().any(|(known, _)| *known == id)
+}
+
 /// Plain-text splitter (unicode word/sentence/newline boundaries).
 struct TextChunkStrategy<'a> {
     splitter: TextSplitter<TokenChunkSizer<'a>>,
@@ -439,7 +451,7 @@ pub fn chunk_document<'a>(
     chunk_size: u32,
     chunk_overlap: u32,
 ) -> Vec<String> {
-    chunk_document_inner(doc_name, text, embedder, chunk_size, chunk_overlap, None)
+    chunk_document_inner(doc_name, text, embedder, chunk_size, chunk_overlap, "auto", None)
 }
 
 /// `chunk_document` with a chunking-phase progress callback
@@ -454,6 +466,7 @@ pub fn chunk_document_with_progress<'a>(
     embedder: &'a dyn Embedder,
     chunk_size: u32,
     chunk_overlap: u32,
+    strategy: &str,
     on_progress: &dyn Fn(u64, u64, u32),
 ) -> Vec<String> {
     chunk_document_inner(
@@ -462,6 +475,7 @@ pub fn chunk_document_with_progress<'a>(
         embedder,
         chunk_size,
         chunk_overlap,
+        strategy,
         Some(on_progress),
     )
 }
@@ -472,6 +486,7 @@ fn chunk_document_inner<'a>(
     embedder: &'a dyn Embedder,
     chunk_size: u32,
     chunk_overlap: u32,
+    strategy: &str,
     on_progress: Option<&dyn Fn(u64, u64, u32)>,
 ) -> Vec<String> {
     let text = text.trim();
@@ -480,18 +495,27 @@ fn chunk_document_inner<'a>(
     }
     let ext = doc_extension(doc_name);
 
-    let strategy = semantic_strategy(&ext, embedder, chunk_size, chunk_overlap, doc_name)
-        .unwrap_or_else(|| {
-            // Unknown extension or splitter init failure: plain text fallback
-            // (init failures are logged inside `semantic_strategy`).
-            match TextChunkStrategy::new(embedder, chunk_size, chunk_overlap) {
-                Ok(s) => Box::new(s) as Box<dyn ChunkStrategy + 'a>,
-                Err(e) => {
-                    log::error!("[RAG] text splitter init failed for '{}': {}", doc_name, e);
-                    Box::new(EmptyChunkStrategy) as Box<dyn ChunkStrategy + 'a>
+    // 策略分派（注册表驱动）：未知/未注册 id 归一为 auto（warn 一次便于发现
+    // 配置漂移）。新策略在 CHUNK_STRATEGIES 加行 + 此处加分派臂。
+    let strategy = if is_valid_chunk_strategy(strategy) { strategy } else {
+        log::warn!("[RAG] unknown chunk strategy '{strategy}', falling back to 'auto'");
+        DEFAULT_CHUNK_STRATEGY
+    };
+    let strategy = match strategy {
+        // 预留分派臂：后续 "model"（模型分块）等在此接入。
+        _ => semantic_strategy(&ext, embedder, chunk_size, chunk_overlap, doc_name)
+            .unwrap_or_else(|| {
+                // Unknown extension or splitter init failure: plain text fallback
+                // (init failures are logged inside `semantic_strategy`).
+                match TextChunkStrategy::new(embedder, chunk_size, chunk_overlap) {
+                    Ok(s) => Box::new(s) as Box<dyn ChunkStrategy + 'a>,
+                    Err(e) => {
+                        log::error!("[RAG] text splitter init failed for '{}': {}", doc_name, e);
+                        Box::new(EmptyChunkStrategy) as Box<dyn ChunkStrategy + 'a>
+                    }
                 }
-            }
-        });
+            }),
+    };
     // Large code files are partitioned at AST boundaries inside the strategy
     // (see CODE_PARTITION_BYTES), which bounds the splitter's super-linear
     // search cost per pass. Keep a traceability log for big code imports.
@@ -905,7 +929,7 @@ mod chunking_progress_tests {
         {
             let ticks = ticks.clone();
             let last = last.clone();
-            let chunks = chunk_document_with_progress("doc.md", &md, &embedder, 64, 8, &move |d, t, _n| {
+            let chunks = chunk_document_with_progress("doc.md", &md, &embedder, 64, 8, "auto", &move |d, t, _n| {
                 ticks.fetch_add(1, Ordering::SeqCst);
                 *last.lock().unwrap() = (d, t);
             });
@@ -925,7 +949,7 @@ mod chunking_progress_tests {
         let ticks = Arc::new(AtomicUsize::new(0));
         {
             let ticks = ticks.clone();
-            let chunks = chunk_document_with_progress("doc.txt", &txt, &embedder, 64, 8, &move |d, t, _n| {
+            let chunks = chunk_document_with_progress("doc.txt", &txt, &embedder, 64, 8, "auto", &move |d, t, _n| {
                 assert!(t > 0);
                 ticks.fetch_add(1, Ordering::SeqCst);
             });
@@ -941,7 +965,7 @@ mod chunking_progress_tests {
         let ticks = Arc::new(AtomicUsize::new(0));
         {
             let ticks = ticks.clone();
-            let chunks = chunk_document_with_progress("doc.rs", &code, &embedder, 64, 8, &move |_d, _t, _n| {
+            let chunks = chunk_document_with_progress("doc.rs", &code, &embedder, 64, 8, "auto", &move |_d, _t, _n| {
                 ticks.fetch_add(1, Ordering::SeqCst);
             });
             assert!(!chunks.is_empty());

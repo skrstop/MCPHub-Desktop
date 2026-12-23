@@ -50,3 +50,20 @@ describe('scopeForRequest', () => {
     expect(scopeForRequest('server:a:server:b')).toBe('server:a:server:b');
   });
 });
+
+describe('buildSmartSearchFilters (#1720 L1)', () => {
+  it('drops empties, trims, and dedupes (case-sensitive keep-first)', async () => {
+    const { buildSmartSearchFilters } = await import('./smartSearchScope');
+    expect(buildSmartSearchFilters([' sql ', '', 'SQL'], [' db ', 'db'])).toEqual({
+      tags: ['sql', 'SQL'],
+      servers: ['db'],
+    });
+  });
+
+  it('returns undefined when both filters are empty', async () => {
+    const { buildSmartSearchFilters } = await import('./smartSearchScope');
+    expect(buildSmartSearchFilters([], [])).toBeUndefined();
+    expect(buildSmartSearchFilters(undefined, undefined)).toBeUndefined();
+    expect(buildSmartSearchFilters(['', '  '], [])).toBeUndefined();
+  });
+});

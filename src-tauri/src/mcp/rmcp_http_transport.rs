@@ -42,6 +42,9 @@ struct BridgeClientHandler {
     elicitation: crate::mcp::elicitation::ElicitationSlot,
     /// Connection-lifetime URL-mode completion forwarder (survives the call).
     elicitation_notify: crate::mcp::elicitation::ElicitNotifySlot,
+    /// 上游 #1787：initialize 时向 upstream 广告 skills 扩展（仅
+    /// streamable-http + proxySkills !== false + auto 协商的共享连接）。
+    advertise_skills: bool,
 }
 
 impl BridgeClientHandler {
@@ -52,10 +55,12 @@ impl BridgeClientHandler {
     fn new(
         elicitation: crate::mcp::elicitation::ElicitationSlot,
         elicitation_notify: crate::mcp::elicitation::ElicitNotifySlot,
+        advertise_skills: bool,
     ) -> Self {
         Self {
             elicitation,
             elicitation_notify,
+            advertise_skills,
         }
     }
 }
@@ -74,6 +79,15 @@ impl rmcp::ClientHandler for BridgeClientHandler {
         // them to the bridge, so end clients keep their widgets.
         let mut extensions = rmcp::model::ExtensionCapabilities::new();
         crate::mcp::mcp_apps::insert_ui_extension(&mut extensions);
+        // 上游 #1787：代理 Skills 的共享连接向 upstream 广告 skills 扩展，
+        // upstream 服务器据此在 tools/call 之外提供 skills 协议面。
+        if self.advertise_skills {
+            extensions.insert(
+                crate::mcp::upstream_skills::SKILLS_EXTENSION_ID.to_string(),
+                serde_json::from_value(json!({}))
+                    .expect("static object is a valid JsonObject"),
+            );
+        }
         info.capabilities.extensions = Some(extensions);
         let mut experimental = rmcp::model::ExperimentalCapabilities::new();
         crate::mcp::mcp_apps::insert_ui_experimental(&mut experimental);
@@ -176,9 +190,164 @@ pub struct RmcpHttpTransport {
     /// Upstream-advertised TTL from the most recent list_tools fetch
     /// (only positive single-page TTLs recorded — origin #1277 freshness).
     last_list_ttl: std::sync::Mutex<Option<u64>>,
+    /// 上游 #1787：向 upstream 广告 skills 扩展（streamable-http +
+    /// proxySkills !== false + auto 协商时为 true）。
+    advertise_skills: bool,
+}
+
+/// 回退决策（状态化返回，禁布尔旗标）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FallbackDecision {
+    RetryLegacy,
+    Fail,
+}
+
+/// 只重试一次的常量（禁多次重试）。语义文档常量（实现为显式单次重试）；
+/// 真要循环时删掉该属性并改 `for _ in 0..MAX_LEGACY_FALLBACK_ATTEMPTS`。
+#[allow(dead_code)]
+const MAX_LEGACY_FALLBACK_ATTEMPTS: u8 = 1;
+
+/// 失败分类（规则表 = match 臂；加错误类别 = 加一行）。
+/// 401/403 无法从错误链直接读状态码 —— 统一用 rmcp 暴露的
+/// `ClientInitializeError::auth_challenge()`（WWW-Authenticate 头）判定。
+/// 变体集按 rmcp 3.14.0 核实（3.13 caret 实际解析版本）；新增变体落 `_` 臂 fail-closed。
+fn classify_connect_failure(err: &rmcp::service::ClientInitializeError) -> FallbackDecision {
+    use rmcp::service::ClientInitializeError as E;
+    // 401/403：鉴权问题换握手无益 → 直接失败。
+    if err.auth_challenge().is_some() {
+        return FallbackDecision::Fail;
+    }
+    match err {
+        // transport 级错误 / 中途断开：无响应可归因 → 换全新 transport 试 legacy。
+        E::TransportError { .. } | E::ConnectionClosed(_) => FallbackDecision::RetryLegacy,
+        // 服务端已证明现代面存在 / 版本谈不拢 / 两条路都试过了 / 被取消 → fail-closed。
+        E::JsonRpcError(_)
+        | E::NoCompatibleProtocolVersion { .. }
+        | E::LegacyFallbackFailed { .. }
+        | E::Cancelled => FallbackDecision::Fail,
+        // ExpectedInitResponse / ExpectedInitResult / ResponseDecode /
+        // ConflictInitResponseId / UncorrelatedErrorResponse /
+        // NoPreferredProtocolVersion / ResponseTooLarge / 未来新增变体 → fail-closed。
+        _ => FallbackDecision::Fail,
+    }
 }
 
 impl RmcpHttpTransport {
+    /// 用**全新** transport + 全新 handler 跑一次握手；返回原始 ClientInitializeError
+    /// （不记日志、不转 anyhow，由调用方决定是否回退）。
+    /// 不变量：每次 connect/回退都必须新建 transport——discover 探测会消费旧实例。
+    /// 只读 self（url/headers/槽位），用 &self 避免与后处理的 `self.service = Some(..)` 借用冲突。
+    async fn attempt_connect(
+        &self,
+        lifecycle: ClientLifecycleMode,
+    ) -> Result<
+        RunningService<RoleClient, BridgeClientHandler>,
+        rmcp::service::ClientInitializeError,
+    > {
+        // Split user headers: Authorization → auth_header, rest → custom_headers.
+        let mut auth_header = None;
+        let mut custom_headers = HashMap::new();
+        for (k, v) in &self.headers {
+            // rmcp rejects these reserved headers PER-REQUEST via
+            // validate_custom_header (ReservedHeaderConflict) — a
+            // user-configured one turns connect/every request into a fatal
+            // error loop feeding mark_conn_loss. mcp-protocol-version is
+            // reserved but allowed through by rmcp itself. (Rounds 11-12.)
+            if k.eq_ignore_ascii_case("mcp-session-id")
+                || k.eq_ignore_ascii_case("accept")
+                || k.eq_ignore_ascii_case("last-event-id")
+            {
+                log::warn!(
+                    "[{}] ignoring user-configured reserved header '{}' (managed by the MCP client)",
+                    self.server_name,
+                    k
+                );
+                continue;
+            }
+            if k.eq_ignore_ascii_case("authorization") {
+                // rmcp applies auth_header via reqwest bearer_auth(), which
+                // unconditionally prepends "Bearer " — a value that already
+                // carries a scheme (OAuth-resolved "******", "Basic ...")
+                // would go out as "****** x" (round 11 review). Pass
+                // scheme-carrying values through custom_headers verbatim
+                // (applied after bearer_auth, so it wins); bare tokens take
+                // the auth_header path.
+                let lower = v.to_ascii_lowercase();
+                let has_scheme = ["bearer ", "basic ", "digest "]
+                    .iter()
+                    .any(|p| lower.starts_with(p));
+                if has_scheme {
+                    match (
+                        http::HeaderName::try_from("authorization"),
+                        http::HeaderValue::from_str(v),
+                    ) {
+                        (Ok(name), Ok(value)) => {
+                            custom_headers.insert(name, value);
+                        }
+                        // A silently dropped Authorization goes out
+                        // unauthenticated and only surfaces as an upstream
+                        // 401 — warn like the generic invalid-header branch
+                        // (round 12 review).
+                        _ => log::warn!(
+                            "[{}] dropping invalid Authorization header value",
+                            self.server_name
+                        ),
+                    }
+                } else {
+                    auth_header = Some(v.clone());
+                }
+            } else if let (Ok(name), Ok(value)) = (
+                http::HeaderName::try_from(k.as_str()),
+                http::HeaderValue::from_str(v),
+            ) {
+                custom_headers.insert(name, value);
+            } else {
+                log::warn!(
+                    "[{}] skipping invalid custom header '{}'",
+                    self.server_name,
+                    k
+                );
+            }
+        }
+
+        let mut config = StreamableHttpClientTransportConfig::with_uri(self.url.as_str());
+        // Modern (2026) servers never assign a session to discover; legacy
+        // servers assign one at initialize — both work with stateless allowed.
+        config.allow_stateless = true;
+        config.auth_header = auth_header;
+        config.custom_headers = custom_headers;
+        let transport = rmcp::transport::streamable_http_client::StreamableHttpClientTransport::from_config(config);
+
+        rmcp::service::serve_client_with_lifecycle(
+            BridgeClientHandler::new(
+                self.elicitation_slot.clone(),
+                self.elicitation_notify_slot.clone(),
+                self.advertise_skills,
+            ),
+            transport,
+            lifecycle,
+        )
+        .await
+    }
+
+    /// 连接终败的唯一出口（首轮失败→回退→再失败也只走这里一次）：
+    /// 沿用既有 app_logger 落库格式与 anyhow 包装。
+    fn log_connect_failure(
+        &self,
+        e: &rmcp::service::ClientInitializeError,
+        connect_start: std::time::Instant,
+    ) -> anyhow::Error {
+        let msg = format!(
+            "[{}] MCP connect failed after {:.1}s: {}",
+            self.server_name,
+            connect_start.elapsed().as_secs_f64(),
+            e
+        );
+        log::error!("{}", msg);
+        app_logger::log_to_db("error", &msg);
+        anyhow!(msg)
+    }
+
     pub fn new(
         server_name: impl Into<String>,
         url: impl Into<String>,
@@ -208,7 +377,16 @@ impl RmcpHttpTransport {
             server_version: None,
             protocol_version: None,
             last_list_ttl: std::sync::Mutex::new(None),
+            advertise_skills: false,
         }
+    }
+
+    /// 上游 #1787：streamable-http + proxySkills !== false + auto 协商时，
+    /// 客户端 initialize 向 upstream 广告 skills 扩展（上游
+    /// createUpstreamMcpClient capabilities.extensions 语义）。
+    pub fn with_skills_advertisement(mut self, advertise: bool) -> Self {
+        self.advertise_skills = advertise;
+        self
     }
 
     /// Poll a task handle to a terminal state via `tasks/get` (mirrors the
@@ -325,80 +503,6 @@ impl McpTransport for RmcpHttpTransport {
         log::info!("{}", conn_msg);
         app_logger::log_to_db("info", &conn_msg);
 
-        // Split user headers: Authorization → auth_header, rest → custom_headers.
-        let mut auth_header = None;
-        let mut custom_headers = HashMap::new();
-        for (k, v) in &self.headers {
-            // rmcp rejects these reserved headers PER-REQUEST via
-            // validate_custom_header (ReservedHeaderConflict) — a
-            // user-configured one turns connect/every request into a fatal
-            // error loop feeding mark_conn_loss. mcp-protocol-version is
-            // reserved but allowed through by rmcp itself. (Rounds 11-12.)
-            if k.eq_ignore_ascii_case("mcp-session-id")
-                || k.eq_ignore_ascii_case("accept")
-                || k.eq_ignore_ascii_case("last-event-id")
-            {
-                log::warn!(
-                    "[{}] ignoring user-configured reserved header '{}' (managed by the MCP client)",
-                    self.server_name,
-                    k
-                );
-                continue;
-            }
-            if k.eq_ignore_ascii_case("authorization") {
-                // rmcp applies auth_header via reqwest bearer_auth(), which
-                // unconditionally prepends "Bearer " — a value that already
-                // carries a scheme (OAuth-resolved "Bearer x", "Basic ...")
-                // would go out as "Bearer Bearer x" (round 11 review). Pass
-                // scheme-carrying values through custom_headers verbatim
-                // (applied after bearer_auth, so it wins); bare tokens take
-                // the auth_header path.
-                let lower = v.to_ascii_lowercase();
-                let has_scheme = ["bearer ", "basic ", "digest "]
-                    .iter()
-                    .any(|p| lower.starts_with(p));
-                if has_scheme {
-                    match (
-                        http::HeaderName::try_from("authorization"),
-                        http::HeaderValue::from_str(v),
-                    ) {
-                        (Ok(name), Ok(value)) => {
-                            custom_headers.insert(name, value);
-                        }
-                        // A silently dropped Authorization goes out
-                        // unauthenticated and only surfaces as an upstream
-                        // 401 — warn like the generic invalid-header branch
-                        // (round 12 review).
-                        _ => log::warn!(
-                            "[{}] dropping invalid Authorization header value",
-                            self.server_name
-                        ),
-                    }
-                } else {
-                    auth_header = Some(v.clone());
-                }
-            } else if let (Ok(name), Ok(value)) = (
-                http::HeaderName::try_from(k.as_str()),
-                http::HeaderValue::from_str(v),
-            ) {
-                custom_headers.insert(name, value);
-            } else {
-                log::warn!(
-                    "[{}] skipping invalid custom header '{}'",
-                    self.server_name,
-                    k
-                );
-            }
-        }
-
-        let mut config = StreamableHttpClientTransportConfig::with_uri(self.url.as_str());
-        // Modern (2026) servers never assign a session to discover; legacy
-        // servers assign one at initialize — both work with stateless allowed.
-        config.allow_stateless = true;
-        config.auth_header = auth_header;
-        config.custom_headers = custom_headers;
-        let transport = rmcp::transport::streamable_http_client::StreamableHttpClientTransport::from_config(config);
-
         // Lifecycle selection (origin #1382): `protocolNegotiation: 'legacy'`
         // skips the modern probe and goes straight to the legacy initialize
         // handshake; the default (auto) probes `server/discover` (2026 modern)
@@ -416,27 +520,30 @@ impl McpTransport for RmcpHttpTransport {
                 legacy_version: Some(ProtocolVersion::V_2025_03_26),
             }
         };
-        let service = rmcp::service::serve_client_with_lifecycle(
-            BridgeClientHandler::new(
-                self.elicitation_slot.clone(),
-                self.elicitation_notify_slot.clone(),
-            ),
-            transport,
-            lifecycle,
-        )
-        .await
-        .map_err(|e| {
-            let elapsed = connect_start.elapsed();
-            let msg = format!(
-                "[{}] MCP connect failed after {:.1}s: {}",
-                self.server_name,
-                elapsed.as_secs_f64(),
-                e
-            );
-            log::error!("{}", msg);
-            app_logger::log_to_db("error", &msg);
-            anyhow!(msg)
-        })?;
+
+        // 三臂：成功 / 可回退（换全新 transport 再试一次 legacy）/ 终败。
+        // 整个 match 只产生一次终败日志与一个 anyhow 错误——首轮失败→回退→再失败
+        // 仍算**一次** connect 失败（mark_conn_loss 由调用方按单个 Err 计数，本函数
+        // 从不调 mark_conn_loss，也不加任何连接锁）。
+        let service = match self.attempt_connect(lifecycle).await {
+            Ok(service) => service,
+            Err(first)
+                if !self.legacy_only
+                    && classify_connect_failure(&first) == FallbackDecision::RetryLegacy =>
+            {
+                log::info!(
+                    "[{}] auto probe failed ({}); retrying legacy handshake with a fresh transport",
+                    self.server_name,
+                    first
+                );
+                // MAX_LEGACY_FALLBACK_ATTEMPTS = 1：只重试一次，不循环。
+                match self.attempt_connect(ClientLifecycleMode::Initialize).await {
+                    Ok(service) => service,
+                    Err(e) => return Err(self.log_connect_failure(&e, connect_start)),
+                }
+            }
+            Err(e) => return Err(self.log_connect_failure(&e, connect_start)),
+        };
 
         // Detect modern (discover) vs legacy (initialize) from peer info.
         // `is_some()` is always true in rmcp 3.4.1 (both lifecycles set peer
@@ -694,8 +801,69 @@ impl McpTransport for RmcpHttpTransport {
         Some(self.elicitation_slot.clone())
     }
 
+    /// 上游 #1787：自定义方法请求（skills/list 等）经 rmcp CustomRequest 通道。
+    async fn custom_request(&self, method: &str, params: Value) -> Result<Value> {
+        let service = self
+            .service
+            .as_ref()
+            .ok_or_else(|| anyhow!("[{}] not connected", self.server_name))?;
+        let request = rmcp::model::ClientRequest::CustomRequest(
+            rmcp::model::CustomRequest::new(method, Some(params)),
+        );
+        let result = service
+            .peer()
+            .send_request(request)
+            .await
+            .map_err(|e| anyhow!("{} failed: {}", method, e))?;
+        match result {
+            rmcp::model::ServerResult::CustomResult(custom) => Ok(custom.0),
+            other => serde_json::to_value(other).map_err(|e| anyhow!(e.to_string())),
+        }
+    }
+
+    fn server_capability_extensions(&self) -> Option<Value> {
+        let service = self.service.as_ref()?;
+        let caps = &service.peer_info()?.capabilities;
+        caps.extensions
+            .as_ref()
+            .map(|ext| serde_json::to_value(ext).unwrap_or(Value::Null))
+    }
+
+    fn upstream_supports_resources(&self) -> bool {
+        self.service
+            .as_ref()
+            .and_then(|s| s.peer_info())
+            .map(|info| info.capabilities.resources.is_some())
+            .unwrap_or(false)
+    }
+
+    fn upstream_modern(&self) -> bool {
+        self.modern
+    }
+
     fn elicitation_notify_slot(&self) -> Option<crate::mcp::elicitation::ElicitNotifySlot> {
         Some(self.elicitation_notify_slot.clone())
+    }
+    /// #1669 (D7): drive the input_required fulfillment loop on top of the
+    /// existing call/poll pipeline (isolated legacy-downstream calls only).
+    async fn call_tool_with_input_fulfillment(
+        &self,
+        name: &str,
+        arguments: Value,
+        relay: crate::mcp::elicitation::ElicitationRelay,
+    ) -> Result<ToolCallResult> {
+        // 与既有 call_tool_with_meta（:621-622）逐字同款构造
+        let mut params = rmcp::model::CallToolRequestParams::new(name.to_string());
+        params.arguments = Some(arguments.as_object().cloned().unwrap_or_default());
+        let host = HttpFulfillmentHost { transport: self };
+        crate::mcp::input_fulfillment::drive_call_with_input_fulfillment(
+            &host,
+            params,
+            &relay,
+            &crate::mcp::input_fulfillment::FulfillmentLimits::default(),
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))
     }
 }
 
@@ -782,6 +950,88 @@ impl RmcpHttpTransport {
                     self.server_name
                 ),
             );
+        }
+    }
+}
+
+/// #1669：把 input_fulfillment 的三个钩子接到既有调用/轮询上（不含任何轮询实现）。
+struct HttpFulfillmentHost<'a> {
+    transport: &'a RmcpHttpTransport,
+}
+
+#[async_trait::async_trait]
+impl crate::mcp::input_fulfillment::FulfillmentHost for HttpFulfillmentHost<'_> {
+    async fn call_with_existing_pipeline(
+        &self,
+        params: rmcp::model::CallToolRequestParams,
+    ) -> Result<ToolCallResult, String> {
+        let service = self
+            .transport
+            .service
+            .as_ref()
+            .ok_or_else(|| format!("[{}] not connected", self.transport.server_name))?;
+        let response = service
+            .peer()
+            .call_tool_once(params)
+            .await
+            .map_err(|e| {
+                self.transport.mark_conn_loss(&e);
+                e.to_string()
+            })?;
+        // 既有映射（含 Task → poll_task_to_terminal、InputRequired → raw_meta 上抛）
+        self.transport.map_call_response_once(response).await.map_err(|e| e.to_string())
+    }
+
+    async fn poll_existing_task(
+        &self,
+        task_id: &str,
+        poll_interval_ms: u64,
+    ) -> Result<ToolCallResult, String> {
+        self.transport
+            .poll_task_to_terminal(task_id.to_string(), poll_interval_ms)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn update_task(
+        &self,
+        params: rmcp::model::UpdateTaskParams,
+    ) -> Result<(), rmcp::ServiceError> {
+        let service = self
+            .transport
+            .service
+            .as_ref()
+            .ok_or(rmcp::ServiceError::TransportClosed)?;
+        service.peer().update_task(params).await
+    }
+}
+
+#[cfg(test)]
+mod legacy_fallback_tests {
+    use super::*;
+    use rmcp::service::ClientInitializeError as E;
+
+    #[test]
+    fn classify_connect_failure_table() {
+        let json_rpc = E::JsonRpcError(rmcp::model::ErrorData::new(
+            rmcp::model::ErrorCode::INVALID_REQUEST,
+            "method not found",
+            None,
+        ));
+        let no_version = E::NoCompatibleProtocolVersion {
+            client_supported: vec![rmcp::model::ProtocolVersion::V_2025_03_26],
+            server_supported: vec![rmcp::model::ProtocolVersion::V_2026_07_28],
+        };
+        let cases: [(E, FallbackDecision); 4] = [
+            (E::ConnectionClosed("closed".to_string()), FallbackDecision::RetryLegacy),
+            (json_rpc, FallbackDecision::Fail),
+            (no_version, FallbackDecision::Fail),
+            (E::Cancelled, FallbackDecision::Fail),
+        ];
+        for (err, expected) in cases {
+            // 可构造变体上没有 401/403 源链 → auth_challenge() 恒为 None，不误走鉴权分支
+            assert!(err.auth_challenge().is_none(), "{err:?}");
+            assert_eq!(classify_connect_failure(&err), expected, "{err:?}");
         }
     }
 }

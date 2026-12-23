@@ -84,6 +84,20 @@ impl SmartToolStore {
     /// this O(server rows).
     pub async fn replace_server(&self, server_name: &str, rows: &[SmartRow<'_>]) -> Result<()> {
         self.delete_server_rows(server_name).await?;
+        self.add_rows(rows).await
+    }
+
+    /// 上游 #1753 partial re-embedding：按 content_id 覆写行（先删后插）。
+    /// 只触碰给定行，绝不清空共享工具索引。
+    pub async fn upsert_rows(&self, rows: &[SmartRow<'_>]) -> Result<()> {
+        for r in rows {
+            let filter = format!("content_id = '{}'", esc(r.content_id));
+            self.delete_where(&filter).await?;
+        }
+        self.add_rows(rows).await
+    }
+
+    async fn add_rows(&self, rows: &[SmartRow<'_>]) -> Result<()> {
         if rows.is_empty() {
             return Ok(());
         }

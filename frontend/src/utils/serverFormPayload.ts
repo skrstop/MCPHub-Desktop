@@ -198,6 +198,65 @@ const buildOpenApiConfig = (formData: ServerFormData): NonNullable<ServerConfig[
   return openapi;
 };
 
+const buildGraphQLConfig = (formData: ServerFormData): NonNullable<ServerConfig['graphql']> => {
+  const graphql: NonNullable<ServerConfig['graphql']> = {
+    passthroughHeaders: parseCommaSeparatedList(formData.graphql?.passthroughHeaders),
+  };
+  if (formData.graphql?.schemaInputMode === 'path') {
+    graphql.schemaPath = formData.graphql.schemaPath?.trim() || '';
+  } else {
+    graphql.schema = formData.graphql?.schema || '';
+  }
+  const root = formData.graphql?.root?.trim();
+  if (root) graphql.root = root; // 操作读文件时也需要 root（校验②兜住）
+  const operations = (formData.graphql?.operations ?? []).map((operation) => ({
+    ...(operation.inputMode === 'path'
+      ? { path: operation.path?.trim() || undefined }
+      : { document: operation.document?.trim() || undefined }), // document|path 恰好其一
+    description: operation.description?.trim() || undefined,
+  }));
+  if (operations.length > 0) graphql.operations = operations;
+
+  const securityType = formData.graphql?.securityType;
+  if (securityType && securityType !== 'none') {
+    const oauth2TokenUrl = formData.graphql?.oauth2TokenUrl?.trim();
+    const oauth2ClientId = formData.graphql?.oauth2ClientId?.trim();
+    const oauth2ClientSecret = formData.graphql?.oauth2ClientSecret?.trim();
+    const oauth2Token = formData.graphql?.oauth2Token?.trim();
+    graphql.security = {
+      type: securityType,
+      ...(securityType === 'apiKey' && {
+        apiKey: {
+          name: formData.graphql?.apiKeyName || '',
+          in: formData.graphql?.apiKeyIn || 'header',
+          value: formData.graphql?.apiKeyValue || '',
+        },
+      }),
+      ...(securityType === 'http' && {
+        http: {
+          scheme: formData.graphql?.httpScheme || 'bearer',
+          credentials: formData.graphql?.httpCredentials || '',
+        },
+      }),
+      ...(securityType === 'oauth2' && {
+        oauth2: {
+          ...(oauth2TokenUrl && { tokenUrl: oauth2TokenUrl }),
+          ...(oauth2ClientId && { clientId: oauth2ClientId }),
+          ...(oauth2ClientSecret && { clientSecret: oauth2ClientSecret }),
+          ...(oauth2Token && { token: oauth2Token }),
+        },
+      }),
+      ...(securityType === 'openIdConnect' && {
+        openIdConnect: {
+          url: formData.graphql?.openIdConnectUrl || '',
+          token: formData.graphql?.openIdConnectToken || '',
+        },
+      }),
+    };
+  }
+  return graphql;
+};
+
 export const buildServerPayload = ({
   formData,
   serverType,
@@ -229,13 +288,18 @@ export const buildServerPayload = ({
     options,
   };
 
-  if (serverType === 'openapi') {
+  if (serverType === 'graphql') {
+    config.url = formData.graphql?.endpoint?.trim() || '';
+    config.headers = headers;
+    config.graphql = buildGraphQLConfig(formData);
+  } else if (serverType === 'openapi') {
     config.headers = headers;
     config.openapi = buildOpenApiConfig(formData);
   } else if (serverType === 'sse' || serverType === 'streamable-http') {
     const keepAliveEnabled = formData.keepAlive?.enabled === true;
 
     // #1382: protocol negotiation only applies to streamable-http; sse stays legacy.
+    config.proxySkills = serverType === 'streamable-http' ? formData.proxySkills : undefined;
     config.protocolNegotiation =
       serverType === 'streamable-http' ? formData.protocolNegotiation : undefined;
     config.url = formData.url.trim();
@@ -261,11 +325,15 @@ export const buildServerPayload = ({
     config.startOnDemand = formData.startOnDemand === true ? true : undefined;
     config.idleTimeoutMs = formData.startOnDemand === true ? (formData.idleTimeoutMs ?? 300000) : undefined;
   }
-  // 上游 credentialTemplate：槽位声明原样 round-trip（空数组 → undefined，
-  // 避免存量 NULL 被写成 '[]'）。
+  // 上游 credentialTemplate：槽位声明 round-trip（空数组 → undefined，
+  // 避免存量 NULL 被写成 '[]'）。#1767：仅 headers 槽且 prefix 非空才携带
+  // prefix；空串/非 headers 槽一律剥除。
   config.credentialTemplate =
     formData.credentialTemplate && formData.credentialTemplate.length > 0
-      ? formData.credentialTemplate
+      ? formData.credentialTemplate.map(({ prefix, ...slot }) => ({
+          ...slot,
+          ...(slot.target === 'headers' && prefix ? { prefix } : {}),
+        }))
       : undefined;
   // Round-trip the stored proxychains config (no in-form editor) so an edit
   // of any other field does not drop it and force an avoidable reload.

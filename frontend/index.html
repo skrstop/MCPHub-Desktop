@@ -104,12 +104,22 @@
         zh: '正在加载中…',
         en: 'Loading…',
         fr: 'Chargement…',
-        tr: 'Yükleniyor…'
+        tr: 'Yükleniyor…',
+        es: 'Cargando…',
+        vi: 'Đang tải…',
+        ru: 'Загрузка…',
+        uk: 'Завантаження…',
+        ar: 'جارٍ التحميل…'
       };
       var key = 'en';
       if (lang.startsWith('zh')) key = 'zh';
       else if (lang.startsWith('fr')) key = 'fr';
       else if (lang.startsWith('tr')) key = 'tr';
+      else if (lang.startsWith('es')) key = 'es';
+      else if (lang.startsWith('vi')) key = 'vi';
+      else if (lang.startsWith('ru')) key = 'ru';
+      else if (lang.startsWith('uk')) key = 'uk';
+      else if (lang.startsWith('ar')) key = 'ar';
       document.getElementById('splash-label').textContent = texts[key] || texts.en;
     })();
   </script>

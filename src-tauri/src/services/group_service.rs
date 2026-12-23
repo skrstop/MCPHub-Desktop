@@ -68,10 +68,11 @@ fn row_to_group(r: &sqlx::sqlite::SqliteRow) -> Result<Group> {
             .try_get::<Option<String>, _>("skills_delivery")
             .ok()
             .flatten(),
+        plugin_name: r.try_get::<Option<String>, _>("plugin_name").ok().flatten(),
     })
 }
 
-const SELECT_COLS: &str = "id, name, description, instructions, servers, created_at, owner, visibility, shared_with_users, shared_with_user_groups, skills_delivery";
+const SELECT_COLS: &str = "id, name, description, instructions, servers, created_at, owner, visibility, shared_with_users, shared_with_user_groups, skills_delivery, plugin_name";
 
 pub async fn list_all() -> Result<Vec<Group>> {
     let rows = sqlx::query(sqlx::AssertSqlSafe(&*format!(
@@ -192,14 +193,55 @@ pub async fn search_paged(search_key: &str, page: u32, page_size: u32) -> Result
     })
 }
 
-pub async fn find_by_name_or_id(name_or_id: &str) -> Result<Option<Group>> {    let row = sqlx::query(sqlx::AssertSqlSafe(&*format!(
-        "SELECT {SELECT_COLS} FROM groups WHERE name = ? OR id = ?"
-    )))
-    .bind(name_or_id)
-    .bind(name_or_id)
-    .fetch_optional(db::pool())
-    .await?;
+/// Origin routeGroup.ts parity: group names share the MCP route namespace
+/// with group UUIDs — a UUID-form string must resolve by id first so
+/// authorization and dispatch always land on the same group.
+pub fn is_group_route_id(value: &str) -> bool {
+    let b = value.as_bytes();
+    b.len() == 36
+        && b[8] == b'-'
+        && b[13] == b'-'
+        && b[18] == b'-'
+        && b[23] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 8 || i == 13 || i == 18 || i == 23 || c.is_ascii_hexdigit())
+}
 
+/// Origin groupService.conflictsWithRoute parity: reject group names that
+/// collide with the route namespace (UUID-form or an existing server name).
+async fn conflicts_with_route(name: &str) -> bool {
+    if is_group_route_id(name) {
+        return true;
+    }
+    crate::services::server_service::list_all()
+        .await
+        .map(|servers| servers.iter().any(|s| s.name == name))
+        .unwrap_or(false)
+}
+
+pub async fn find_by_name_or_id(name_or_id: &str) -> Result<Option<Group>> {
+    // Origin findRouteGroup parity (#1931-era security merge): UUID-form
+    // input resolves by id FIRST (falling back to name), so a group whose
+    // *name* equals another group's id can never shadow the id lookup and
+    // split authorization from dispatch. Non-UUID input is name-only.
+    if is_group_route_id(name_or_id) {
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT {SELECT_COLS} FROM groups WHERE id = ?"
+        )))
+        .bind(name_or_id)
+        .fetch_optional(db::pool())
+        .await?;
+        if let Some(r) = row {
+            return Ok(Some(row_to_group(&r)?));
+        }
+    }
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {SELECT_COLS} FROM groups WHERE name = ?"
+    )))
+        .bind(name_or_id)
+        .fetch_optional(db::pool())
+        .await?;
     match row {
         None => Ok(None),
         Some(r) => Ok(Some(row_to_group(&r)?)),
@@ -362,6 +404,7 @@ pub async fn create(payload: &GroupPayload) -> Result<Group> {
     .bind(&swu)
     .bind(&swg)
     .bind(skills_delivery.as_deref())
+    .bind(payload.plugin_name.as_deref())
     .execute(&mut *tx)
     .await
     .map_err(|e| {
@@ -419,7 +462,7 @@ pub async fn update(id: &str, payload: &GroupPayload) -> Result<Group> {
         .await?
         .and_then(|r| r.try_get("name").ok());
     let result = sqlx::query(
-        "UPDATE groups SET name=?, description=?, instructions=?, servers=?, owner=?, visibility=?, shared_with_users=?, shared_with_user_groups=?, skills_delivery=? WHERE id=?",
+        "UPDATE groups SET name=?, description=?, instructions=?, servers=?, owner=?, visibility=?, shared_with_users=?, shared_with_user_groups=?, skills_delivery=?, plugin_name=? WHERE id=?",
     )
     .bind(&name)
     .bind(&payload.description)
@@ -430,6 +473,7 @@ pub async fn update(id: &str, payload: &GroupPayload) -> Result<Group> {
     .bind(&swu)
     .bind(&swg)
     .bind(skills_delivery.as_deref())
+    .bind(payload.plugin_name.as_deref())
     .bind(id)
     .execute(&mut *tx)
     .await
@@ -670,7 +714,105 @@ mod tests {
             shared_with_users: None,
             shared_with_user_groups: None,
             skills_delivery: None,
+            plugin_name: None,
         }
+    }
+
+    /// T17.2 (origin routeGroup.ts parity): UUID-form input resolves by id
+    /// first — a group whose *name* equals another group's id must not
+    /// shadow the id lookup.
+    #[tokio::test]
+    async fn find_by_name_or_id_prefers_id_for_uuid_form() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let real_id = uuid::Uuid::new_v4().to_string();
+        let decoy_name = format!("decoy-{suffix}");
+        // Group A: id = real_id, name = normal.
+        let a = payload(&format!("grp-a-{suffix}"), None);
+        let a = create(&a).await.unwrap();
+        // Re-key A to the chosen UUID (create() generates its own id).
+        sqlx::query("UPDATE groups SET id = ? WHERE id = ?")
+            .bind(&real_id)
+            .bind(&a.id)
+            .execute(db::pool())
+            .await
+            .unwrap();
+        let a_id = real_id.clone();
+        // Group B: name = real_id (the other group's id) — the collision case.
+        let mut b = payload(&real_id, None);
+        b.name = real_id.clone();
+        let b = create(&b).await.unwrap();
+        let _ = decoy_name;
+        // UUID-form lookup must return group A (by id), not group B (by name).
+        let got = find_by_name_or_id(&real_id).await.unwrap().unwrap();
+        assert_eq!(got.id, a_id);
+        assert_ne!(got.id, b.id);
+        // Non-UUID lookup still resolves by name.
+        let by_name = find_by_name_or_id(&a.name).await.unwrap().unwrap();
+        assert_eq!(by_name.id, a_id);
+        // Cleanup
+        let _ = sqlx::query("DELETE FROM groups WHERE id IN (?, ?)")
+            .bind(&a_id)
+            .bind(&b.id)
+            .execute(db::pool())
+            .await;
+    }
+
+    /// T17.2 (origin conflictsWithRoute parity): group names colliding with
+    /// a server name or UUID-form are rejected at create and rename.
+    #[tokio::test]
+    async fn group_name_route_namespace_conflicts_rejected() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        // ① UUID-form name rejected at create.
+        let uuid_name = uuid::Uuid::new_v4().to_string();
+        let err = add_group_service(payload(&uuid_name, None), &admin_principal_test())
+            .await
+            .unwrap_err();
+        assert!(err.contains("route namespace"), "{err}");
+        // ② Server-name collision rejected at create.
+        let srv = format!("srv-collide-{suffix}");
+        crate::services::server_service::add_server_service(
+            serde_json::from_value(json!({
+                "name": srv, "type": "stdio", "command": "echo", "args": []
+            }))
+            .unwrap(),
+            &admin_principal_test(),
+        )
+        .await
+        .unwrap();
+        let err = add_group_service(payload(&srv, None), &admin_principal_test())
+            .await
+            .unwrap_err();
+        assert!(err.contains("route namespace"), "{err}");
+        // ③ Rename into collision rejected; benign rename passes.
+        let g = add_group_service(payload(&format!("grp-ok-{suffix}"), None), &admin_principal_test())
+            .await
+            .unwrap();
+        let mut ren = payload(&srv, None);
+        ren.name = srv.clone();
+        let err = update_group_service(&g.id, ren, &admin_principal_test())
+            .await
+            .unwrap_err();
+        assert!(err.contains("route namespace"), "{err}");
+        let mut ok = payload(&format!("grp-ok2-{suffix}"), None);
+        ok.name = format!("grp-ok2-{suffix}");
+        update_group_service(&g.id, ok, &admin_principal_test())
+            .await
+            .unwrap();
+        // Cleanup
+        let _ = sqlx::query("DELETE FROM groups WHERE id = ?")
+            .bind(&g.id)
+            .execute(db::pool())
+            .await;
+        let _ = sqlx::query("DELETE FROM servers WHERE name = ?")
+            .bind(&srv)
+            .execute(db::pool())
+            .await;
+    }
+
+    fn admin_principal_test() -> DataPrincipal {
+        DataPrincipal::admin()
     }
 
     /// #1340 parity: instructions must round-trip through create/update,
@@ -804,5 +946,177 @@ mod tests {
         assert_eq!(hit.skills_delivery.as_deref(), Some("both"));
 
         delete(&created.id).await.unwrap();
+    }
+}
+
+// ---- T5.2 共享服务层（Tauri 命令与 admin MCP 工具同源）----
+
+use crate::services::data_scope::DataPrincipal;
+
+async fn ensure_can_edit_group(principal: &DataPrincipal, id: &str) -> Result<(), String> {
+    if let Some(prev) = find_by_name_or_id(id).await.map_err(|e| e.to_string())? {
+        if !crate::services::data_scope::can_edit_group(principal, &prev) {
+            return Err(crate::services::data_scope::edit_denial_message(
+                crate::services::data_scope::group_visible(principal, &prev),
+                "Group not found",
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub async fn add_group_service(
+    mut payload: GroupPayload,
+    principal: &DataPrincipal,
+) -> Result<Group, String> {
+    crate::commands::groups::validate_group_name(&payload.name)?;
+    // Origin #1931-era security merge: group names share the route namespace
+    // with server names and group UUIDs — reject collisions at create.
+    if conflicts_with_route(&payload.name).await {
+        return Err("group name conflicts with a server name or group id (route namespace)".to_string());
+    }
+    // 归属注入：owner=创建者；普通用户强制本人
+    if principal.is_admin {
+        if payload.owner.is_none() {
+            payload.owner = Some(principal.username.clone());
+        }
+    } else {
+        payload.owner = Some(principal.username.clone());
+    }
+    // Origin parity: member visibility + duplicate-exposed-name validation.
+    payload.servers = merge_servers_for_principal(&payload.servers, &[], principal)
+        .await
+        .map_err(|e| e.to_string())?;
+    create(&payload).await.map_err(|e| e.to_string())
+}
+
+pub async fn update_group_service(
+    id: &str,
+    mut payload: GroupPayload,
+    principal: &DataPrincipal,
+) -> Result<Group, String> {
+    crate::commands::groups::validate_group_name(&payload.name)?;
+    // 归属守卫：仅 owner 或 admin 可改；归属一律保留（ownership steal 防护）。
+    if let Some(prev) = find_by_name_or_id(id).await.map_err(|e| e.to_string())? {
+        // Origin #1931-era security merge: reject renames into the route
+        // namespace (only when the name actually changes, matching upstream).
+        if payload.name != prev.name && conflicts_with_route(&payload.name).await {
+            return Err("group name conflicts with a server name or group id (route namespace)".to_string());
+        }
+        if !crate::services::data_scope::can_edit_group(principal, &prev) {
+            return Err(crate::services::data_scope::edit_denial_message(
+                crate::services::data_scope::group_visible(principal, &prev),
+                "Group not found",
+            ));
+        }
+        payload.owner = prev.owner.clone();
+        // Preserve members the acting (non-admin) owner cannot see.
+        payload.servers = merge_servers_for_principal(&payload.servers, &prev.servers, principal)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    update(id, &payload).await.map_err(|e| e.to_string())
+}
+
+pub async fn delete_group_service(id: &str, principal: &DataPrincipal) -> Result<(), String> {
+    ensure_can_edit_group(principal, id).await?;
+    // id 可为名字或 id（admin 面按名引用）：先归一到真实 id 再删。
+    let real_id = find_by_name_or_id(id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Group not found".to_string())?
+        .id;
+    delete(&real_id).await.map_err(|e| e.to_string())
+}
+
+/// 成员服务器加入组（每工具全选；照上游 add_server_to_group 语义）。
+pub async fn add_server_to_group_service(
+    group_ref: &str,
+    server: &str,
+    principal: &DataPrincipal,
+) -> Result<(), String> {
+    let group = find_by_name_or_id(group_ref)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Group '{}' not found", group_ref))?;
+    ensure_can_edit_group(principal, &group.id).await?;
+    let mut payload = group_to_payload(&group);
+    if payload.servers.iter().any(|s| server_entry_name(s) == Some(server)) {
+        return Ok(());
+    }
+    payload.servers.push(serde_json::Value::String(server.to_string()));
+    update(&group.id, &payload).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 成员服务器移出组（照上游 remove_server_from_group 语义）。
+pub async fn remove_server_from_group_service(
+    group_ref: &str,
+    server: &str,
+    principal: &DataPrincipal,
+) -> Result<(), String> {
+    let group = find_by_name_or_id(group_ref)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Group '{}' not found", group_ref))?;
+    ensure_can_edit_group(principal, &group.id).await?;
+    let mut payload = group_to_payload(&group);
+    payload.servers.retain(|s| server_entry_name(s) != Some(server));
+    update(&group.id, &payload).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// 组内成员服务器工具选择：'all' 或工具名数组（照上游 set_group_server_tools）。
+pub async fn set_group_server_tools_service(
+    group_ref: &str,
+    server: &str,
+    tools: &serde_json::Value,
+    principal: &DataPrincipal,
+) -> Result<(), String> {
+    let group = find_by_name_or_id(group_ref)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Group '{}' not found", group_ref))?;
+    ensure_can_edit_group(principal, &group.id).await?;
+    let mut payload = group_to_payload(&group);
+    let selection = if tools == &serde_json::Value::String("all".to_string()) {
+        serde_json::Value::String("all".to_string())
+    } else {
+        serde_json::json!({ "name": server, "tools": tools })
+    };
+    if let Some(entry) = payload
+        .servers
+        .iter_mut()
+        .find(|s| server_entry_name(s) == Some(server))
+    {
+        *entry = selection;
+    } else {
+        payload.servers.push(selection);
+    }
+    update(&group.id, &payload).await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn server_entry_name(entry: &serde_json::Value) -> Option<&str> {
+    match entry {
+        serde_json::Value::String(s) => Some(s.as_str()),
+        serde_json::Value::Object(map) => map.get("name").and_then(|v| v.as_str()),
+        _ => None,
+    }
+}
+
+/// Group → GroupPayload（成员/共享面原样保留，供成员级变更复用 update 通道）。
+fn group_to_payload(group: &Group) -> GroupPayload {
+    GroupPayload {
+        name: group.name.clone(),
+        description: group.description.clone(),
+        instructions: group.instructions.clone(),
+        servers: group.servers.clone(),
+        owner: group.owner.clone(),
+        visibility: Some(group.visibility.clone()),
+        shared_with_users: group.shared_with_users.clone(),
+        shared_with_user_groups: group.shared_with_user_groups.clone(),
+        skills_delivery: group.skills_delivery.clone(),
+        plugin_name: group.plugin_name.clone(),
     }
 }

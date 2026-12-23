@@ -15,7 +15,11 @@ vi.mock('@/services/groupService', () => ({
 }));
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (k: string, f?: string) => f ?? k }),
+  // 第二参为插值对象（如 { count }）时返回键名，避免对象被当 React child
+  useTranslation: () => ({
+    t: (k: string, f?: unknown) =>
+      f !== undefined && typeof f === 'object' ? k : (f as string) ?? k,
+  }),
 }));
 
 vi.mock('@/contexts/ToastContext', () => ({
@@ -24,6 +28,12 @@ vi.mock('@/contexts/ToastContext', () => ({
 
 vi.mock('@/hooks/useSettingsData', () => ({
   useSettingsData: () => ({ installConfig: {}, nameSeparator: '-', routingConfig: {} }),
+}));
+
+// #1670：canManageGroup 门控需要可控的 auth.user
+const authState = { user: { username: 'alice', isAdmin: false } as unknown };
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => ({ auth: authState }),
 }));
 
 import GroupCard, { GroupToolsDialog } from './GroupCard';
@@ -77,5 +87,53 @@ describe('GroupCard 查看工具（#5）', () => {
     render(<GroupCard group={group} servers={[server]} />);
     // skillsDelivery=tools → 技能徽标出现
     expect(screen.getByText(/skills.title/)).toBeTruthy();
+  });
+});
+
+describe('GroupCard #1670 canManageGroup gating', () => {
+  const baseProps: any = {
+    servers: [server],
+    cost: undefined,
+    skills: [],
+    prompts: [],
+    resources: [],
+  };
+
+  it('hides edit/delete/configure-tools for a non-owner non-admin', () => {
+    (authState as { user: unknown }).user = { username: 'mallory', isAdmin: false };
+    render(
+      <GroupCard group={group} onEdit={vi.fn()} onDelete={vi.fn()} {...baseProps} />,
+    );
+    expect(screen.queryByTitle('groups.edit')).toBeNull();
+    expect(screen.queryByTitle('groups.delete')).toBeNull();
+    expect(screen.queryByText('groups.configureTools')).toBeNull();
+  });
+
+  it('renders them for the owner', () => {
+    (authState as { user: unknown }).user = { username: 'alice', isAdmin: false };
+    render(
+      <GroupCard group={{ ...(group as object), owner: 'alice' } as never} onEdit={vi.fn()} onDelete={vi.fn()} {...baseProps} />,
+    );
+    expect(screen.getByTitle('groups.edit')).toBeTruthy();
+    expect(screen.getByTitle('groups.delete')).toBeTruthy();
+    expect(screen.getByText('groups.configureTools')).toBeTruthy();
+  });
+
+  it('renders them for an admin', () => {
+    (authState as { user: unknown }).user = { username: 'root', isAdmin: true };
+    render(<GroupCard group={group} onEdit={vi.fn()} onDelete={vi.fn()} {...baseProps} />);
+    expect(screen.getByTitle('groups.edit')).toBeTruthy();
+    expect(screen.getByTitle('groups.delete')).toBeTruthy();
+    expect(screen.getByText('groups.configureTools')).toBeTruthy();
+  });
+
+  it('renders nothing for a non-admin when owner is empty', () => {
+    (authState as { user: unknown }).user = { username: 'bob', isAdmin: false };
+    render(
+      <GroupCard group={{ ...(group as object), owner: '' } as never} onEdit={vi.fn()} onDelete={vi.fn()} {...baseProps} />,
+    );
+    expect(screen.queryByTitle('groups.edit')).toBeNull();
+    expect(screen.queryByTitle('groups.delete')).toBeNull();
+    expect(screen.queryByText('groups.configureTools')).toBeNull();
   });
 });

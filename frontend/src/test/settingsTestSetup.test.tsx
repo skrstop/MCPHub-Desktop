@@ -78,7 +78,6 @@ describe('settingsTestSetup helpers', () => {
     await settingsMocks.updateSystemConfig();
     await settingsMocks.updateRoutingConfig();
     await settingsMocks.updateInstallConfig();
-    await settingsMocks.updateMCPRouterConfig();
     await settingsMocks.updateToolResultCompressionConfig();
     await settingsMocks.updateToolResultCompressionConfigBatch();
     await settingsMocks.updateOAuthServerConfig();

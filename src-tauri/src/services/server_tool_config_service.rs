@@ -6,7 +6,7 @@ use sqlx::Row;
 use std::collections::HashMap;
 use uuid::Uuid;
 
-const SELECT_COLS: &str = "id, server_name, item_type, item_name, enabled, description, pinned, hidden_params, disable_result_compression, created_at, updated_at";
+const SELECT_COLS: &str = "id, server_name, item_type, item_name, enabled, description, pinned, hidden_params, disable_result_compression, tags, created_at, updated_at";
 
 fn row_to_config(r: &sqlx::sqlite::SqliteRow) -> ServerToolConfig {
     ServerToolConfig {
@@ -27,6 +27,17 @@ fn row_to_config(r: &sqlx::sqlite::SqliteRow) -> ServerToolConfig {
             .ok()
             .flatten()
             .map(|v| v != 0),
+        tags: r
+            .try_get::<Option<String>, _>("tags")
+            .ok()
+            .flatten()
+            .and_then(|s| match serde_json::from_str::<Vec<String>>(&s) {
+                Ok(v) => Some(v),
+                Err(e) => {
+                    log::warn!("[server_tool_config] bad tags JSON for {}/{}/{}: {e}", r.try_get::<String, _>("server_name").unwrap_or_default(), r.try_get::<String, _>("item_type").unwrap_or_default(), r.try_get::<String, _>("item_name").unwrap_or_default());
+                    None
+                }
+            }),
         created_at: r.try_get("created_at").unwrap_or_default(),
         updated_at: r.try_get("updated_at").unwrap_or_default(),
     }
@@ -192,6 +203,67 @@ pub async fn update_description(
         crate::services::subscription_hub::notify_tools_list_changed().await;
     }
     Ok(())
+}
+
+/// 读某工具的工具级标签（无配置行 → None）。
+pub async fn tool_tags(
+    server_name: &str,
+    item_type: &str,
+    item_name: &str,
+) -> Result<Option<Vec<String>>> {
+    Ok(get_config(server_name, item_type, item_name)
+        .await?
+        .and_then(|c| c.tags))
+}
+
+/// 写工具级标签：normalize_tag_list 后落库；空列表 = 置 NULL（无标签）。
+/// 对齐既有 `update_description` 模式：upsert 后 notify + Ok(())，不返回行。
+pub async fn update_tags(
+    server_name: &str,
+    item_type: &str,
+    item_name: &str,
+    tags: &[String],
+) -> Result<()> {
+    let normalized = crate::models::server_tool_config::normalize_tag_list(tags)
+        .map_err(anyhow::Error::msg)?;
+    let value: Option<String> = normalized.map(|v| serde_json::to_string(&v).unwrap_or_default());
+    sqlx::query(
+        "INSERT INTO server_tool_config (id, server_name, item_type, item_name, enabled, tags)
+         VALUES (?, ?, ?, ?, 1, ?)
+         ON CONFLICT(server_name, item_type, item_name)
+         DO UPDATE SET tags=excluded.tags, updated_at=datetime('now')",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(server_name)
+    .bind(item_type)
+    .bind(item_name)
+    .bind(value)
+    .execute(db::pool())
+    .await?;
+    crate::services::subscription_hub::notify_tools_list_changed().await;
+    Ok(())
+}
+
+/// 一台服务器全部工具的标签映射（tool_name -> tags），供索引层批量取数。
+pub async fn tool_tags_for_server(
+    server_name: &str,
+) -> Result<HashMap<String, Vec<String>>> {
+    let rows = sqlx::query(
+        "SELECT item_name, tags FROM server_tool_config
+         WHERE server_name = ? AND item_type = 'tool' AND tags IS NOT NULL",
+    )
+    .bind(server_name)
+    .fetch_all(db::pool())
+    .await?;
+    let mut out = HashMap::new();
+    for r in rows {
+        let name: String = r.try_get("item_name")?;
+        let raw: String = r.try_get("tags")?;
+        if let Ok(v) = serde_json::from_str::<Vec<String>>(&raw) {
+            out.insert(name, v);
+        }
+    }
+    Ok(out)
 }
 
 /// Reset description to NULL (remove override).
@@ -659,5 +731,24 @@ mod tests {
             .execute(db::pool())
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn update_tags_round_trip_and_clear() {
+        crate::db::ensure_test_pool().await;
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let srv = format!("stc_srv_{tag}");
+        update_tags(&srv, "tool", "t1", &["a".to_string(), "B".to_string()])
+            .await
+            .unwrap();
+        let tags = tool_tags(&srv, "tool", "t1").await.unwrap();
+        assert_eq!(tags, Some(vec!["a".to_string(), "B".to_string()]));
+        // 空列表 = 清除（置 NULL）
+        update_tags(&srv, "tool", "t1", &[]).await.unwrap();
+        let tags = tool_tags(&srv, "tool", "t1").await.unwrap();
+        assert_eq!(tags, None);
+        // 无配置行 → None
+        let tags = tool_tags(&srv, "tool", "ghost").await.unwrap();
+        assert_eq!(tags, None);
     }
 }

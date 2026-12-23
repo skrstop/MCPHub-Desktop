@@ -408,3 +408,30 @@ describe('BearerKeyRow 补充分支（翻译缺失回退）', () => {
     onSave.mockImplementation(async () => {});
   });
 });
+
+describe('BearerKeyRow #1704 name validation', () => {
+  it('shows the required hint and disables save for a blank name', () => {
+    renderRow(makeKey());
+    openEditor();
+    const nameInput = screen.getByDisplayValue('Key 1') as HTMLInputElement;
+    fireEvent.change(nameInput, { target: { value: '   ' } });
+    expect(screen.getByText('settings.bearerKeyNameRequired')).toBeTruthy();
+    const saveBtn = screen.getAllByRole('button', { name: 'common.save' })[0] as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(true);
+  });
+
+  it('shows the invalid hint for control characters or >64 chars', () => {
+    renderRow(makeKey());
+    openEditor();
+    const nameInput = screen.getByDisplayValue('Key 1') as HTMLInputElement;
+    fireEvent.change(nameInput, { target: { value: 'a\u0007b' } });
+    expect(screen.getByText('settings.bearerKeyNameInvalid')).toBeTruthy();
+    fireEvent.change(nameInput, { target: { value: 'x'.repeat(65) } });
+    expect(screen.getByText('settings.bearerKeyNameInvalid')).toBeTruthy();
+    // 合法名字无红字且保存可用
+    fireEvent.change(nameInput, { target: { value: 'ok-name' } });
+    expect(screen.queryByText('settings.bearerKeyNameInvalid')).toBeNull();
+    const saveBtn = screen.getAllByRole('button', { name: 'common.save' })[0] as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(false);
+  });
+});

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router';
 import { ChevronsUpDown, Info, LogOut, Settings, User } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useUpdateCheck } from '@/contexts/UpdateCheckContext';
@@ -176,7 +176,7 @@ const UserProfileMenu: React.FC<UserProfileMenuProps> = ({ collapsed, onNavigate
           aria-label={t('nav.account')}
           onKeyDown={handleMenuKeyDown}
           className={[
-            'absolute bottom-full left-0 mb-1.5 z-50 rounded-lg border border-[var(--hub-line)]',
+            'absolute bottom-full start-0 mb-1.5 z-50 rounded-lg border border-[var(--hub-line)]',
             'bg-[var(--hub-surface)] p-1 shadow-lg',
             collapsed ? 'w-[220px]' : 'w-full min-w-[216px]',
           ].join(' ')}
@@ -201,7 +201,7 @@ const UserProfileMenu: React.FC<UserProfileMenuProps> = ({ collapsed, onNavigate
             <span className="truncate">{t('about.title')}</span>
             {showUpdateBadge && (
               <span
-                className="ml-auto block h-2 w-2 shrink-0 rounded-full"
+                className="ms-auto block h-2 w-2 shrink-0 rounded-full"
                 style={{ background: 'var(--hub-err)' }}
               />
             )}

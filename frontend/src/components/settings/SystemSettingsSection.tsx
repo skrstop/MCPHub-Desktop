@@ -9,6 +9,7 @@ import { useSettingsDraft } from '@/hooks/useSettingsDraft';
 import { PermissionChecker } from '@/components/PermissionChecker';
 import { PERMISSIONS } from '@/constants/permissions';
 import { SectionTitle } from '@/components/settings/SearchHighlight';
+import BrandingAssetsControl from '@/components/settings/BrandingAssetsControl';
 
 interface SystemSettingsSectionProps {
   loading: boolean;
@@ -167,6 +168,9 @@ const SystemSettingsSection: React.FC<SystemSettingsSectionProps> = ({
                 onCheckedChange={(checked) => onUpdateStoreToolPayload(checked)}
               />
             </div>
+
+            {/* 上游 #1840：品牌自定义 logo/favicon */}
+            <BrandingAssetsControl />
           </div>
         )}
       </div>

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useToast } from '@/contexts/ToastContext';
 import { useRagData } from '@/hooks/useRagData';
 import { Switch } from '@/components/ui/ToggleGroup';
+import { Select } from '@/components/ui/Select';
 import { MultiSelect } from '@/components/ui/MultiSelect';
 import ReindexDialog from '@/components/ReindexDialog';
 import SmartRoutingIndexPanel from '@/components/SmartRoutingIndexPanel';
@@ -113,6 +114,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
     codeModeCpuTimeoutMs: string;
     codeModeMemoryLimitMb: string;
     codeModeMaxToolCalls: string;
+    codeModeMaxSearchCalls: string;
     // Unified-save toggles (round 39): previously immediate-write, which made
     // the save button a partial lie — now drafted and committed together.
     progressiveDisclosure: boolean;
@@ -148,7 +150,8 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
     codeModeTimeoutMs: '30000',
     codeModeCpuTimeoutMs: '5000',
     codeModeMemoryLimitMb: '32',
-    codeModeMaxToolCalls: '20',
+    codeModeMaxToolCalls: '50',
+    codeModeMaxSearchCalls: '10',
     progressiveDisclosure: false,
     serverDescriptionMode: 'names',
   });
@@ -270,7 +273,11 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
         codeModeMaxToolCalls:
           smartRoutingConfig.codeMode?.maxToolCalls != null
             ? String(smartRoutingConfig.codeMode.maxToolCalls)
-            : '20',
+            : '50',
+        codeModeMaxSearchCalls:
+          smartRoutingConfig.codeMode?.maxSearchCalls != null
+            ? String(smartRoutingConfig.codeMode.maxSearchCalls)
+            : '10',
         progressiveDisclosure: smartRoutingConfig.progressiveDisclosure,
         serverDescriptionMode: smartRoutingConfig.serverDescriptionMode || 'names',
       });
@@ -324,6 +331,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
       | 'codeModeCpuTimeoutMs'
       | 'codeModeMemoryLimitMb'
       | 'codeModeMaxToolCalls'
+      | 'codeModeMaxSearchCalls'
       | 'progressiveDisclosure'
       | 'serverDescriptionMode'
       | 'embeddingDimensionsApiPassthrough',
@@ -784,7 +792,8 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
         timeoutMs: parseInt(tempSmartRoutingConfig.codeModeTimeoutMs, 10) || 30000,
         cpuTimeoutMs: parseInt(tempSmartRoutingConfig.codeModeCpuTimeoutMs, 10) || 5000,
         memoryLimitMb: parseInt(tempSmartRoutingConfig.codeModeMemoryLimitMb, 10) || 32,
-        maxToolCalls: parseInt(tempSmartRoutingConfig.codeModeMaxToolCalls, 10) || 20,
+        maxToolCalls: parseInt(tempSmartRoutingConfig.codeModeMaxToolCalls, 10) || 50,
+        maxSearchCalls: parseInt(tempSmartRoutingConfig.codeModeMaxSearchCalls, 10) || 10,
       };
       const changed =
         next.enabled !== (cur?.enabled ?? false) ||
@@ -792,7 +801,8 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
         next.timeoutMs !== (cur?.timeoutMs ?? 30000) ||
         next.cpuTimeoutMs !== (cur?.cpuTimeoutMs ?? 5000) ||
         next.memoryLimitMb !== (cur?.memoryLimitMb ?? 32) ||
-        next.maxToolCalls !== (cur?.maxToolCalls ?? 20);
+        next.maxToolCalls !== (cur?.maxToolCalls ?? 50) ||
+        next.maxSearchCalls !== (cur?.maxSearchCalls ?? 10);
       if (changed) {
         updates.codeMode = next;
       }
@@ -1092,6 +1102,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                   </div>
                   <div className="flex items-center gap-3">
                     <input
+                      autoComplete="off"
                       type="text"
                       value={tempSmartRoutingConfig.dbUrl}
                       onChange={(e) => handleSmartRoutingConfigChange('dbUrl', e.target.value)}
@@ -1116,20 +1127,21 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                   </h3>
                 </div>
                 <div className="flex items-center gap-3">
-                  <select
-                    className="flex-1 mt-1 block w-full py-2 px-3 border border-gray-300 bg-white dark:bg-[var(--hub-item)] rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-select"
+                  <Select
+                    className="w-full"
                     value={tempSmartRoutingConfig.embeddingProvider}
-                    onChange={(e) =>
+                    onChange={(nextValue) =>
                       handleSmartRoutingConfigChange(
                         'embeddingProvider',
-                        e.target.value as 'openai' | 'azure_openai',
+                        nextValue as 'openai' | 'azure_openai',
                       )
                     }
                     disabled={loading}
-                  >
-                    <option value="openai">OpenAI (or compatible)</option>
-                    <option value="azure_openai">Azure OpenAI</option>
-                  </select>
+                    options={[
+                      { value: 'openai', label: 'OpenAI (or compatible)' },
+                      { value: 'azure_openai', label: 'Azure OpenAI' },
+                    ]}
+                  />
                 </div>
               </div>
 
@@ -1146,35 +1158,44 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                       </p>
                     </div>
                     <div className="flex items-center gap-3">
-                      <select
+                      <Select
+                        className="w-full"
                         value={tempSmartRoutingConfig.embeddingProviderPreset}
-                        onChange={(e) =>
+                        onChange={(nextValue) =>
                           handleEmbeddingProviderPresetChange(
-                            e.target.value as EmbeddingProviderPresetId,
+                            nextValue as EmbeddingProviderPresetId,
                           )
                         }
-                        className="flex-1 mt-1 block w-full py-2 px-3 border border-gray-300 bg-white dark:bg-[var(--hub-item)] rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-select"
                         disabled={loading}
-                      >
-                        <option value="openai">
-                          {t('settings.embeddingProviderPresetOpenai') || 'OpenAI'}
-                        </option>
-                        <option value="openrouter">
-                          {t('settings.embeddingProviderPresetOpenrouter') || 'OpenRouter'}
-                        </option>
-                        <option value="siliconflow">
-                          {t('settings.embeddingProviderPresetSiliconflow') ||
-                            'SiliconFlow · free tier'}
-                        </option>
-                        <option value="gemini">
-                          {t('settings.embeddingProviderPresetGemini') ||
-                            'Google Gemini · free tier'}
-                        </option>
-                        <option value="custom">
-                          {t('settings.embeddingProviderPresetCustom') ||
-                            'Other / OpenAI-compatible'}
-                        </option>
-                      </select>
+                        options={[
+                          {
+                            value: 'openai',
+                            label: t('settings.embeddingProviderPresetOpenai') || 'OpenAI',
+                          },
+                          {
+                            value: 'openrouter',
+                            label: t('settings.embeddingProviderPresetOpenrouter') || 'OpenRouter',
+                          },
+                          {
+                            value: 'siliconflow',
+                            label:
+                              t('settings.embeddingProviderPresetSiliconflow') ||
+                              'SiliconFlow · free tier',
+                          },
+                          {
+                            value: 'gemini',
+                            label:
+                              t('settings.embeddingProviderPresetGemini') ||
+                              'Google Gemini · free tier',
+                          },
+                          {
+                            value: 'custom',
+                            label:
+                              t('settings.embeddingProviderPresetCustom') ||
+                              'Other / OpenAI-compatible',
+                          },
+                        ]}
+                      />
                     </div>
                   </div>
 
@@ -1187,6 +1208,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                     </div>
                     <div className="flex items-center gap-3">
                       <input
+                        autoComplete="new-password"
                         type="password"
                         value={tempSmartRoutingConfig.llmProviderApiKey}
                         onChange={(e) =>
@@ -1209,6 +1231,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                     </div>
                     <div className="flex items-center gap-3">
                       <input
+                        autoComplete="off"
                         type="text"
                         value={tempSmartRoutingConfig.llmProviderBaseUrl}
                         onChange={(e) =>
@@ -1232,6 +1255,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                     </div>
                     <div className="flex items-center gap-3">
                       <input
+                        autoComplete="off"
                         type="text"
                         value={tempSmartRoutingConfig.embeddingModel}
                         onChange={(e) =>
@@ -1257,6 +1281,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                     </div>
                     <div className="flex items-center gap-3">
                       <input
+                        autoComplete="off"
                         type="text"
                         value={tempSmartRoutingConfig.azureOpenaiEndpoint}
                         onChange={(e) =>
@@ -1282,6 +1307,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                     </div>
                     <div className="flex items-center gap-3">
                       <input
+                        autoComplete="new-password"
                         type="password"
                         value={tempSmartRoutingConfig.azureOpenaiApiKey}
                         onChange={(e) =>
@@ -1304,6 +1330,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                     </div>
                     <div className="flex items-center gap-3">
                       <input
+                        autoComplete="off"
                         type="text"
                         value={tempSmartRoutingConfig.azureOpenaiApiVersion}
                         onChange={(e) =>
@@ -1328,6 +1355,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                     </div>
                     <div className="flex items-center gap-3">
                       <input
+                        autoComplete="off"
                         type="text"
                         value={tempSmartRoutingConfig.azureOpenaiEmbeddingDeployment}
                         onChange={(e) =>
@@ -1359,6 +1387,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                     </div>
                     <div className="flex items-center gap-3">
                       <input
+                        autoComplete="off"
                         type="text"
                         value={tempSmartRoutingConfig.azureOpenaiEmbeddingModel}
                         onChange={(e) =>
@@ -1395,6 +1424,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                 </div>
                 <div className="flex items-center gap-3">
                   <input
+                    autoComplete="off"
                     type="number"
                     min="1"
                     step="1"
@@ -1443,6 +1473,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                 </div>
                 <div className="flex items-center gap-3">
                   <input
+                    autoComplete="off"
                     type="number"
                     min="0"
                     step="1000"
@@ -1485,23 +1516,25 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
-                  <select
+                  <Select
+                    className="w-full"
                     value={tempSmartRoutingConfig.embeddingEncodingFormat}
-                    onChange={(e) =>
+                    onChange={(nextValue) =>
                       handleSmartRoutingConfigChange(
                         'embeddingEncodingFormat',
-                        e.target.value as 'auto' | 'base64' | 'float',
+                        nextValue as 'auto' | 'base64' | 'float',
                       )
                     }
-                    className="flex-1 mt-1 block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-select"
                     disabled={loading}
-                  >
-                    <option value="auto">
-                      {t('settings.embeddingEncodingFormatAuto') || 'Auto'}
-                    </option>
-                    <option value="base64">Base64</option>
-                    <option value="float">Float</option>
-                  </select>
+                    options={[
+                      {
+                        value: 'auto',
+                        label: t('settings.embeddingEncodingFormatAuto') || 'Auto',
+                      },
+                      { value: 'base64', label: 'Base64' },
+                      { value: 'float', label: 'Float' },
+                    ]}
+                  />
                 </div>
               </div>
               )}
@@ -1518,6 +1551,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                 </div>
                 <div className="flex items-center gap-3">
                   <input
+                    autoComplete="off"
                     type="number"
                     min="1"
                     value={tempSmartRoutingConfig.embeddingMaxTokens}
@@ -1565,6 +1599,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                   {t('settings.embeddingQueryPrefix')}
                 </label>
                 <input
+                  autoComplete="off"
                   id="embeddingQueryPrefix"
                   type="text"
                   value={tempSmartRoutingConfig.embeddingQueryPrefix}
@@ -1583,6 +1618,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                   {t('settings.embeddingDocumentPrefix')}
                 </label>
                 <input
+                  autoComplete="off"
                   id="embeddingDocumentPrefix"
                   type="text"
                   value={tempSmartRoutingConfig.embeddingDocumentPrefix}
@@ -1611,6 +1647,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                     {t('settings.similarityThreshold')}
                   </label>
                   <input
+                    autoComplete="off"
                     id="similarityThreshold"
                     type="number"
                     min="0"
@@ -1629,6 +1666,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                     {t('settings.fullSchemaTopN')}
                   </label>
                   <input
+                    autoComplete="off"
                     id="fullSchemaTopN"
                     type="number"
                     min="0"
@@ -1827,6 +1865,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                             {t('settings.codeModeTimeoutMs')}
                           </label>
                           <input
+                            autoComplete="off"
                             id="codeModeTimeoutMs"
                             type="number"
                             min="500"
@@ -1844,6 +1883,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                             {t('settings.codeModeCpuTimeoutMs')}
                           </label>
                           <input
+                            autoComplete="off"
                             id="codeModeCpuTimeoutMs"
                             type="number"
                             min="100"
@@ -1861,6 +1901,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                             {t('settings.codeModeMemoryLimitMb')}
                           </label>
                           <input
+                            autoComplete="off"
                             id="codeModeMemoryLimitMb"
                             type="number"
                             min="4"
@@ -1878,6 +1919,7 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                             {t('settings.codeModeMaxToolCalls')}
                           </label>
                           <input
+                            autoComplete="off"
                             id="codeModeMaxToolCalls"
                             type="number"
                             min="1"
@@ -1885,6 +1927,24 @@ const SmartRoutingSection: React.FC<SmartRoutingSectionProps> = ({
                             value={tempSmartRoutingConfig.codeModeMaxToolCalls}
                             onChange={(e) =>
                               handleSmartRoutingConfigChange('codeModeMaxToolCalls', e.target.value)
+                            }
+                            className="mt-1 block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
+                            disabled={loading}
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="codeModeMaxSearchCalls" className="block text-xs text-gray-600">
+                            {t('settings.codeModeMaxSearchCalls')}
+                          </label>
+                          <input
+                            autoComplete="off"
+                            id="codeModeMaxSearchCalls"
+                            type="number"
+                            min="1"
+                            max="100"
+                            value={tempSmartRoutingConfig.codeModeMaxSearchCalls}
+                            onChange={(e) =>
+                              handleSmartRoutingConfigChange('codeModeMaxSearchCalls', e.target.value)
                             }
                             className="mt-1 block w-full py-2 px-3 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm form-input"
                             disabled={loading}

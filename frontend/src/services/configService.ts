@@ -39,6 +39,8 @@ export interface SystemConfig {
     minTokens?: number;
     maxOutputTokens?: number;
     strategy?: 'auto' | 'json' | 'log' | 'search' | 'diff' | 'text';
+    binaryPayloadMaxTokens?: number;
+    excludedServers?: string[];
   };
   nameSeparator?: string;
 }
@@ -70,6 +72,7 @@ export const getPublicConfig = async (): Promise<{
   multiUser?: boolean;
   permissions?: any;
   dashboardName?: string;
+  branding?: { logo?: { sha256: string; mimeType: string } | null; favicon?: { sha256: string; mimeType: string } | null };
 }> => {
   try {
     const data = await apiGet<PublicConfigResponse>('/public-config');
@@ -79,6 +82,7 @@ export const getPublicConfig = async (): Promise<{
         multiUser: data.data?.multiUser === true,
         permissions: data.data?.permissions || {},
         dashboardName: data.data?.dashboardName,
+        branding: (data.data as any)?.branding,
       };
     }
     return { skipAuth: true, multiUser: false }; // Default to skipAuth for desktop

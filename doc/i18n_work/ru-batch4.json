@@ -1,0 +1,802 @@
+[
+  {
+    "key": "settings.mvReindexDone",
+    "en": "Vector index rebuilt"
+  },
+  {
+    "key": "settings.srLocalModeTitle",
+    "en": "Embedding Model (Local)"
+  },
+  {
+    "key": "settings.srLocalModeIndexHint",
+    "en": "Local mode requires no manual index rebuild; switching models completes automatically as prompted."
+  },
+  {
+    "key": "settings.serverDescriptionMode",
+    "en": "Tool Description Mode"
+  },
+  {
+    "key": "settings.serverDescriptionModeDescription",
+    "en": "Verbosity of server/tool descriptions in the Smart Routing meta-tool catalog."
+  },
+  {
+    "key": "settings.codeMode",
+    "en": "Code Mode (Beta)"
+  },
+  {
+    "key": "settings.codeModeReadOnlyVariant",
+    "en": "Expose read-only variant (smart_code_execute_read)"
+  },
+  {
+    "key": "settings.codeModeLimitsHint",
+    "en": "Scripts run in a QuickJS sandbox with no network, filesystem, or timer access. Every inner tool call re-uses the full authorization stack. Other limits use safe defaults."
+  },
+  {
+    "key": "settings.serverDescriptionModeNames",
+    "en": "Names only (saves context) — lists server names, e.g. \"playwright, codegraph\""
+  },
+  {
+    "key": "settings.serverDescriptionModeFull",
+    "en": "Full descriptions — lists each server with its description, e.g. \"- playwright: Browser automation…\""
+  },
+  {
+    "key": "settings.srSearchSection",
+    "en": "Retrieval Settings"
+  },
+  {
+    "key": "settings.srVectorWeight",
+    "en": "Similarity weight"
+  },
+  {
+    "key": "settings.srKeywordWeight",
+    "en": "Keyword weight"
+  },
+  {
+    "key": "settings.srMaxResults",
+    "en": "Max results"
+  },
+  {
+    "key": "settings.srScoreThreshold",
+    "en": "Score threshold"
+  },
+  {
+    "key": "settings.smartRoutingWorkflowDescriptionLocal",
+    "en": "The prompt is embedded by the local GGUF model, relevant tools are retrieved from LanceDB (hybrid search), only relevant tools are exposed."
+  },
+  {
+    "key": "settings.dataCleanup.title",
+    "en": "Data Cleanup"
+  },
+  {
+    "key": "settings.dataCleanup.lastCleanup",
+    "en": "Last cleanup: {{time}}"
+  },
+  {
+    "key": "settings.dataCleanup.description",
+    "en": "Configure automatic cleanup of app logs, activity logs, decision-support history and RAG doc history (runs in the background at the interval below). Changes take effect on the next cleanup run."
+  },
+  {
+    "key": "settings.dataCleanup.appLogRetentionDays",
+    "en": "App log retention (days)"
+  },
+  {
+    "key": "settings.dataCleanup.appLogRetentionDaysDescription",
+    "en": "App logs (database and on-disk files) older than this are cleaned up automatically."
+  },
+  {
+    "key": "settings.dataCleanup.activityLogRetentionDays",
+    "en": "Activity log retention (days)"
+  },
+  {
+    "key": "settings.dataCleanup.activityLogRetentionDaysDescription",
+    "en": "Activity logs (tool-call records) older than this are cleaned up automatically."
+  },
+  {
+    "key": "settings.dataCleanup.decisionHistoryRetentionDays",
+    "en": "Decision history retention (days)"
+  },
+  {
+    "key": "settings.dataCleanup.decisionHistoryRetentionDaysDescription",
+    "en": "Decision-support request history older than this is cleaned up automatically."
+  },
+  {
+    "key": "settings.dataCleanup.ragHistoryRetention",
+    "en": "RAG doc history versions to keep"
+  },
+  {
+    "key": "settings.dataCleanup.ragHistoryRetentionDescription",
+    "en": "Historical versions kept per doc (shared with the RAG settings page; takes effect on the doc's next update)."
+  },
+  {
+    "key": "settings.dataCleanup.cleanupIntervalHours",
+    "en": "Cleanup task interval"
+  },
+  {
+    "key": "settings.dataCleanup.cleanupIntervalHoursDescription",
+    "en": "How often the background cleanup runs; changes apply from the next cycle."
+  },
+  {
+    "key": "settings.dataCleanup.mcpTaskRetentionMinutes",
+    "en": "MCP terminal task retention"
+  },
+  {
+    "key": "settings.dataCleanup.mcpTaskRetentionMinutesDescription",
+    "en": "How long finished/cancelled MCP tasks stay in memory before being swept (default 5 minutes)."
+  },
+  {
+    "key": "settings.dataCleanup.oauthLifetimes",
+    "en": "OAuth token lifetimes"
+  },
+  {
+    "key": "settings.dataCleanup.oauthLifetimesDescription",
+    "en": "Shared with the OAuth Server settings (redundant entry here); expired tokens are reclaimed automatically by the background cleanup."
+  },
+  {
+    "key": "settings.dataCleanup.oauthAccessTokenLifetime",
+    "en": "Access token lifetime"
+  },
+  {
+    "key": "settings.dataCleanup.oauthAccessTokenLifetimeDescription",
+    "en": "Lifetime of OAuth access tokens."
+  },
+  {
+    "key": "settings.dataCleanup.oauthRefreshTokenLifetime",
+    "en": "Refresh token lifetime"
+  },
+  {
+    "key": "settings.dataCleanup.oauthRefreshTokenLifetimeDescription",
+    "en": "Lifetime of OAuth refresh tokens."
+  },
+  {
+    "key": "settings.dataCleanup.oauthAuthorizationCodeLifetime",
+    "en": "Authorization code lifetime"
+  },
+  {
+    "key": "settings.dataCleanup.oauthAuthorizationCodeLifetimeDescription",
+    "en": "Lifetime of OAuth authorization codes (single use)."
+  },
+  {
+    "key": "settings.dataCleanup.oauthDynamicClientTtl",
+    "en": "Dynamic registration idle client TTL"
+  },
+  {
+    "key": "settings.dataCleanup.oauthDynamicClientTtlDescription",
+    "en": "Reap dynamically registered clients with no live tokens; 0 = disabled."
+  },
+  {
+    "key": "settings.dataCleanup.queryEmbeddingCache",
+    "en": "Query Embedding Cache"
+  },
+  {
+    "key": "settings.dataCleanup.queryEmbeddingCacheDescription",
+    "en": "Shares the same config as the Query Embedding Cache in Vector Model (kept in sync); shown only while the cache is enabled."
+  },
+  {
+    "key": "settings.dataCleanup.queryEmbeddingCacheTtl",
+    "en": "Cache TTL"
+  },
+  {
+    "key": "settings.dataCleanup.queryEmbeddingCacheTtlDescription",
+    "en": "How long (seconds) query vectors stay cached before expiring. Synced with the Vector Model settings."
+  },
+  {
+    "key": "settings.dataCleanup.days",
+    "en": "days"
+  },
+  {
+    "key": "settings.dataCleanup.hours",
+    "en": "hours"
+  },
+  {
+    "key": "settings.dataCleanup.minutes",
+    "en": "minutes"
+  },
+  {
+    "key": "settings.dataCleanup.seconds",
+    "en": "seconds"
+  },
+  {
+    "key": "settings.dataCleanup.cleanupNow",
+    "en": "Clean up now"
+  },
+  {
+    "key": "settings.dataCleanup.cleaning",
+    "en": "Cleaning..."
+  },
+  {
+    "key": "settings.dataCleanup.cleanupDone",
+    "en": "Cleanup done: {{appLog}} app log, {{activityLog}} activity log, {{decisionHistory}} decision history entries deleted; database {{sizeBefore}} → {{sizeAfter}}"
+  },
+  {
+    "key": "settings.dataCleanup.cleanupFailed",
+    "en": "Cleanup failed"
+  },
+  {
+    "key": "settings.dataCleanup.saveFailed",
+    "en": "Failed to save data cleanup settings"
+  },
+  {
+    "key": "settings.oauthServerDesktopHint",
+    "en": "Requires the built-in HTTP server (enable it in the HTTP settings above); external clients reach the hub through its address."
+  },
+  {
+    "key": "settings.oauthClients",
+    "en": "Registered Clients"
+  },
+  {
+    "key": "settings.oauthClientsDescription",
+    "en": "Third-party clients (Claude, etc.) that registered through OAuth dynamic registration. Revoking a client invalidates all its tokens."
+  },
+  {
+    "key": "settings.oauthClientsEmpty",
+    "en": "No clients have registered yet."
+  },
+  {
+    "key": "settings.oauthClientsViewList",
+    "en": "View list"
+  },
+  {
+    "key": "settings.oauthClientsLoadFailed",
+    "en": "Failed to load OAuth clients"
+  },
+  {
+    "key": "settings.oauthClientRevoke",
+    "en": "Revoke"
+  },
+  {
+    "key": "settings.oauthClientRevoked",
+    "en": "Revoked"
+  },
+  {
+    "key": "settings.oauthClientRevokeSuccess",
+    "en": "Client revoked"
+  },
+  {
+    "key": "settings.oauthClientRevokeFailed",
+    "en": "Failed to revoke client"
+  },
+  {
+    "key": "settings.oauthClientView",
+    "en": "View"
+  },
+  {
+    "key": "settings.oauthClientDetail",
+    "en": "Client Details"
+  },
+  {
+    "key": "settings.oauthClientName",
+    "en": "Name"
+  },
+  {
+    "key": "settings.oauthClientRedirectUris",
+    "en": "Redirect URIs"
+  },
+  {
+    "key": "settings.oauthClientScopes",
+    "en": "Scopes"
+  },
+  {
+    "key": "settings.oauthClientCreatedAt",
+    "en": "Created At"
+  },
+  {
+    "key": "settings.oauthClientStatus",
+    "en": "Status"
+  },
+  {
+    "key": "settings.oauthClientStatusActive",
+    "en": "Active"
+  },
+  {
+    "key": "settings.skillsAgentsTitle",
+    "en": "Agent Install Paths"
+  },
+  {
+    "key": "settings.skillsAgentsDescription",
+    "en": "Configure known AI agents' skills install paths, used for scanning and exporting skills. Paths may start with ~."
+  },
+  {
+    "key": "settings.skillsAgentNamePlaceholder",
+    "en": "Agent name"
+  },
+  {
+    "key": "settings.skillsAgentPathPlaceholder",
+    "en": "Skills install path, e.g. ~/.claude/skills"
+  },
+  {
+    "key": "settings.addSkillsAgent",
+    "en": "Add Agent"
+  },
+  {
+    "key": "settings.skillsAgentsSaved",
+    "en": "Agent paths saved"
+  },
+  {
+    "key": "settings.skillsAgentsSaveError",
+    "en": "Failed to save agent paths"
+  },
+  {
+    "key": "settings.wfPrompt",
+    "en": "Prompt"
+  },
+  {
+    "key": "settings.wfClient",
+    "en": "client"
+  },
+  {
+    "key": "settings.wfEmbedding",
+    "en": "Embedding"
+  },
+  {
+    "key": "settings.wfLocal",
+    "en": "local model"
+  },
+  {
+    "key": "settings.wfLancedb",
+    "en": "hybrid · cosine"
+  },
+  {
+    "key": "settings.wfTopk",
+    "en": "weight · threshold"
+  },
+  {
+    "key": "settings.wfLlm",
+    "en": "relevant subset"
+  },
+  {
+    "key": "settings.smartReindex",
+    "en": "Reload"
+  },
+  {
+    "key": "settings.smartReindexing",
+    "en": "Reloading..."
+  },
+  {
+    "key": "settings.smartReindexDone",
+    "en": "Smart Routing index reloaded"
+  },
+  {
+    "key": "settings.smartReindexFailed",
+    "en": "Failed to reload smart routing index"
+  },
+  {
+    "key": "settings.mcpStrictValidation",
+    "en": "Strict Protocol Validation"
+  },
+  {
+    "key": "settings.mcpStrictValidationDescription",
+    "en": "Validate request headers and params strictly per MCP spec when enabled; off by default to tolerate incomplete requests from clients lagging new specs"
+  },
+  {
+    "key": "settings.llmProviderApiKeyDescription",
+    "en": "API key for the LLM provider used by Smart Routing"
+  },
+  {
+    "key": "settings.oauthClientRevokeConfirm",
+    "en": "Revoking this client immediately invalidates all its access and refresh tokens. The client must register and authorize again."
+  },
+  {
+    "key": "settings.mvRedownload",
+    "en": "Re-download"
+  },
+  {
+    "key": "settings.mvRedownloadHint",
+    "en": "Re-download the current model (retry in case of file corruption)"
+  },
+  {
+    "key": "settings.mvDownloadCancel",
+    "en": "Cancel"
+  },
+  {
+    "key": "settings.mvDownloadCancelled",
+    "en": "Download cancelled"
+  },
+  {
+    "key": "settings.toolFieldCoreTitle",
+    "en": "Core fields (always included)"
+  },
+  {
+    "key": "settings.toolFieldOptionalTitle",
+    "en": "Optional fields"
+  },
+  {
+    "key": "settings.fieldInputSchema",
+    "en": "JSON Schema of the tool's parameters — lets the model construct valid arguments."
+  },
+  {
+    "key": "settings.fieldTitle",
+    "en": "Human-readable display name, distinct from the code name. Rarely declared by servers."
+  },
+  {
+    "key": "settings.fieldAnnotations",
+    "en": "Behavior hints: readOnlyHint / destructiveHint / openWorldHint etc. Help the model judge call risk."
+  },
+  {
+    "key": "settings.fieldOutputSchema",
+    "en": "JSON Schema of the tool's structured output. Only for tools that declare one."
+  },
+  {
+    "key": "settings.fieldExecution",
+    "en": "Execution metadata (e.g. task support declaration, MCP 2026-07-28)."
+  },
+  {
+    "key": "settings.fieldIcons",
+    "en": "Tool icons for UI display (base64 images — can be large)."
+  },
+  {
+    "key": "settings.fieldMeta",
+    "en": "Upstream custom extension metadata."
+  },
+  {
+    "key": "settings.fieldName",
+    "en": "Tool code name (with server prefix when multiple servers are exposed)."
+  },
+  {
+    "key": "settings.fieldDescription",
+    "en": "Tool description used by the model to decide relevance."
+  },
+  {
+    "key": "settings.fieldServerName",
+    "en": "Name of the MCP server providing the tool."
+  },
+  {
+    "key": "settings.mvSourceRag",
+    "en": "Knowledge Base"
+  },
+  {
+    "key": "settings.decisionTitle",
+    "en": "Decision Model"
+  },
+  {
+    "key": "settings.decisionActive",
+    "en": "Active"
+  },
+  {
+    "key": "settings.decisionInactive",
+    "en": "Inactive"
+  },
+  {
+    "key": "settings.decisionHint",
+    "en": "Decision models are independent of the embedding model: switching takes effect immediately, no reindex needed."
+  },
+  {
+    "key": "settings.decisionModelSwitched",
+    "en": "Decision model switched"
+  },
+  {
+    "key": "settings.decisionModelMissing",
+    "en": "Selected model {{model}} is missing on disk — re-download it, or switch to another model from the list"
+  },
+  {
+    "key": "settings.decisionStatusRunning",
+    "en": "Running: {{model}}"
+  },
+  {
+    "key": "settings.decisionStatusNoModel",
+    "en": "Enabled: model not ready"
+  },
+  {
+    "key": "settings.decisionStatusStopped",
+    "en": "Not running: enable it on the Decision Support page"
+  },
+  {
+    "key": "settings.decisionLostHint",
+    "en": "A fallback model is currently handling decisions — adopt it from the list, or re-download the model above."
+  },
+  {
+    "key": "settings.decisionModelGone",
+    "en": "Selected model {{model}} is no longer available — switch to another model from the list"
+  },
+  {
+    "key": "settings.decisionLostHintGone",
+    "en": "A fallback model is currently handling decisions — adopt it from the list."
+  },
+  {
+    "key": "settings.mcpToolLanguage",
+    "en": "MCP Tool Language"
+  },
+  {
+    "key": "settings.mcpToolLanguageAuto",
+    "en": "Follow UI language"
+  },
+  {
+    "key": "settings.mcpToolLanguageHint",
+    "en": "Language for the builtin tools' descriptions AND parameter docs (rag_*, decision_decide, …). Defaults to English. Choose \"Follow UI language\" to switch automatically with the interface language."
+  },
+  {
+    "key": "settings.decisionDevice",
+    "en": "Decision Runtime Device"
+  },
+  {
+    "key": "settings.decisionDeviceSaved",
+    "en": "Decision device saved"
+  },
+  {
+    "key": "settings.mustBePositiveNumber",
+    "en": "{{label}} must be a positive number"
+  },
+  {
+    "key": "settings.oauthClientId",
+    "en": "Client ID"
+  },
+  {
+    "key": "settings.bearerKeyPersonal",
+    "en": "Personal"
+  },
+  {
+    "key": "settings.credentialsTitle",
+    "en": "My Credentials"
+  },
+  {
+    "key": "settings.mvQueryCache",
+    "en": "Query embedding cache"
+  },
+  {
+    "key": "settings.mvQueryCacheEnable",
+    "en": "Enable"
+  },
+  {
+    "key": "settings.mvQueryCacheTtl",
+    "en": "Cache duration"
+  },
+  {
+    "key": "settings.mvQueryCacheTtlUnit",
+    "en": "seconds"
+  },
+  {
+    "key": "settings.mvQueryCacheHint",
+    "en": "Reuse embeddings for identical search queries within the TTL, skipping repeated model inference. Default off; 300s (5 min) when enabled. Cleared on model switch or reindex."
+  },
+  {
+    "key": "settings.toolResultCompressionBinaryPayloadMaxTokens",
+    "en": "Binary payload limit"
+  },
+  {
+    "key": "settings.toolResultCompressionBinaryPayloadMaxTokensDescription",
+    "en": "Results made mostly of encoded binary data (base64) are never cut. Up to this many tokens they pass unchanged; larger ones return an error that asks for smaller reads."
+  },
+  {
+    "key": "settings.toolResultCompressionExcludedServers",
+    "en": "Excluded servers"
+  },
+  {
+    "key": "settings.toolResultCompressionExcludedServersDescription",
+    "en": "Comma-separated server names whose tool results are never compressed."
+  },
+  {
+    "key": "settings.adminMcp.title",
+    "en": "Admin MCP endpoint"
+  },
+  {
+    "key": "settings.adminMcp.description",
+    "en": "Let an agent manage this hub's servers, tools, groups, keys and settings over MCP at /mcp-admin. It never calls upstream tools."
+  },
+  {
+    "key": "settings.adminMcp.enabled",
+    "en": "Enable admin MCP endpoint"
+  },
+  {
+    "key": "settings.adminMcp.enabledDescription",
+    "en": "Off by default. While off, /mcp-admin answers 404."
+  },
+  {
+    "key": "settings.adminMcp.readOnly",
+    "en": "Read-only"
+  },
+  {
+    "key": "settings.adminMcp.readOnlyDescription",
+    "en": "Only list and read tools. Write tools are hidden and refused."
+  },
+  {
+    "key": "settings.adminMcp.endpoint",
+    "en": "Endpoint URL"
+  },
+  {
+    "key": "settings.adminMcp.copyEndpoint",
+    "en": "Copy endpoint URL"
+  },
+  {
+    "key": "settings.adminMcp.credentials",
+    "en": "Accepted credentials: MCPHub OAuth tokens issued for this endpoint, and system bearer keys with all access. Each tool is authorized like the matching dashboard action for the signed-in user."
+  },
+  {
+    "key": "settings.adminMcp.isolation",
+    "en": "Connect an agent to this endpoint on its own. Do not combine it with a regular group or other MCP servers in the same agent: their tool results could carry instructions aimed at these management tools."
+  },
+  {
+    "key": "settings.adminMcp.skipAuthWarning",
+    "en": "Authentication is skipped (routing.skipAuth): anyone who can reach this endpoint is a full admin. With HTTP exposure on, that includes your entire network."
+  },
+  {
+    "key": "settings.adminMcp.envOverridden",
+    "en": "MCPHUB_ADMIN_MCP sets whether the endpoint is enabled; change the environment variable to change it."
+  },
+  {
+    "key": "settings.adminMcp.saveFailed",
+    "en": "Failed to update the admin MCP endpoint settings"
+  },
+  {
+    "key": "skills.reimport",
+    "en": "Re-import"
+  },
+  {
+    "key": "skills.fileList",
+    "en": "Files"
+  },
+  {
+    "key": "skills.noFiles",
+    "en": "No files"
+  },
+  {
+    "key": "skills.importExisting",
+    "en": "Import Existing"
+  },
+  {
+    "key": "skills.viewOnSkillsSh",
+    "en": "View on skills.sh"
+  },
+  {
+    "key": "skills.importDialogTitle",
+    "en": "Import Skills"
+  },
+  {
+    "key": "skills.importSource",
+    "en": "Import source"
+  },
+  {
+    "key": "skills.importSourceLocal",
+    "en": "Local directory"
+  },
+  {
+    "key": "skills.importSourceLocalHint",
+    "en": "Pick a folder to scan for importable skills"
+  },
+  {
+    "key": "skills.importSourceGithub",
+    "en": "GitHub repo / tree URL"
+  },
+  {
+    "key": "skills.importSourceSkillsSh",
+    "en": "skills.sh skill URL"
+  },
+  {
+    "key": "skills.importScanButton",
+    "en": "Scan skills"
+  },
+  {
+    "key": "skills.importRemoteImporting",
+    "en": "Downloading and scanning…"
+  },
+  {
+    "key": "skills.importBackToSource",
+    "en": "Back to source"
+  },
+  {
+    "key": "skills.scanLoading",
+    "en": "Scanning installed skills…"
+  },
+  {
+    "key": "skills.scanError",
+    "en": "Failed to scan skills"
+  },
+  {
+    "key": "skills.alreadyImported",
+    "en": "Already imported"
+  },
+  {
+    "key": "skills.importSelected",
+    "en": "{{count}} selected"
+  },
+  {
+    "key": "skills.selectAllPage",
+    "en": "Select All on Page"
+  },
+  {
+    "key": "skills.deselectAllPage",
+    "en": "Deselect Page"
+  },
+  {
+    "key": "skills.importSuccess",
+    "en": "Imported {{count}} skills"
+  },
+  {
+    "key": "skills.importPartialFailure",
+    "en": "{count} skill(s) failed to import"
+  },
+  {
+    "key": "skills.importError",
+    "en": "Failed to import skills"
+  },
+  {
+    "key": "skills.importFirst",
+    "en": "Import your first skill"
+  },
+  {
+    "key": "skills.noAgents",
+    "en": "No agents found"
+  },
+  {
+    "key": "skills.agentSearchPlaceholder",
+    "en": "Search agents by name or path"
+  },
+  {
+    "key": "skills.skillSearchPlaceholder",
+    "en": "Search skills by name or description"
+  },
+  {
+    "key": "skills.noSearchResults",
+    "en": "No matching results"
+  },
+  {
+    "key": "skills.hideEmptyAgents",
+    "en": "Hide agents without skills"
+  },
+  {
+    "key": "skills.installedAgents",
+    "en": "Installed Agents"
+  },
+  {
+    "key": "skills.installedCount",
+    "en": "{{count}} installed"
+  },
+  {
+    "key": "skills.emptyExports",
+    "en": "Not exported to any agent yet"
+  },
+  {
+    "key": "skills.viewSkill",
+    "en": "View Skill"
+  },
+  {
+    "key": "skills.view",
+    "en": "View"
+  },
+  {
+    "key": "skills.fetchError",
+    "en": "Failed to load skills"
+  },
+  {
+    "key": "skills.exportToAgent",
+    "en": "Export to Agent"
+  },
+  {
+    "key": "skills.exportDialogTitle",
+    "en": "Export to Agent"
+  },
+  {
+    "key": "skills.exportTargetAgents",
+    "en": "Target Agents"
+  },
+  {
+    "key": "skills.searchAgents",
+    "en": "Search agents…"
+  },
+  {
+    "key": "skills.noAgentsFound",
+    "en": "No matching agents"
+  },
+  {
+    "key": "skills.exportSelectedAgents",
+    "en": "{{count}} target(s)"
+  },
+  {
+    "key": "skills.exportMethod",
+    "en": "Export Method"
+  },
+  {
+    "key": "skills.exportMethodHelp",
+    "en": "View method explanation"
+  },
+  {
+    "key": "skills.symlink",
+    "en": "Symlink"
+  },
+  {
+    "key": "skills.fileCopy",
+    "en": "File Copy"
+  },
+  {
+    "key": "skills.symlinkHelp",
+    "en": "Create a soft reference or shortcut; all entity files are managed centrally — edit once, take effect everywhere."
+  }
+]

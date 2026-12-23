@@ -66,8 +66,8 @@ describe('bearerKeyExpiry helpers (origin #1580 parity)', () => {
   });
 
   it('formats lastUsedAt and validates expiresInDays input', () => {
-    const t = (key: string, opts?: Record<string, unknown>) =>
-      opts?.count !== undefined ? `${key}:${opts.count}` : key;
+    const t = ((key: string, opts?: Record<string, unknown>) =>
+      opts?.count !== undefined ? `${key}:${opts.count}` : key) as unknown as import('i18next').TFunction;
     expect(formatBearerKeyLastUsed(null, t, 'en', now)).toBe('settings.bearerKeyLastUsedNever');
     expect(formatBearerKeyLastUsed('2026-11-27T11:59:30.000Z', t, 'en', now)).toBe(
       'settings.bearerKeyLastUsedJustNow',

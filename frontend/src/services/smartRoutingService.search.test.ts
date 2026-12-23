@@ -27,7 +27,8 @@ describe('searchSmartRouting', () => {
         score: 0.87,
       },
     ];
-    mockedPost.mockResolvedValue({ success: true, data: rows });
+    const envelope = { items: rows, total: rows.length, unmatchedTags: [], unmatchedServers: [], availableTags: [] };
+    mockedPost.mockResolvedValue({ success: true, data: envelope });
 
     const out = await searchSmartRouting('open a page', 'group:uuid-1', 5);
     expect(mockedPost).toHaveBeenCalledWith('/smart-routing/search', {
@@ -35,11 +36,15 @@ describe('searchSmartRouting', () => {
       scope: 'group:uuid-1',
       limit: 5,
     });
-    expect(out).toEqual(rows);
+    expect(out.items).toEqual(rows);
+    expect(out.total).toBe(rows.length);
+    expect(out.unmatchedTags).toEqual([]);
+    expect(out.unmatchedServers).toEqual([]);
+    expect(out.availableTags).toEqual([]);
   });
 
   it('defaults limit to 20 and scope passthrough', async () => {
-    mockedPost.mockResolvedValue({ success: true, data: [] });
+    mockedPost.mockResolvedValue({ success: true, data: { items: [], total: 0, unmatchedTags: [], unmatchedServers: [], availableTags: [] } });
     await searchSmartRouting('q', 'all');
     expect(mockedPost).toHaveBeenCalledWith('/smart-routing/search', {
       query: 'q',
@@ -48,9 +53,15 @@ describe('searchSmartRouting', () => {
     });
   });
 
-  it('returns [] when data is missing', async () => {
+  it('returns an empty envelope when data is missing', async () => {
     mockedPost.mockResolvedValue({ success: true, data: undefined as never });
-    expect(await searchSmartRouting('q', 'all')).toEqual([]);
+    expect(await searchSmartRouting('q', 'all')).toEqual({
+      items: [],
+      total: 0,
+      unmatchedTags: [],
+      unmatchedServers: [],
+      availableTags: [],
+    });
   });
 
   it('throws on success:false with error field', async () => {

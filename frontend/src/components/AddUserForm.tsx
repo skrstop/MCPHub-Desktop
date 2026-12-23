@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { useUserData } from '@/hooks/useUserData';
 import { UserFormData } from '@/types';
 import { mapUserError } from '@/utils/userErrors';
+import UserGroupSelection from '@/components/UserGroupSelection';
+import { useUserGroupOptions } from '@/hooks/useUserGroupOptions';
 
 interface AddUserFormProps {
   onAdd: () => void;
@@ -12,6 +14,7 @@ interface AddUserFormProps {
 const AddUserForm = ({ onAdd, onCancel }: AddUserFormProps) => {
   const { t } = useTranslation();
   const { createUser } = useUserData();
+  const { options: userGroupOptions } = useUserGroupOptions();
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -20,6 +23,7 @@ const AddUserForm = ({ onAdd, onCancel }: AddUserFormProps) => {
     password: '',
     isAdmin: false,
     email: '',
+    userGroups: [],
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -86,6 +90,7 @@ const AddUserForm = ({ onAdd, onCancel }: AddUserFormProps) => {
                 type="text"
                 id="username"
                 name="username"
+                autoComplete="off"
                 value={formData.username}
                 onChange={handleInputChange}
                 placeholder={t('users.usernamePlaceholder')}
@@ -119,6 +124,7 @@ const AddUserForm = ({ onAdd, onCancel }: AddUserFormProps) => {
                 type="password"
                 id="password"
                 name="password"
+                autoComplete="new-password"
                 value={formData.password}
                 onChange={handleInputChange}
                 placeholder={t('users.passwordPlaceholder')}
@@ -127,6 +133,14 @@ const AddUserForm = ({ onAdd, onCancel }: AddUserFormProps) => {
                 disabled={isSubmitting}
               />
             </div>
+
+            <UserGroupSelection
+              options={userGroupOptions}
+              selected={formData.userGroups ?? []}
+              onChange={(groups) => setFormData((prev) => ({ ...prev, userGroups: groups }))}
+              hint={t('users.userGroupsHint')}
+              disabled={isSubmitting}
+            />
 
             <div className="flex items-center pt-2">
               <input

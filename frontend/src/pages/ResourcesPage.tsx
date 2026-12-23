@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { BuiltinResource } from '@/types';
 import { useBuiltinResourceData } from '@/hooks/useBuiltinResourceData';
 import { useAuth } from '@/contexts/AuthContext';
-import { Edit, Trash, Plus, FileText, X, ChevronDown, Search, RefreshCw } from 'lucide-react';
+import { Select } from '@/components/ui/Select';
+import { Edit3, Trash2, Plus, FileText, X, ChevronDown, Search, RefreshCw } from 'lucide-react';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { StatusDot } from '@/components/ui/StatusDot';
 import Pagination from '@/components/ui/Pagination';
@@ -308,7 +309,7 @@ const ResourcesPage: React.FC = () => {
         <div>
           <h1 className="hub-h1">{t('pages.resources.title')}</h1>
           <p className="hub-sub">
-            <span className="hub-num">{resources.length}</span> {t('nav.resources').toLowerCase()}
+            <span className="hub-num">{resources.length}</span> {t('groups.resourcesCountLabel', { count: resources.length })}
           </p>
         </div>
         <div className="flex gap-2">
@@ -520,18 +521,17 @@ const ResourcesPage: React.FC = () => {
                         className="hub-icon-btn sm"
                         title={t('builtinResources.edit')}
                       >
-                        <Edit size={13} />
+                        <Edit3 size={13} />
                       </button>
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
                           setResourceToDelete(resource);
                         }}
-                        className="hub-icon-btn sm"
+                        className="hub-icon-btn sm danger"
                         title={t('builtinResources.delete')}
-                        style={{ color: 'var(--hub-err)' }}
                       >
-                        <Trash size={13} />
+                        <Trash2 size={13} />
                       </button>
                     </div>
                   )}
@@ -594,22 +594,23 @@ const ResourcesPage: React.FC = () => {
             </div>
             <div className="flex-[2] flex items-center justify-end gap-2">
               <label htmlFor="perPage">{t('common.itemsPerPage')}:</label>
-              <select
+              <Select
                 id="perPage"
-                value={pageSize}
-                onChange={(e) => {
-                  setPageSize(Number(e.target.value));
+                value={String(pageSize)}
+                onChange={(nextValue) => {
+                  setPageSize(Number(nextValue));
                   setPage(1);
                 }}
                 disabled={loading}
-                className="hub-input"
-                style={{ height: 26, width: 70, padding: '0 6px', fontSize: 12 }}
-              >
-                <option value={5}>5</option>
-                <option value={10}>10</option>
-                <option value={20}>20</option>
-                <option value={50}>50</option>
-              </select>
+                size="sm"
+                style={{ width: 70 }}
+                options={[
+                  { value: '5', label: '5' },
+                  { value: '10', label: '10' },
+                  { value: '20', label: '20' },
+                  { value: '50', label: '50' },
+                ]}
+              />
             </div>
           </div>
         </>

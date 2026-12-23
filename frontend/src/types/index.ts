@@ -11,12 +11,18 @@ export interface MarketServerAuthor {
   name: string;
 }
 
-export interface MarketServerInstallation {
-  type: string;
-  command: string;
-  args: string[];
-  env?: Record<string, string>;
-}
+export type MarketServerInstallation =
+  | {
+      type: 'http';
+      url: string;
+      headers?: Record<string, string>;
+    }
+  | {
+      type: 'stdio' | 'npm' | 'uvx' | 'docker' | 'cli' | 'python' | 'custom';
+      command: string;
+      args: string[];
+      env?: Record<string, string>;
+    };
 
 export interface MarketServerArgument {
   description: string;
@@ -98,27 +104,6 @@ export interface ChangelogUpdateInfo {
     | 'no-update'
     | 'error'
     | 'tauri-fallback';
-}
-
-// Cloud Server types (for MCPRouter API)
-export interface CloudServer {
-  created_at: string;
-  updated_at: string;
-  name: string;
-  author_name: string;
-  title: string;
-  description: string;
-  content: string;
-  server_key: string;
-  config_name: string;
-  server_url: string;
-  tools?: CloudServerTool[];
-}
-
-export interface CloudServerTool {
-  name: string;
-  description: string;
-  inputSchema: Record<string, any>;
 }
 
 // Tool input schema types
@@ -466,6 +451,9 @@ export interface RagSettings {
   /** Chunk overlap in tokens. `0` = "auto" — use the model's deploy.json
    * `chunkOverlap` (else 100). A positive value is an explicit override. */
   chunkOverlap: number;
+  /** 分块策略 id（策略模式）：`auto` = 本地静态语义分派；后续模型分块等
+   *  新策略注册后在此扩展。未知值后端归一为 auto。 */
+  chunkStrategy: string;
   /** Auto doc update: periodically re-check every doc's recorded original
    *  (md5) and re-index changed docs in the background — same pass as the
    *  manual "批量更新" button. Default true. */
@@ -694,7 +682,7 @@ export interface ProxychainsConfig {
 // Server config types
 export interface ServerConfig {
   id?: string;
-  type?: 'stdio' | 'sse' | 'streamable-http' | 'openapi' | 'builtin';
+  type?: 'stdio' | 'sse' | 'streamable-http' | 'openapi' | 'graphql' | 'builtin';
   description?: string;
   tags?: string[];
   /** Optional link to the server's source repository (origin #1495). */
@@ -724,6 +712,7 @@ export interface ServerConfig {
   removeValues?: ServerValueKeys;
   expectedVisibleValues?: ServerValueKeys;
   protocolNegotiation?: 'auto' | 'legacy'; // Streamable HTTP defaults to auto; other transports remain legacy.
+  proxySkills?: boolean; // 上游 #1787：streamable-http 直连路由代理上游 Skills（默认启用）
   enableKeepAlive?: boolean; // Enable remote health checks; disconnected remote servers always retry
   keepAliveInterval?: number; // Health check interval in milliseconds (default: 60000ms)
   perSessionClient?: boolean; // Create a dedicated upstream client per downstream session instead of sharing one connection (for stateful servers like Playwright)
@@ -732,7 +721,7 @@ export interface ServerConfig {
   // idle timeout. Reduces persistent memory usage for rarely-used servers.
   startOnDemand?: boolean;
   idleTimeoutMs?: number; // Milliseconds of inactivity before shutting down (default: 300000 = 5 min)
-  tools?: Record<string, { enabled: boolean; description?: string }>; // Tool-specific configurations with enable/disable state and custom descriptions
+  tools?: Record<string, { enabled: boolean; description?: string; tags?: string[] }>; // Tool-specific configurations with enable/disable state, custom descriptions and tool-level tags (#1753)
   prompts?: Record<string, { enabled: boolean; description?: string }>; // Prompt-specific configurations with enable/disable state and custom descriptions
   resources?: Record<string, { enabled: boolean; description?: string }>; // Resource-specific configurations with enable/disable state and custom descriptions
   options?: {
@@ -797,6 +786,24 @@ export interface ServerConfig {
     specSecurity?: OpenAPISecurityConfig;
     passthroughHeaders?: string[]; // Header names to pass through from tool call requests to upstream OpenAPI endpoints
   };
+  // GraphQL specific configuration (#1657). Only predefined query operations
+  // are exposed; mutations and subscriptions are rejected.
+  graphql?: {
+    schema?: string; // Inline GraphQL schema document (SDL)
+    schemaPath?: string; // Schema document path, resolved inside `root`
+    root?: string; // Directory boundary for `schemaPath` and operation paths
+    operations?: GraphQLOperationConfig[];
+    security?: OpenAPISecurityConfig;
+    passthroughHeaders?: string[];
+  };
+}
+
+// One predefined GraphQL operation exposed as a tool (#1657). Exactly one of
+// `document` (inline) or `path` (file inside `graphql.root`) must be set.
+export interface GraphQLOperationConfig {
+  document?: string;
+  path?: string;
+  description?: string; // Tool description override; the operation name stays the tool name
 }
 
 // OpenAPI Security Configuration
@@ -887,6 +894,8 @@ export interface Group {
   sharedWithUserGroups?: string[];
   /** 上游 #1587：分组技能投递模式（native/tools/both/off）。 */
   skillsDelivery?: string;
+  /** T16.3（上游 #1883）：Git 插件市场发布名（admin 可改；空 = 派生）。 */
+  pluginName?: string;
   /** 发布到本分组的技能（后端 list_groups 附带；用于表单勾选回显）。 */
   skills?: Skill[];
 }
@@ -932,7 +941,7 @@ export interface ServerFormData {
   command: string;
   arguments: string;
   args?: string[]; // Added explicit args field
-  type?: 'stdio' | 'sse' | 'streamable-http' | 'openapi'; // Added type field with openapi support
+  type?: 'stdio' | 'sse' | 'streamable-http' | 'openapi' | 'graphql'; // Added type field with openapi support
   env: EnvVar[];
   headers: EnvVar[];
   passthroughHeaders?: string;
@@ -962,6 +971,8 @@ export interface ServerFormData {
   // Upstream protocol negotiation (streamable-http only): auto probes
   // server/discover (2026 modern) first; legacy skips the modern probe.
   protocolNegotiation?: 'auto' | 'legacy';
+  // 上游 #1787：streamable-http 直连路由代理上游 Skills（默认启用）。
+  proxySkills?: boolean;
   // On-demand spawning (stdio only): spawn lazily on first tool call, shut down after idle timeout
   startOnDemand?: boolean;
   idleTimeoutMs?: number;
@@ -1021,6 +1032,43 @@ export interface ServerFormData {
     // Passthrough headers
     passthroughHeaders?: string; // Comma-separated list of header names
   };
+  // GraphQL specific fields (#1657)
+  graphql?: {
+    endpoint?: string; // GraphQL endpoint URL (stored as config.url)
+    schemaInputMode?: 'inline' | 'path';
+    schema?: string; // Inline SDL
+    schemaPath?: string;
+    root?: string;
+    // One entry per predefined operation. `inputMode` selects which of
+    // document/path is sent, so the form can never produce both.
+    operations?: Array<{
+      inputMode?: 'inline' | 'path';
+      document?: string;
+      path?: string;
+      description?: string;
+    }>;
+    securityType?: 'none' | 'apiKey' | 'http' | 'oauth2' | 'openIdConnect';
+    apiKeyName?: string;
+    apiKeyIn?: 'header' | 'query' | 'cookie';
+    apiKeyValue?: string;
+    httpScheme?: 'basic' | 'bearer' | 'digest';
+    httpCredentials?: string;
+    oauth2TokenUrl?: string;
+    oauth2ClientId?: string;
+    oauth2ClientSecret?: string;
+    oauth2Token?: string;
+    openIdConnectUrl?: string;
+    openIdConnectToken?: string;
+    passthroughHeaders?: string; // Comma-separated list of header names
+  };
+}
+
+// Pre-save GraphQL import preview (#1657)
+export interface GraphQLToolStats {
+  toolCount: number;
+  definitionsBytes: number;
+  estimatedTokens: number;
+  warnings: string[];
 }
 
 // Group form data types
@@ -1038,6 +1086,21 @@ export interface GroupFormData {
 }
 
 // API response types
+/** 一等用户组摘要（#1777）：名字主键，无 id。 */
+export interface UserGroupSummary {
+  name: string;
+  description?: string;
+  memberCount: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+export interface UserGroupMemberSummary {
+  username: string;
+  disabled?: boolean;
+  /** 成员来源；桌面恒 ['manual']，保留供外部同步 badge。 */
+  sources: string[];
+}
+
 export interface ApiResponse<T = any> {
   success: boolean;
   message?: string;
@@ -1079,6 +1142,8 @@ export interface IUser {
 export interface User {
   username: string;
   isAdmin: boolean;
+  /** 一等用户组名列表（#1777 投影）。 */
+  userGroups?: string[];
   email?: string;
   suspended?: boolean;
   /** 封禁截止时间（suspended 增强）：可空 ISO 串；到点自动解封。 */
@@ -1093,6 +1158,8 @@ export interface UserFormData {
   username: string;
   password: string;
   isAdmin: boolean;
+  /** 一等用户组名列表（#1777）。 */
+  userGroups?: string[];
   email?: string;
   /** 权限点勾选数组；管理员忽略。 */
   permissions?: string[];
@@ -1102,6 +1169,8 @@ export interface UserFormData {
 
 export interface UserUpdateData {
   isAdmin?: boolean;
+  /** 一等用户组名列表（#1777，全量替换 manual 成员）。 */
+  userGroups?: string[];
   newPassword?: string;
   email?: string;
   /** 改名：新用户名（唯一即可；自改名会返回重签的会话 token）。 */
@@ -1365,9 +1434,10 @@ export interface TemplateServerConfig {
   headers?: Record<string, string>;
   passthroughHeaders?: string[];
   enabled?: boolean;
+  proxySkills?: boolean;
   enableKeepAlive?: boolean;
   keepAliveInterval?: number;
-  tools?: Record<string, { enabled: boolean; description?: string }>;
+  tools?: Record<string, { enabled: boolean; description?: string; tags?: string[] }>;
   prompts?: Record<string, { enabled: boolean; description?: string }>;
   resources?: Record<string, { enabled: boolean; description?: string }>;
   options?: ServerConfig['options'];

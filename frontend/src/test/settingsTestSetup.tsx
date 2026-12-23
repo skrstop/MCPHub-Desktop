@@ -29,8 +29,14 @@ export const withTranslationMock = () => (Comp: React.FC<unknown>) => Comp;
  * context, so this line never records coverage even though the mock runs */
 vi.mock('react-i18next', () => ({
   /* v8 ignore next 2 — mock factories run in a separate module context */
-  useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => mockT(k, o) }),
+  useTranslation: () => ({
+    t: (k: string, o?: Record<string, unknown>) => mockT(k, o),
+    // AppearanceSection 读取 i18n.resolvedLanguage（T0.2 注册表式语言发现）
+    i18n: { resolvedLanguage: 'en', language: 'en', changeLanguage: async () => {} },
+  }),
   withTranslation: withTranslationMock,
+  // AppearanceSection 经 '@/i18n' 加载 i18n.ts，模块顶层 .use(initReactI18next) 需要此导出
+  initReactI18next: { type: '3rdParty', init: () => {} },
 }));
 
 // web 环境（非 Tauri）：window 无 __TAURI_INTERNALS__
@@ -90,7 +96,6 @@ export const settingsMocks = {
   updateSystemConfig: vi.fn(() => Promise.resolve(true)),
   updateRoutingConfig: vi.fn(() => Promise.resolve(true)),
   updateInstallConfig: vi.fn(() => Promise.resolve(true)),
-  updateMCPRouterConfig: vi.fn(() => Promise.resolve(true)),
   updateToolResultCompressionConfig: vi.fn(() => Promise.resolve(true)),
   updateToolResultCompressionConfigBatch: vi.fn(() => Promise.resolve(true)),
   updateOAuthServerConfig: vi.fn(() => Promise.resolve(true)),
@@ -129,7 +134,6 @@ export const settingsState = {
     allowedScopes: '',
     dynamicRegistration: { enabled: false, clientTtl: 0, allowedGrantTypes: [], requiresAuthentication: false },
   },
-  mcpRouterConfig: { apiKey: '', baseUrl: '' },
   toolResultCompressionConfig: { enabled: false, maxTokens: 2000, threshold: 500, strategy: 'truncate' },
   installConfig: { baseUrl: '', pythonIndexUrl: '', npmRegistry: '' },
   nameSeparator: '::',
@@ -179,4 +183,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   clearTauriEnv();
   emptyTKeys.clear();
+  // jsdom 未实现 scrollIntoView（Select/MultiSelect 键盘导航滚动用）
+  Element.prototype.scrollIntoView = vi.fn();
 });

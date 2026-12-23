@@ -1,0 +1,802 @@
+[
+  {
+    "key": "pages.rag.searching",
+    "en": "Searching…"
+  },
+  {
+    "key": "pages.rag.searchResults",
+    "en": "Search Results"
+  },
+  {
+    "key": "pages.rag.noResults",
+    "en": "No results found."
+  },
+  {
+    "key": "pages.rag.resultScore",
+    "en": "Relevance"
+  },
+  {
+    "key": "pages.rag.resultDoc",
+    "en": "Document"
+  },
+  {
+    "key": "pages.rag.tags",
+    "en": "Tags"
+  },
+  {
+    "key": "pages.rag.addTag",
+    "en": "Add tag"
+  },
+  {
+    "key": "pages.rag.tagPlaceholder",
+    "en": "Type a tag and press Enter…"
+  },
+  {
+    "key": "pages.rag.noTags",
+    "en": "No tags"
+  },
+  {
+    "key": "pages.rag.editTags",
+    "en": "Edit Tags"
+  },
+  {
+    "key": "pages.rag.saveTags",
+    "en": "Save Tags"
+  },
+  {
+    "key": "pages.rag.removeTags",
+    "en": "Remove Tags"
+  },
+  {
+    "key": "pages.rag.batchTags",
+    "en": "Batch Tags"
+  },
+  {
+    "key": "pages.rag.batchAddTags",
+    "en": "Batch Add Tags"
+  },
+  {
+    "key": "pages.rag.batchRemoveTags",
+    "en": "Batch Remove Tags"
+  },
+  {
+    "key": "pages.rag.batchTagsHint",
+    "en": "Comma-separated tags to add to / remove from the selected documents."
+  },
+  {
+    "key": "pages.rag.tagsSaved",
+    "en": "Tags saved"
+  },
+  {
+    "key": "pages.rag.filterByTags",
+    "en": "Filter by tags (optional)"
+  },
+  {
+    "key": "pages.rag.filterByTagsHint",
+    "en": "Only return documents that have at least one of these tags."
+  },
+  {
+    "key": "pages.rag.batchDelete",
+    "en": "Batch Delete"
+  },
+  {
+    "key": "pages.rag.selectAllPage",
+    "en": "Select All on Page"
+  },
+  {
+    "key": "pages.rag.deselectAllPage",
+    "en": "Deselect Page"
+  },
+  {
+    "key": "pages.rag.batchDeleteConfirm",
+    "en": "Delete the {{count}} selected document(s)? This also removes their vector records."
+  },
+  {
+    "key": "pages.rag.deleteConfirmSymlinkCount",
+    "en": "{{count}} symlink-method doc(s): only index records are removed, actual files are kept."
+  },
+  {
+    "key": "pages.rag.deleteConfirmCopyCount",
+    "en": "{{count}} copy-method doc(s): the copied files will also be deleted."
+  },
+  {
+    "key": "pages.rag.importMethod",
+    "en": "Import Method"
+  },
+  {
+    "key": "pages.rag.importMethodHelp",
+    "en": "View import method explanation"
+  },
+  {
+    "key": "pages.rag.symlink",
+    "en": "Symlink"
+  },
+  {
+    "key": "pages.rag.fileCopy",
+    "en": "File Copy"
+  },
+  {
+    "key": "pages.rag.symlinkHelp",
+    "en": "Records the original file path without copying it; editing the original can sync vectors via update, and deleting never touches the original."
+  },
+  {
+    "key": "pages.rag.fileCopyHelp",
+    "en": "Copies the file into the RAG directory; editing the original does not affect the imported copy; deleting removes the copy."
+  },
+  {
+    "key": "pages.rag.updateDialogTitle",
+    "en": "Update Document"
+  },
+  {
+    "key": "pages.rag.updateChecking",
+    "en": "Checking original file…"
+  },
+  {
+    "key": "pages.rag.updateOriginalLost",
+    "en": "Original file does not exist; cannot update from original. You can manually upload a file to overwrite."
+  },
+  {
+    "key": "pages.rag.updateOriginalChanged",
+    "en": "The original file has changed; update from original in one click."
+  },
+  {
+    "key": "pages.rag.updateNoChange",
+    "en": "No change in the original file. You can still manually upload a file to overwrite."
+  },
+  {
+    "key": "pages.rag.updateFromOriginal",
+    "en": "Update from original"
+  },
+  {
+    "key": "pages.rag.updateManualUpload",
+    "en": "Manually upload a file to update"
+  },
+  {
+    "key": "pages.rag.updateManualUploadLegacyHint",
+    "en": "This is a legacy document (no original path recorded). Please pick a file to update; the new file becomes the recorded original path for future update detection."
+  },
+  {
+    "key": "pages.rag.updateRecheck",
+    "en": "Re-check"
+  },
+  {
+    "key": "pages.rag.originalPath",
+    "en": "Original path"
+  },
+  {
+    "key": "pages.rag.batchUpdate",
+    "en": "Batch Update"
+  },
+  {
+    "key": "pages.rag.batchUpdateHint",
+    "en": "Scan all docs; auto re-index those whose source changed from the original"
+  },
+  {
+    "key": "pages.rag.batchViewProgress",
+    "en": "View Progress"
+  },
+  {
+    "key": "pages.rag.batchViewProgressHint",
+    "en": "View batch update progress"
+  },
+  {
+    "key": "pages.rag.batchScanChecking",
+    "en": "Scanning documents for updates…"
+  },
+  {
+    "key": "pages.rag.batchConfirmSummary",
+    "en": "Will scan all documents and auto re-index those with updates. Preview results:"
+  },
+  {
+    "key": "pages.rag.batchScanTotal",
+    "en": "Total docs"
+  },
+  {
+    "key": "pages.rag.batchScanToUpdate",
+    "en": "To update"
+  },
+  {
+    "key": "pages.rag.batchScanSkipped",
+    "en": "No update needed"
+  },
+  {
+    "key": "pages.rag.batchScanLost",
+    "en": "Original lost"
+  },
+  {
+    "key": "pages.rag.batchScanLostHint",
+    "en": "{{lost}} document(s) have a missing original file; they will be skipped (you can manually upload to overwrite)."
+  },
+  {
+    "key": "pages.rag.batchScanNone",
+    "en": "No documents need updating."
+  },
+  {
+    "key": "pages.rag.batchConfirmStart",
+    "en": "Start Update"
+  },
+  {
+    "key": "pages.rag.batchProgressTitle",
+    "en": "Batch Update Progress"
+  },
+  {
+    "key": "pages.rag.batchCheckingFile",
+    "en": "Checking: {{name}}"
+  },
+  {
+    "key": "pages.rag.batchPhaseDone",
+    "en": "Done"
+  },
+  {
+    "key": "pages.rag.batchCloseDialog",
+    "en": "Close (background task keeps running)"
+  },
+  {
+    "key": "pages.rag.batchCloseHint",
+    "en": "Closing the dialog does not stop the background task; click \"View Progress\" to reopen."
+  },
+  {
+    "key": "pages.rag.batchUpdateDone",
+    "en": "Batch update complete"
+  },
+  {
+    "key": "pages.rag.originalLostView",
+    "en": "Original file does not exist; cannot view content"
+  },
+  {
+    "key": "pages.rag.methodSymlink",
+    "en": "Symlink"
+  },
+  {
+    "key": "pages.rag.methodFileCopy",
+    "en": "Copy"
+  },
+  {
+    "key": "pages.rag.methodSymlinkTip",
+    "en": "Symlink · original path: {{path}}"
+  },
+  {
+    "key": "pages.rag.methodFileCopyTip",
+    "en": "File copy · original path: {{path}}"
+  },
+  {
+    "key": "pages.rag.originalLost",
+    "en": "Original file does not exist; cannot auto-update (you can manually upload to overwrite)"
+  },
+  {
+    "key": "pages.rag.originalLostTag",
+    "en": "Original lost"
+  },
+  {
+    "key": "pages.rag.tagSearchPlaceholder",
+    "en": "Filter by tag…"
+  },
+  {
+    "key": "pages.rag.tagSearchInputPlaceholder",
+    "en": "Search tags…"
+  },
+  {
+    "key": "pages.rag.tagSearchCount",
+    "en": "{{count}} tag(s)"
+  },
+  {
+    "key": "pages.rag.tagSearchClear",
+    "en": "Clear"
+  },
+  {
+    "key": "pages.rag.tagSearchEmpty",
+    "en": "No matching tags"
+  },
+  {
+    "key": "pages.rag.tagSearchEmptyAll",
+    "en": "No tags yet"
+  },
+  {
+    "key": "pages.rag.tagSearchLoading",
+    "en": "Searching…"
+  },
+  {
+    "key": "pages.rag.tagSearchLoadingMore",
+    "en": "Loading…"
+  },
+  {
+    "key": "pages.rag.tagSearchLoadMore",
+    "en": "Load more"
+  },
+  {
+    "key": "pages.rag.tagAddNew",
+    "en": "Add \"{{tag}}\""
+  },
+  {
+    "key": "pages.rag.batchUpdateFailed",
+    "en": "Batch update failed - see the logs"
+  },
+  {
+    "key": "pages.rag.contentUnavailableView",
+    "en": "Cannot read document content"
+  },
+  {
+    "key": "pages.rag.contentUnavailableOpen",
+    "en": "Cannot open file location"
+  },
+  {
+    "key": "pages.rag.docUpdateSection",
+    "en": "Document Update & Loading"
+  },
+  {
+    "key": "pages.rag.autoUpdateEnabled",
+    "en": "Auto-update documents on a schedule"
+  },
+  {
+    "key": "pages.rag.autoUpdateHint",
+    "en": "Periodically check every document's original file (md5 compare) in the background and auto re-index changed ones. Shares the same progress dialog and button state as the manual \"Batch Update\"."
+  },
+  {
+    "key": "pages.rag.autoUpdateInterval",
+    "en": "Check interval (minutes)"
+  },
+  {
+    "key": "pages.rag.autoUpdateIntervalHint",
+    "en": "Check originals for changes every N minutes. Range 1–1440 minutes (backend clamps to 60 s–24 h)."
+  },
+  {
+    "key": "pages.rag.unitMinutes",
+    "en": "min"
+  },
+  {
+    "key": "pages.rag.docLoadChunkKb",
+    "en": "Doc load size per page (KB)"
+  },
+  {
+    "key": "pages.rag.docLoadChunkKbHint",
+    "en": "How much content each View-dialog load returns (KB). Large docs load their first page only; click \"Load more\" to keep reading — avoids loading a huge document at once. Range 10–65536 KB."
+  },
+  {
+    "key": "pages.rag.viewLoadedHint",
+    "en": "Loaded {{loaded}} / {{total}} total"
+  },
+  {
+    "key": "pages.rag.viewLoadMore",
+    "en": "Load more"
+  },
+  {
+    "key": "pages.rag.viewLoadMoreHint",
+    "en": "Load the next page of content"
+  },
+  {
+    "key": "pages.rag.chunksShownCount",
+    "en": "Loaded {{shown}} / {{total}} chunks"
+  },
+  {
+    "key": "pages.rag.chunksLoadMore",
+    "en": "Load {{count}} more"
+  },
+  {
+    "key": "pages.rag.chunksAllLoaded",
+    "en": "All chunks loaded"
+  },
+  {
+    "key": "pages.rag.extractFailed",
+    "en": "{{name}}: content extraction failed ({{reason}})"
+  },
+  {
+    "key": "pages.rag.ocrMissingTitle",
+    "en": "OCR Engine Unavailable"
+  },
+  {
+    "key": "pages.rag.ocrMissingBody",
+    "en": "This platform ({{platform}}) lacks an OCR engine, so text in images cannot be recognized (needed for standalone image imports and embedded images in PDF/Office documents)."
+  },
+  {
+    "key": "pages.rag.ocrMissingLangs",
+    "en": "Missing language packs: {{langs}}"
+  },
+  {
+    "key": "pages.rag.ocrPreflightHint",
+    "en": "This platform lacks an OCR engine (Linux requires tesseract). Image text recognition will be unavailable."
+  },
+  {
+    "key": "pages.rag.ocrInstallCopy",
+    "en": "Copy command"
+  },
+  {
+    "key": "pages.rag.ocrInstallCopyFailed",
+    "en": "Copy failed"
+  },
+  {
+    "key": "pages.rag.ocrInstallHint",
+    "en": "Re-import after installation."
+  },
+  {
+    "key": "pages.rag.ocrInstallApt",
+    "en": "sudo apt install tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng"
+  },
+  {
+    "key": "pages.rag.ocrInstallDnf",
+    "en": "sudo dnf install tesseract tesseract-langpack-chi_sim tesseract-langpack-eng"
+  },
+  {
+    "key": "pages.rag.ocrInstallPacman",
+    "en": "sudo pacman -S tesseract tesseract-data-chi_sim tesseract-data-eng"
+  },
+  {
+    "key": "pages.rag.ocrInstallOther",
+    "en": "Install tesseract-ocr (with chi_sim / eng language packs): https://github.com/tesseract-ocr/tesseract"
+  },
+  {
+    "key": "pages.rag.dataSource",
+    "en": "Data Source"
+  },
+  {
+    "key": "pages.rag.dataSourceFile",
+    "en": "Files"
+  },
+  {
+    "key": "pages.rag.dataSourceFileHint",
+    "en": "Pick one or more local files"
+  },
+  {
+    "key": "pages.rag.dataSourceFolder",
+    "en": "Folder"
+  },
+  {
+    "key": "pages.rag.dataSourceFolderHint",
+    "en": "Pick a local folder; optionally scan subdirectories"
+  },
+  {
+    "key": "pages.rag.dataSourceGit",
+    "en": "Git"
+  },
+  {
+    "key": "pages.rag.dataSourceGitHint",
+    "en": "Fetch remote repository files via Git"
+  },
+  {
+    "key": "pages.rag.dataSourceTool",
+    "en": "MCP Tool"
+  },
+  {
+    "key": "pages.rag.legacyFileSource",
+    "en": "Files"
+  },
+  {
+    "key": "pages.rag.gitRepoUrl",
+    "en": "https://github.com/user/repo.git or git@host:user/repo.git"
+  },
+  {
+    "key": "pages.rag.gitBranch",
+    "en": "Branch (optional)"
+  },
+  {
+    "key": "pages.rag.gitUsername",
+    "en": "Username (required for SSH/HTTP auth)"
+  },
+  {
+    "key": "pages.rag.gitPassword",
+    "en": "Password / Token (optional)"
+  },
+  {
+    "key": "pages.rag.gitAuthHint",
+    "en": "Leave empty for public repos; private repos need username + password/token"
+  },
+  {
+    "key": "pages.rag.gitFetchAndScan",
+    "en": "Fetch & Scan"
+  },
+  {
+    "key": "pages.rag.gitCloning",
+    "en": "Fetching repository…"
+  },
+  {
+    "key": "pages.rag.gitUrlRequired",
+    "en": "Enter a repository URL"
+  },
+  {
+    "key": "pages.rag.gitScanEmpty",
+    "en": "No importable files found in the repository"
+  },
+  {
+    "key": "pages.rag.gitFetchFailed",
+    "en": "Failed to fetch repository"
+  },
+  {
+    "key": "pages.rag.gitRecentSources",
+    "en": "Imported sources"
+  },
+  {
+    "key": "pages.rag.gitRecentPick",
+    "en": "Select…"
+  },
+  {
+    "key": "pages.rag.gitAuthRequiredTitle",
+    "en": "Repository requires authentication"
+  },
+  {
+    "key": "pages.rag.gitAuthRequiredBody",
+    "en": "The remote repository requires authentication. Enter the username and password (or token) for this data source. Credentials are stored per source in the OS keychain — no re-entry on later updates."
+  },
+  {
+    "key": "pages.rag.viewFlat",
+    "en": "Flat"
+  },
+  {
+    "key": "pages.rag.viewFlatTitle",
+    "en": "Flat view"
+  },
+  {
+    "key": "pages.rag.viewTree",
+    "en": "Tree"
+  },
+  {
+    "key": "pages.rag.viewTreeTitle",
+    "en": "Group by data source / directory tree"
+  },
+  {
+    "key": "pages.rag.treeDocCount",
+    "en": "{{count}} docs"
+  },
+  {
+    "key": "pages.rag.treeEmpty",
+    "en": "No documents to show"
+  },
+  {
+    "key": "pages.rag.treeCollapsedHint",
+    "en": "Collapsed — {{count}} docs"
+  },
+  {
+    "key": "pages.rag.gitDepth",
+    "en": "depth"
+  },
+  {
+    "key": "pages.rag.gitDepthHint",
+    "en": "Clone depth: 1 = latest commit only (default, fastest); higher = more history, slower"
+  },
+  {
+    "key": "pages.rag.gitAuthFailed",
+    "en": "Authentication failed: enter the username and password (or token) for this data source, then retry"
+  },
+  {
+    "key": "pages.rag.expandAll",
+    "en": "Expand all"
+  },
+  {
+    "key": "pages.rag.collapseAll",
+    "en": "Collapse all"
+  },
+  {
+    "key": "pages.rag.gitAdvanced",
+    "en": "More options"
+  },
+  {
+    "key": "pages.rag.gitAdvancedShow",
+    "en": "Show branch / clone depth / credentials"
+  },
+  {
+    "key": "pages.rag.gitAdvancedHide",
+    "en": "Hide advanced options"
+  },
+  {
+    "key": "pages.rag.batchScanAdded",
+    "en": "New source files"
+  },
+  {
+    "key": "pages.rag.batchScanRemoved",
+    "en": "Removed source files"
+  },
+  {
+    "key": "pages.rag.batchScanSyncHint",
+    "en": "Folder/Git sources will be synced: import {{added}} new file(s), remove {{removed}} doc(s) whose source file no longer exists."
+  },
+  {
+    "key": "pages.rag.batchSyncingSources",
+    "en": "Syncing sources (importing new / removing stale docs)…"
+  },
+  {
+    "key": "pages.rag.batchGitAuthError",
+    "en": "Git repo {{repo}} authentication failed (credentials may have changed); this update is based on the old clone — re-select the repo in Import > Git source and enter the new credentials."
+  },
+  {
+    "key": "pages.rag.batchGitOtherError",
+    "en": "Failed to pull Git repo {{repo}} (address may have moved or network unreachable); this update is based on the old clone: {{message}}"
+  },
+  {
+    "key": "pages.rag.updateGitAuthError",
+    "en": "Git repo authentication failed (credentials may have changed); this check is based on the old clone. Re-select the repo in Import > Git source and enter the new credentials."
+  },
+  {
+    "key": "pages.rag.updateGitOtherError",
+    "en": "Failed to pull Git repo (address may have moved or network unreachable); this check is based on the old clone: {{message}}"
+  },
+  {
+    "key": "pages.rag.batchGitWarningsTitle",
+    "en": "Git source status (click to view)"
+  },
+  {
+    "key": "pages.rag.batchGitWarningsLoading",
+    "en": "Checking Git source status…"
+  },
+  {
+    "key": "pages.rag.batchGitWarningsNone",
+    "en": "All Git sources are healthy"
+  },
+  {
+    "key": "pages.rag.gitSshHint",
+    "en": "SSH remotes use your local SSH key first; for password-auth servers just fill in the username and password"
+  },
+  {
+    "key": "pages.rag.gitSshAuthFailed",
+    "en": "SSH authentication failed: for password login the username must be YOUR account on the server (not the conventional git) — verify username and password; for key login check your local SSH key / known_hosts"
+  },
+  {
+    "key": "pages.rag.gitCancelFetch",
+    "en": "Cancel"
+  },
+  {
+    "key": "pages.rag.docCount",
+    "en": "docs"
+  },
+  {
+    "key": "pages.rag.sourceSyncTitle",
+    "en": "Auto sync"
+  },
+  {
+    "key": "pages.rag.sourceSyncSub",
+    "en": "Runs on update checks"
+  },
+  {
+    "key": "pages.rag.sourceSyncAddShort",
+    "en": "Sync new files"
+  },
+  {
+    "key": "pages.rag.sourceSyncAddDesc",
+    "en": "Auto-import files appearing in the data source"
+  },
+  {
+    "key": "pages.rag.sourceSyncRemoveShort",
+    "en": "Sync deleted files"
+  },
+  {
+    "key": "pages.rag.sourceSyncRemoveDesc",
+    "en": "Remove docs whose source file vanished"
+  },
+  {
+    "key": "pages.rag.dataSourceFileDesc",
+    "en": "Pick one or more local files"
+  },
+  {
+    "key": "pages.rag.dataSourceFolderDesc",
+    "en": "Scan directories recursively"
+  },
+  {
+    "key": "pages.rag.dataSourceGitDesc",
+    "en": "Fetch files from a remote repo"
+  },
+  {
+    "key": "pages.rag.uploadSummary",
+    "en": "Import finished: {{success}} succeeded, {{failed}} failed"
+  },
+  {
+    "key": "pages.rag.andMoreFailures",
+    "en": "…and {{count}} more failures"
+  },
+  {
+    "key": "pages.rag.chunkProgress",
+    "en": "Chunk progress"
+  },
+  {
+    "key": "pages.rag.chunkingInProgress",
+    "en": "Chunking…"
+  },
+  {
+    "key": "pages.rag.excludedBadge",
+    "en": "Excluded"
+  },
+  {
+    "key": "pages.rag.excludedBadgeTip",
+    "en": "Excluded: update checks will ignore this file"
+  },
+  {
+    "key": "pages.rag.excludeAdd",
+    "en": "Exclude this file (ignored by update checks)"
+  },
+  {
+    "key": "pages.rag.excludeRemove",
+    "en": "Remove exclusion (resume update checks)"
+  },
+  {
+    "key": "pages.rag.excludeAddDir",
+    "en": "Exclude all files in this folder (ignored by update checks)"
+  },
+  {
+    "key": "pages.rag.excludeRemoveDir",
+    "en": "Remove exclusion for all files in this folder"
+  },
+  {
+    "key": "pages.rag.excludeNoPath",
+    "en": "This document has no recorded original path and cannot be excluded"
+  },
+  {
+    "key": "pages.rag.excludeToggleFailed",
+    "en": "Failed to update exclusion status"
+  },
+  {
+    "key": "pages.rag.excludeRemovedToast",
+    "en": "Exclusion removed — the file resumes update checks"
+  },
+  {
+    "key": "pages.rag.batchExclude",
+    "en": "Exclude updates"
+  },
+  {
+    "key": "pages.rag.batchExcludeHint",
+    "en": "Exclude / re-include all selected files (ignored by update checks)"
+  },
+  {
+    "key": "pages.rag.batchScanExcluded",
+    "en": "Excluded (ignored)"
+  },
+  {
+    "key": "pages.rag.updateExcludedHint",
+    "en": "This file is excluded: batch update, auto update and source sync all ignore it (manual upload still works)."
+  },
+  {
+    "key": "pages.rag.updateReinclude",
+    "en": "Remove exclusion"
+  },
+  {
+    "key": "pages.rag.refreshSource",
+    "en": "Update this source (fetch remote + sync adds/removals + re-index changed files)"
+  },
+  {
+    "key": "pages.rag.refreshFolder",
+    "en": "Update this folder (sync adds/removals + re-index changed files)"
+  },
+  {
+    "key": "pages.rag.renameSource",
+    "en": "Rename"
+  },
+  {
+    "key": "pages.rag.renameSourcePlaceholder",
+    "en": "Enter an alias (leave empty to restore the default name)"
+  },
+  {
+    "key": "pages.rag.renameSourceHint",
+    "en": "The alias is display-only; clear it to restore the default name."
+  },
+  {
+    "key": "pages.rag.renameSourceDone",
+    "en": "Alias updated"
+  },
+  {
+    "key": "pages.rag.renameSourceFailed",
+    "en": "Failed to save alias"
+  },
+  {
+    "key": "pages.rag.importAliasPlaceholder",
+    "en": "Source alias (optional, empty = default name)"
+  },
+  {
+    "key": "pages.rag.importAliasPickFirst",
+    "en": "Available after picking a folder"
+  },
+  {
+    "key": "pages.rag.importAliasPickFirstGit",
+    "en": "Available after the repo is fetched"
+  },
+  {
+    "key": "pages.rag.sourceAliasTitle",
+    "en": "Source alias"
+  },
+  {
+    "key": "pages.rag.refreshFile",
+    "en": "Update these files (re-index changed files)"
+  },
+  {
+    "key": "pages.rag.refreshFileGroupScope",
+    "en": "「Files」 group (single-file imports + docs without a recorded origin)"
+  },
+  {
+    "key": "pages.rag.excludeFileGroupAdd",
+    "en": "Exclude these files (ignored by update checks)"
+  }
+]

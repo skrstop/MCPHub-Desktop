@@ -171,8 +171,7 @@ const LogViewer: React.FC<LogViewerProps> = ({ logs, isLoading = false, error = 
 
       <div
         ref={logContainerRef}
-        className="flex-grow p-2 overflow-auto bg-card rounded-b-md font-mono text-sm"
-        style={{ maxHeight: 'calc(100vh - 300px)' }}
+        className="flex-grow min-h-0 p-2 overflow-auto bg-card rounded-b-md font-mono text-sm"
       >
         {(isLoading || (searchActive && searchLoading)) ? (
           <div className="flex justify-center items-center h-full">
@@ -207,6 +206,12 @@ const LogViewer: React.FC<LogViewerProps> = ({ logs, isLoading = false, error = 
                 {log.source === 'main' ? t('logs.main') : t('logs.child')}
                 {log.processId ? ` (${log.processId})` : ''}
               </Badge>
+              {/* #1876：工具归属徽标（有值才显示） */}
+              {log.toolName ? (
+                <Badge variant="default" className="mr-2 bg-purple-100 text-purple-700">
+                  {log.toolName}
+                </Badge>
+              ) : null}
               <span className="whitespace-pre-wrap">{log.message}</span>
             </div>
           ))

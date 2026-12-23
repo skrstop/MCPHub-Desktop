@@ -138,7 +138,7 @@ const renderRag = () =>
 const doc = (id: string): RagDocInfo => ({ id, name: `doc-${id}` } as RagDocInfo);
 const settings = {
   vectorWeight: 0.9, keywordWeight: 0.1, maxResults: 20, scoreThreshold: 0.65,
-  chunkSize: 0, chunkOverlap: 0, autoUpdateEnabled: true, autoUpdateIntervalSecs: 300,
+  chunkSize: 0, chunkOverlap: 0, chunkStrategy: 'auto', autoUpdateEnabled: true, autoUpdateIntervalSecs: 300,
   docLoadChunkKb: 200, sourceSyncAddEnabled: false, sourceSyncRemoveEnabled: true, historyRetention: 3,
 };
 

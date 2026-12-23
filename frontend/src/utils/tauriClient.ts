@@ -236,6 +236,16 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
       },
     };
   }
+  // #1720 L2：工具级标签（GET/PUT /servers/:s/tools/:t/tags）
+  if (segs[0] === 'servers' && segs.length === 6 && segs[2] === 'tools' && segs[4] === 'tags') {
+    const toolName = decodeURIComponent(segs[3]);
+    if (m === 'GET')
+      return { command: 'get_server_tool_tags', args: { serverName: decodeURIComponent(segs[1]), itemName: toolName } };
+    if (m === 'PUT') {
+      const b = body as { tags?: string[] } | null;
+      return { command: 'update_server_tool_tags', args: { serverName: decodeURIComponent(segs[1]), itemName: toolName, tags: b?.tags ?? [] } };
+    }
+  }
   if (
     segs[0] === 'servers' &&
     segs.length >= 5 &&
@@ -341,6 +351,7 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
       sharedWithUsers?: string[];
       sharedWithUserGroups?: string[];
       skillsDelivery?: string;
+      pluginName?: string;
     } | null;
     return {
       command: 'update_group',
@@ -357,6 +368,7 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
           sharedWithUsers: b?.sharedWithUsers,
           sharedWithUserGroups: b?.sharedWithUserGroups,
           skillsDelivery: b?.skillsDelivery,
+          pluginName: b?.pluginName,
         },
       },
     };
@@ -375,6 +387,19 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
   }
   if (segs[0] === 'groups' && segs.length === 2 && m === 'DELETE')
     return { command: 'delete_group', args: { id: segs[1] } };
+  // T16.3：Git 插件市场（admin 命令面）。
+  if (segs[0] === 'groups' && segs.length === 4 && segs[2] === 'marketplace' && segs[3] === 'git' && m === 'GET')
+    return { command: 'git_marketplace_read', args: { id: decodeURIComponent(segs[1]) } };
+  if (segs[0] === 'groups' && segs.length === 4 && segs[2] === 'marketplace' && segs[3] === 'git' && m === 'PUT')
+    return { command: 'git_marketplace_save', args: { id: decodeURIComponent(segs[1]), input: body } };
+  if (segs[0] === 'groups' && segs.length === 4 && segs[2] === 'marketplace' && segs[3] === 'git' && m === 'DELETE') {
+    const b = body as { revision?: string } | null;
+    return { command: 'git_marketplace_delete', args: { id: decodeURIComponent(segs[1]), revision: b?.revision ?? '' } };
+  }
+  if (segs[0] === 'groups' && segs.length === 5 && segs[2] === 'marketplace' && segs[3] === 'git' && segs[4] === 'publish' && m === 'POST') {
+    const b = body as { revision?: string } | null;
+    return { command: 'git_marketplace_publish', args: { id: decodeURIComponent(segs[1]), revision: b?.revision ?? '' } };
+  }
   // Add server to group: POST /groups/:id/servers { serverName }
   if (segs[0] === 'groups' && segs[2] === 'servers' && segs.length === 3 && m === 'POST') {
     const b = body as { serverName?: string } | null;
@@ -481,6 +506,31 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
   }
   if (segs[0] === 'users' && segs.length === 2 && m === 'DELETE')
     return { command: 'delete_user', args: { username: decodeURIComponent(segs[1]) } };
+
+  // ── User groups (first-class, name-keyed) — #1777 ─────────────────────
+  // 判定顺序：members（segs.length===3）→ 单名（segs.length===2）→ 精确路径。
+  if (segs[0] === 'user-groups') {
+    const groupName = segs[1] ? decodeURIComponent(segs[1]) : '';
+    if (segs.length === 3 && segs[2] === 'members' && m === 'GET')
+      return { command: 'get_user_group_members', args: { name: groupName } };
+    if (segs.length === 3 && segs[2] === 'members' && m === 'PUT') {
+      const b = body as { usernames?: string[] } | null;
+      return { command: 'set_user_group_members', args: { name: groupName, usernames: b?.usernames ?? [] } };
+    }
+    if (segs.length === 2 && m === 'GET')
+      return { command: 'get_user_group', args: { name: groupName } };
+    if (segs.length === 2 && m === 'PUT') {
+      const b = body as { name?: string; description?: string } | null;
+      return { command: 'update_user_group', args: { name: groupName, newName: b?.name, description: b?.description } };
+    }
+    if (segs.length === 2 && m === 'DELETE')
+      return { command: 'delete_user_group', args: { name: groupName } };
+  }
+  if (p === 'user-groups' && m === 'GET') return { command: 'list_user_groups', args: {} };
+  if (p === 'user-groups' && m === 'POST') {
+    const b = body as { name?: string; description?: string } | null;
+    return { command: 'create_user_group', args: { name: b?.name, description: b?.description } };
+  }
 
   // Settings (full config + bearerKeys, used by SettingsContext)
   if (p === 'settings' && m === 'GET') return { command: 'get_settings', args: {} };
@@ -622,7 +672,12 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
     if (segs[1] === 'cleanup' && m === 'DELETE') {
       const qsIdx = endpoint.indexOf('?');
       const qs = qsIdx >= 0 ? new URLSearchParams(endpoint.slice(qsIdx + 1)) : new URLSearchParams();
-      return { command: 'cleanup_activity_logs', args: { daysOld: Number(qs.get('daysOld') ?? 30) } };
+      const raw = qs.get('daysOld');
+      const daysOld = raw === null ? 30 : Number(raw);
+      if (!Number.isSafeInteger(daysOld)) {
+        throw new Error('daysOld must be a safe integer');
+      }
+      return { command: 'cleanup_activity_logs', args: { daysOld: raw === null ? null : daysOld } };
     }
     if (m === 'GET') {
       const qsIdx = endpoint.indexOf('?');
@@ -648,6 +703,32 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
 
   // Market endpoints — reads from bundled servers.json catalog
   if (segs[0] === 'market') {
+    // HostedMarket（MCPHub Registry）目录代理 —— 必须在 list_market_servers 兜底之前
+    if (m === 'GET' && segs[1] === 'catalog') {
+      if (segs.length === 2) {
+        const qsIdx = endpoint.indexOf('?');
+        const qs = qsIdx >= 0 ? new URLSearchParams(endpoint.slice(qsIdx + 1)) : new URLSearchParams();
+        return {
+          command: 'get_hosted_market_catalog',
+          args: {
+            q: qs.get('q') ?? '',
+            category: qs.get('category') ?? '',
+            transport: qs.get('transport') ?? '',
+            page: Number(qs.get('page') ?? '1') || 1,
+            pageSize: Number(qs.get('pageSize') ?? '12') || 12,
+          },
+        };
+      }
+      if (segs.length === 3 && segs[2] === 'categories')
+        return { command: 'get_hosted_market_categories', args: {} };
+      if (segs.length === 3 && segs[2] === 'featured')
+        return { command: 'get_hosted_market_featured', args: {} };
+      if (segs.length === 4)
+        return {
+          command: 'get_hosted_market_detail',
+          args: { author: decodeURIComponent(segs[2]), name: decodeURIComponent(segs[3]) },
+        };
+    }
     if (p === 'market/categories') return { command: 'get_market_categories', args: {} };
     if (p === 'market/tags') return { command: 'get_market_tags', args: {} };
     // /market/categories/:cat and /market/tags/:tag — filter list
@@ -703,42 +784,6 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
         },
       };
     }
-    return { command: '__stub__', args: { __response: { success: true, data: null } } };
-  }
-
-  if (segs[0] === 'cloud') {
-    // /cloud/servers/search?query=...
-    if (segs[1] === 'servers' && segs[2] === 'search' && m === 'GET') {
-      const qsIdx = endpoint.indexOf('?');
-      const qs = qsIdx >= 0 ? new URLSearchParams(endpoint.slice(qsIdx + 1)) : new URLSearchParams();
-      return { command: '__cloud_server_search__', args: { query: qs.get('query') ?? '' } };
-    }
-    // /cloud/servers/:name/tools
-    if (segs[1] === 'servers' && segs[2] && segs[3] === 'tools' && m === 'GET')
-      return { command: 'get_cloud_server_tools', args: { server: decodeURIComponent(segs[2]) } };
-    // /cloud/servers/:name — return single server object from list
-    if (segs[1] === 'servers' && segs[2] && m === 'GET')
-      return { command: '__cloud_server_by_name__', args: { name: decodeURIComponent(segs[2]) } };
-    // /cloud/servers
-    if (segs[1] === 'servers' && m === 'GET')
-      return { command: 'list_cloud_servers', args: {} };
-    // /cloud/servers/:name/tools/:tool/call — tool calls for remote MCPRouter
-    // cloud servers are not supported by the desktop client. Must NOT fall
-    // through to the success stub below: callServerTool treats success:true
-    // as a real invocation and would show a false "call succeeded" toast.
-    if (segs[1] === 'servers' && segs[2] && segs[3] === 'tools' && m === 'POST')
-      return {
-        command: '__stub__',
-        args: {
-          __response: {
-            success: false,
-            message: 'Tool calls for cloud (MCPRouter) servers are not supported in desktop mode',
-          },
-        },
-      };
-    // /cloud/categories and /cloud/tags — no separate cloud equivalents, return empty
-    if (segs[1] === 'categories' || segs[1] === 'tags')
-      return { command: '__stub__', args: { __response: { success: true, data: [] } } };
     return { command: '__stub__', args: { __response: { success: true, data: null } } };
   }
 
@@ -854,6 +899,14 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
       return { command: 'cleanup_remote_skill', args: {} };
     }
 
+    // POST /skills/pick-archive — OS 文件对话框选 .zip（POST 守卫使其在 catch-all 之后仍安全）
+    if (segs[1] === 'pick-archive' && m === 'POST') return { command: 'pick_skill_archive', args: {} };
+    // POST /skills/import-archive — zip 归档导入
+    if (segs[1] === 'import-archive' && m === 'POST') {
+      const b = body as { path?: string } | null;
+      return { command: 'import_skill_archive', args: { path: b?.path ?? '' } };
+    }
+
     // POST /skills/export — export skills to agents (Phase 2.4: real command)
     if (segs[1] === 'export' && m === 'POST') {
       const b = body as { skillIds?: string[]; agentIds?: string[]; method?: string } | null;
@@ -944,6 +997,59 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
       };
     }
 
+    // B13/T14.3 技能历史修订（上游 #1832 REST 面语义）：
+    // GET /skills/:id/revisions
+    if (segs.length === 3 && segs[2] === 'revisions' && m === 'GET') {
+      return {
+        command: 'list_skill_revisions',
+        args: { id: decodeURIComponent(segs[1]) },
+      };
+    }
+    // GET /skills/:id/revisions/:revision/files?path=... — 修订文件内容预览
+    if (segs.length === 5 && segs[2] === 'revisions' && segs[4] === 'files' && m === 'GET') {
+      return {
+        command: 'read_skill_revision_file',
+        args: {
+          id: decodeURIComponent(segs[1]),
+          revision: Number(segs[3]),
+          path: String(new URLSearchParams(endpoint.split('?')[1] || '').get('path') ?? ''),
+        },
+      };
+    }
+    // POST /skills/:id/revisions/:revision/restore — 设为主版本
+    if (segs.length === 5 && segs[2] === 'revisions' && segs[4] === 'restore' && m === 'POST') {
+      return {
+        command: 'restore_skill_revision',
+        args: { id: decodeURIComponent(segs[1]), revision: Number(segs[3]) },
+      };
+    }
+    // DELETE /skills/:id/revisions/:revision
+    if (segs.length === 4 && segs[2] === 'revisions' && m === 'DELETE') {
+      return {
+        command: 'delete_skill_revision',
+        args: { id: decodeURIComponent(segs[1]), revision: Number(segs[3]) },
+      };
+    }
+    // GET /skills/:id/file-digests?side=revision|live&revision=N — 逐文件指纹（比对数据源）
+    if (segs.length === 3 && segs[2] === 'file-digests' && m === 'GET') {
+      const q = new URLSearchParams(endpoint.split('?')[1] || '');
+      return {
+        command: 'list_skill_file_digests',
+        args: {
+          id: decodeURIComponent(segs[1]),
+          side: String(q.get('side') ?? 'live'),
+          revision: q.get('revision') ? Number(q.get('revision')) : undefined,
+        },
+      };
+    }
+    // POST /skills/:id/revisions/:revision/open-dir — 打开修订快照文件夹
+    if (segs.length === 5 && segs[2] === 'revisions' && segs[4] === 'open-dir' && m === 'POST') {
+      return {
+        command: 'open_skill_revision_dir',
+        args: { id: decodeURIComponent(segs[1]), revision: Number(segs[3]) },
+      };
+    }
+
     // DELETE /skills/:id — plain library delete (kept for compatibility)
     if (m === 'DELETE' && segs.length === 2)
       return { command: '__stub__', args: { __response: { success: true } } };
@@ -976,11 +1082,45 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
   // POST /smart-routing/search — relevance search over the smart tool index
   // (ServersPage dialog; same hybrid engine as the $smart meta tool).
   if (p === 'smart-routing/search' && m === 'POST') {
-    const b = body as { query?: string; scope?: string; limit?: number } | null;
+    const b = body as {
+      query?: string;
+      scope?: string;
+      limit?: number;
+      tags?: string[];
+      servers?: string[];
+    } | null;
     return {
       command: 'smart_routing_search',
-      args: { payload: { query: b?.query ?? '', scope: b?.scope ?? 'all', limit: b?.limit } },
+      args: {
+        payload: {
+          query: b?.query ?? '',
+          scope: b?.scope ?? 'all',
+          limit: b?.limit,
+          tags: b?.tags ?? null,
+          servers: b?.servers ?? null,
+        },
+      },
     };
+  }
+
+  // ── 模型总开关 + 系统资源占用（用户直接指令 2026-12-21）──
+  if (segs[0] === 'mv' && segs[1] === 'master') {
+    // GET /mv/master — 总开关状态
+    if (segs[2] === undefined && m === 'GET')
+      return { command: 'mv_master_status', args: {} };
+    // PUT /mv/master/vector — 向量模型总开关
+    if (segs[2] === 'vector' && m === 'PUT') {
+      const b = body as { enabled?: boolean } | null;
+      return { command: 'mv_set_vector_master', args: { enabled: b?.enabled ?? false } };
+    }
+    // PUT /mv/master/decision — 决策模型总开关
+    if (segs[2] === 'decision' && m === 'PUT') {
+      const b = body as { enabled?: boolean } | null;
+      return { command: 'mv_set_decision_master', args: { enabled: b?.enabled ?? false } };
+    }
+  }
+  if (segs[0] === 'system' && segs[1] === 'resource-usage' && m === 'GET') {
+    return { command: 'system_resource_usage', args: {} };
   }
 
   if (segs[0] === 'decision') {
@@ -1060,6 +1200,9 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
       return { command: 'decision_history_clear', args: {} };
   }
 
+  // GET /admin/tools-docs — admin MCP tool catalog (documentation command, T5.3)
+  if (segs[0] === 'admin' && segs[1] === 'tools-docs' && m === 'GET')
+    return { command: 'admin_tools_docs', args: {} };
   if (segs[0] === 'rag') {
     // GET /rag/status — runtime status (switch state)
     if (segs[1] === 'status' && m === 'GET')
@@ -1095,6 +1238,14 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
     if (segs[1] === 'docs' && segs[2] === 'history' && segs[3] === 'delete' && m === 'POST') {
       const b = body as { docId?: string; versions?: number[] } | null;
       return { command: 'delete_rag_doc_history', args: { docId: b?.docId ?? '', versions: b?.versions ?? [] } };
+    }
+    // POST /rag/docs/history/restore — B13/T14.3 设为主版本（当前入史 + 历史上台）
+    if (segs[1] === 'docs' && segs[2] === 'history' && segs[3] === 'restore' && m === 'POST') {
+      const b = body as { docId?: string; version?: number } | null;
+      return {
+        command: 'restore_rag_doc_history',
+        args: { docId: b?.docId ?? '', version: b?.version ?? 0 },
+      };
     }
     // POST /rag/docs/history/diff — diff two versions (toVersion omitted = current)
     if (segs[1] === 'docs' && segs[2] === 'history' && segs[3] === 'diff' && m === 'POST') {
@@ -1506,10 +1657,10 @@ export function transformTauriResponse(command: string, result: unknown): unknow
   if (command === 'smart_routing_status') {
     return { success: true, data: result };
   }
-  // smart_routing_search returns Vec<SmartSearchResult> (camelCase serde).
+  // smart_routing_search now returns a SmartSearchResponse envelope
+  // (items/total/unmatchedTags/unmatchedServers/availableTags, camelCase serde).
   if (command === 'smart_routing_search') {
-    const arr = Array.isArray(result) ? result : [];
-    return { success: true, data: arr };
+    return { success: true, data: result };
   }
   // get_server_oauth_status returns a plain status string.
   if (command === 'get_server_oauth_status') {
@@ -1823,6 +1974,7 @@ export function transformTauriResponse(command: string, result: unknown): unknow
       source: (e.serverName as string) ?? 'system',
       message: (e.message as string) ?? '',
       processId: e.id as string,
+      ...(e.toolName ? { toolName: e.toolName as string } : {}),
     }));
     return { success: true, data: logs, total: logs.length };
   }
@@ -1843,32 +1995,6 @@ export function transformTauriResponse(command: string, result: unknown): unknow
 export async function invokeMapped<T>(command: string, args: Record<string, unknown>): Promise<T> {
   if (command === '__stub__') {
     return (args.__response as T) ?? ({ success: true } as T);
-  }
-  // Cloud: fetch all then filter by name
-  if (command === '__cloud_server_by_name__') {
-    const servers = await invoke<unknown[]>('list_cloud_servers', {});
-    const name = String(args.name ?? '');
-    const found = (servers ?? []).find((s: unknown) => {
-      const srv = s as Record<string, unknown>;
-      return srv.name === name || srv.config_name === name;
-    });
-    if (found) return { success: true, data: found } as T;
-    return { success: false, message: 'Server not found' } as T;
-  }
-  // Cloud: search servers client-side
-  if (command === '__cloud_server_search__') {
-    const servers = await invoke<unknown[]>('list_cloud_servers', {});
-    const query = String(args.query ?? '').toLowerCase();
-    const filtered = query
-      ? (servers ?? []).filter((s: unknown) => {
-          const srv = s as Record<string, unknown>;
-          return (
-            String(srv.name ?? '').toLowerCase().includes(query) ||
-            String(srv.description ?? '').toLowerCase().includes(query)
-          );
-        })
-      : (servers ?? []);
-    return { success: true, data: filtered } as T;
   }
   // Batch server add — loop client-side rather than adding a dedicated Rust command
   if (command === '__batch_servers__') {

@@ -48,6 +48,38 @@ export function skillPublicationStatus(publication: SkillPublicationLike, groups
   return { configured, available, label };
 }
 
+export function skillPublicationTone(label: string): 'ok' | 'warn' | 'muted' {
+  if (label === 'skills.published') return 'ok';
+  if (label === 'skills.paused') return 'warn';
+  return 'muted';
+}
+
+export function skillPublicationFeedbackKey(
+  before: SkillPublicationLike,
+  after: SkillPublicationLike,
+):
+  | 'skills.publishedSuccess'
+  | 'skills.unpublishedSuccess'
+  | 'skills.pausedSuccess'
+  | 'skills.resumedSuccess'
+  | 'skills.publicationSaved' {
+  const beforeConfigured = (before.groupIds ?? []).length + Number(before.global ?? false);
+  const afterConfigured = (after.groupIds ?? []).length + Number(after.global ?? false);
+  if (beforeConfigured === 0 && afterConfigured > 0 && after.enabled) {
+    return 'skills.publishedSuccess';
+  }
+  if (beforeConfigured > 0 && afterConfigured === 0) {
+    return 'skills.unpublishedSuccess';
+  }
+  if (before.enabled && !after.enabled && afterConfigured > 0) {
+    return 'skills.pausedSuccess';
+  }
+  if (!before.enabled && after.enabled && afterConfigured > 0) {
+    return 'skills.resumedSuccess';
+  }
+  return 'skills.publicationSaved';
+}
+
 export function buildSkillPublicationUpdate(options: {
   skill: Pick<Skill, 'enabled' | 'global' | 'groupIds'>;
   destination: {

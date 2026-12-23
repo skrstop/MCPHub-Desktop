@@ -34,5 +34,5 @@ export const slugifyServerName = (name: string): string => {
     .replace(/\.{2,}/g, '.')
     .replace(/^-+|-+$/g, '')
     .slice(0, SERVER_NAME_MAX_LENGTH);
-  return slugged || 'server';
+  return !slugged || slugged === '.' ? 'server' : slugged;
 };

@@ -1,0 +1,349 @@
+[
+  {
+    "key": "app.title",
+    "desktop_en": "MCPHub Desktop",
+    "upstream_en": "MCPHub Dashboard",
+    "upstream_lang": "Painel do MCPHub"
+  },
+  {
+    "key": "about.versionInfo",
+    "desktop_en": "MCPHub Desktop Version: {{version}}",
+    "upstream_en": "MCPHub Version: {{version}}",
+    "upstream_lang": "Versão do MCPHub: {{version}}"
+  },
+  {
+    "key": "server.localExecutionRequiresAdmin",
+    "desktop_en": "Local command execution requires an administrator.",
+    "upstream_en": "Local command execution requires an administrator or stdio installation permission.",
+    "upstream_lang": "Somente administradores podem executar comandos locais."
+  },
+  {
+    "key": "server.visibilityPrivate",
+    "desktop_en": "Private (owner & admins only)",
+    "upstream_en": "Private — only the owner and admins",
+    "upstream_lang": "Privado — apenas o proprietário e os administradores"
+  },
+  {
+    "key": "server.visibilityPublic",
+    "desktop_en": "All signed-in users",
+    "upstream_en": "Public — every authenticated user",
+    "upstream_lang": "Público — qualquer usuário autenticado"
+  },
+  {
+    "key": "server.visibilityGroup",
+    "desktop_en": "Specific users/groups",
+    "upstream_en": "Shared — selected users and user groups",
+    "upstream_lang": "Compartilhado — usuários e grupos de usuários selecionados"
+  },
+  {
+    "key": "server.valueSaved",
+    "desktop_en": "******",
+    "upstream_en": "•••• Saved",
+    "upstream_lang": "•••• Salvo"
+  },
+  {
+    "key": "server.updateAvailable",
+    "desktop_en": "Update: {{version}}",
+    "upstream_en": "A newer version is available on the registry",
+    "upstream_lang": "Há uma versão mais recente no registro de pacotes"
+  },
+  {
+    "key": "server.openapi.specSecurityTitle",
+    "desktop_en": "Spec Download Security",
+    "upstream_en": "Specification download",
+    "upstream_lang": "Download da especificação"
+  },
+  {
+    "key": "server.openapi.specSecurityInherit",
+    "desktop_en": "Inherit API authentication",
+    "upstream_en": "Use API authentication",
+    "upstream_lang": "Usar a autenticação da API"
+  },
+  {
+    "key": "server.protocolNegotiation",
+    "desktop_en": "Protocol Negotiation",
+    "upstream_en": "Upstream Protocol Negotiation",
+    "upstream_lang": "Negociação de protocolo com o servidor de origem"
+  },
+  {
+    "key": "server.protocolNegotiationAuto",
+    "desktop_en": "Auto (probe modern first)",
+    "upstream_en": "Auto (detect supported version)",
+    "upstream_lang": "Automático (detectar versão compatível)"
+  },
+  {
+    "key": "server.protocolNegotiationLegacy",
+    "desktop_en": "Legacy (initialize only)",
+    "upstream_en": "Legacy only",
+    "upstream_lang": "Apenas legado"
+  },
+  {
+    "key": "server.protocolNegotiationDescription",
+    "desktop_en": "Auto probes the 2026 modern protocol (server/discover) before falling back to the legacy handshake. Legacy skips the modern probe entirely.",
+    "upstream_en": "Choose Auto to relay modern upstream approval prompts to legacy clients when per-session isolation is enabled. Default keeps legacy negotiation for connections that forward approval prompts.",
+    "upstream_lang": "Escolha Automático para encaminhar solicitações de aprovação modernas do servidor de origem a clientes legados quando o isolamento por sessão estiver ativo. Por padrão, conexões que encaminham solicitações de aprovação usam a negociação legada."
+  },
+  {
+    "key": "server.validationCredentialSlotNameRequired",
+    "desktop_en": "Every personal credential field requires a field name.",
+    "upstream_en": "Each credential slot requires a field name.",
+    "upstream_lang": "Informe um nome para cada campo de credencial."
+  },
+  {
+    "key": "server.validationCredentialSlotAllowedRequired",
+    "desktop_en": "URL-type personal credential fields need at least one allowed value.",
+    "upstream_en": "URL credential slots require at least one allowed value.",
+    "upstream_lang": "Campos de credencial do tipo URL exigem pelo menos um valor permitido."
+  },
+  {
+    "key": "errors.failedToUpdateRoutingConfig",
+    "desktop_en": "Failed to update routing configuration",
+    "upstream_en": "Failed to update route configuration",
+    "upstream_lang": "Falha ao atualizar a configuração da rota"
+  },
+  {
+    "key": "groups.skillsDelivery",
+    "desktop_en": "Skills delivery",
+    "upstream_en": "Skills Delivery",
+    "upstream_lang": "Disponibilização de habilidades"
+  },
+  {
+    "key": "groups.skillsDeliveryBoth",
+    "desktop_en": "Auto-compatible",
+    "upstream_en": "Automatic compatibility",
+    "upstream_lang": "Compatibilidade automática"
+  },
+  {
+    "key": "tool.skipResultCompressionHelp",
+    "desktop_en": "Preserve the full response for this tool, bypassing the global result-compression setting.",
+    "upstream_en": "Return the full result for this tool. Turn this off to use the global setting.",
+    "upstream_lang": "Retorna o resultado completo desta ferramenta. Desative para usar a configuração global."
+  },
+  {
+    "key": "tool.resultCompressionSaveFailed",
+    "desktop_en": "Failed to update result compression setting",
+    "upstream_en": "Could not save the result compression setting",
+    "upstream_lang": "Não foi possível salvar a configuração de compactação do resultado"
+  },
+  {
+    "key": "settings.allowedCidrsDescription",
+    "desktop_en": "One IPv4 or IPv6 CIDR per line. Leave empty to allow ALL upstream targets by default (including internal addresses). Setting entries enables enforcement: internal addresses outside the list are rejected, listed CIDRs are allowed. Changes apply to new requests; existing connections stay open.",
+    "upstream_en": "One IPv4 or IPv6 CIDR per line. All users can connect upstream MCP, OpenAPI and OAuth endpoints in these ranges. Empty means no additional access. Admin-owned servers retain unrestricted internal access. Avoid broad ranges and metadata or loopback addresses unless required. Changes apply to new requests; existing connections are not closed.",
+    "upstream_lang": "Informe uma faixa CIDR IPv4 ou IPv6 por linha. Todos os usuários poderão se conectar aos endpoints MCP, OpenAPI e OAuth nessas faixas. Com a lista vazia, nenhuma faixa adicional terá acesso liberado. Servidores pertencentes a administradores mantêm acesso irrestrito à rede interna. Use faixas amplas e endereços de metadados ou de loopback apenas quando necessário. As alterações se aplicam às novas requisições. As conexões existentes continuam abertas."
+  },
+  {
+    "key": "settings.searchPlaceholder",
+    "desktop_en": "Search settings…",
+    "upstream_en": "Search settings...",
+    "upstream_lang": "Buscar nas configurações…"
+  },
+  {
+    "key": "settings.baseUrlPlaceholder",
+    "desktop_en": "e.g. http://localhost:23333",
+    "upstream_en": "e.g. http://localhost:3000",
+    "upstream_lang": "Ex.: http://localhost:3000"
+  },
+  {
+    "key": "settings.progressiveDisclosureDescription",
+    "desktop_en": "When enabled, smart_route_search returns only tool names and descriptions. Use smart_route_describe to get full parameter schema, reducing token usage.",
+    "upstream_en": "When enabled, search_tools returns only tool names and descriptions. Use describe_tool to get full parameter schema, reducing token usage.",
+    "upstream_lang": "Quando ativado, search_tools retorna apenas os nomes e as descrições das ferramentas. Consulte describe_tool para obter o esquema completo dos parâmetros e reduzir o uso de tokens."
+  },
+  {
+    "key": "settings.codeModeDescription",
+    "desktop_en": "Opt-in JavaScript sandbox on the $smart routes (tool name smart_code_execute): the model writes a script that discovers and calls MCP tools inside the sandbox and returns a combined result, instead of one meta-tool round-trip at a time.",
+    "upstream_en": "Allow models on $smart and $smart/<group> routes to run short JavaScript scripts in an isolated QuickJS WebAssembly worker that calls authorized hub tools.",
+    "upstream_lang": "Permite que os modelos nas rotas $smart e $smart/<group> executem pequenos scripts JavaScript em um worker isolado do QuickJS em WebAssembly, com acesso às ferramentas autorizadas do hub."
+  },
+  {
+    "key": "settings.codeModeTimeoutMs",
+    "desktop_en": "Total timeout (ms)",
+    "upstream_en": "Wall-Clock Timeout (ms)",
+    "upstream_lang": "Tempo máximo total de execução (ms)"
+  },
+  {
+    "key": "settings.codeModeCpuTimeoutMs",
+    "desktop_en": "CPU budget (ms)",
+    "upstream_en": "JS CPU Timeout (ms)",
+    "upstream_lang": "Tempo máximo de CPU para JavaScript (ms)"
+  },
+  {
+    "key": "settings.codeModeMemoryLimitMb",
+    "desktop_en": "Memory limit (MB)",
+    "upstream_en": "Memory Cap (MB)",
+    "upstream_lang": "Limite de memória (MB)"
+  },
+  {
+    "key": "settings.codeModeMaxToolCalls",
+    "desktop_en": "Max tool calls per run",
+    "upstream_en": "Max Tool Calls",
+    "upstream_lang": "Máximo de chamadas de ferramentas"
+  },
+  {
+    "key": "settings.dynamicRegistrationAuth",
+    "desktop_en": "Require authentication for dynamic registration",
+    "upstream_en": "Require Authentication",
+    "upstream_lang": "Exigir autenticação"
+  },
+  {
+    "key": "settings.dynamicRegistrationAuthDescription",
+    "desktop_en": "Close dynamic registration to new clients (this provider offers no registration credential — pre-register clients instead).",
+    "upstream_en": "Protect the registration endpoint so only authenticated requests can register clients",
+    "upstream_lang": "Protege o endpoint de cadastro para que apenas requisições autenticadas possam cadastrar clientes."
+  },
+  {
+    "key": "settings.searchNoResults",
+    "desktop_en": "No matching settings sections",
+    "upstream_en": "No matching settings found.",
+    "upstream_lang": "Nenhuma configuração corresponde à busca."
+  },
+  {
+    "key": "users.adminRole",
+    "desktop_en": "Administrator",
+    "upstream_lang": "Administrador"
+  },
+  {
+    "key": "users.fetchError",
+    "desktop_en": "Failed to load users",
+    "upstream_en": "Failed to get users information",
+    "upstream_lang": "Falha ao obter informações dos usuários"
+  },
+  {
+    "key": "users.suspend",
+    "desktop_en": "Suspend user",
+    "upstream_en": "Suspend",
+    "upstream_lang": "Suspender"
+  },
+  {
+    "key": "users.allowStdioInstall",
+    "desktop_en": "Allow installing stdio servers",
+    "upstream_en": "Allow stdio servers",
+    "upstream_lang": "Permitir servidores stdio"
+  },
+  {
+    "key": "users.userGroupsHint",
+    "desktop_en": "Select the user groups this user belongs to. Group names are case-sensitive; membership controls access to resources shared with the group.",
+    "upstream_en": "Comma-separated group names. Names are case-sensitive; use the same name to group users. Clear this field to remove all memberships.",
+    "upstream_lang": "Separe os nomes dos grupos por vírgulas. Letras maiúsculas e minúsculas são diferentes. Para agrupar usuários, use o mesmo nome de grupo. Limpe este campo para remover o usuário de todos os grupos."
+  },
+  {
+    "key": "activity.confirmCleanup",
+    "desktop_en": "Are you sure you want to clear all activity records? This action cannot be undone.",
+    "upstream_en": "Are you sure you want to delete activities older than 30 days?",
+    "upstream_lang": "Excluir as atividades registradas há mais de 30 dias?"
+  },
+  {
+    "key": "activity.cleanupSuccess",
+    "desktop_en": "All activity records have been cleared",
+    "upstream_en": "Deleted {{count}} old activities",
+    "upstream_lang": "Atividades antigas excluídas: {{count}}."
+  },
+  {
+    "key": "activity.cleanupError",
+    "desktop_en": "Failed to clear activity records",
+    "upstream_en": "Failed to cleanup old activities",
+    "upstream_lang": "Não foi possível excluir as atividades antigas."
+  },
+  {
+    "key": "cost.smartRoutingPdHint",
+    "desktop_en": "Adds the smart_route_describe meta-tool — higher upfront cost, but smaller per-search responses",
+    "upstream_en": "Adds the describe_tool meta-tool — higher upfront cost, but smaller per-search responses",
+    "upstream_lang": "Adiciona a ferramenta auxiliar describe_tool. O custo inicial aumenta, mas as respostas de cada busca ficam menores."
+  },
+  {
+    "key": "skills.import",
+    "desktop_en": "Import",
+    "upstream_en": "Import Skill",
+    "upstream_lang": "Importar habilidade"
+  },
+  {
+    "key": "skills.empty",
+    "desktop_en": "No skills yet",
+    "upstream_en": "No Skills imported.",
+    "upstream_lang": "Nenhuma habilidade importada."
+  },
+  {
+    "key": "credentials.title",
+    "desktop_en": "My Credentials",
+    "upstream_en": "Credentials",
+    "upstream_lang": "Credenciais"
+  },
+  {
+    "key": "credentials.empty",
+    "desktop_en": "No credentials yet",
+    "upstream_en": "No shared servers require personal credentials.",
+    "upstream_lang": "Nenhum servidor compartilhado exige credenciais pessoais."
+  },
+  {
+    "key": "credentials.saved",
+    "desktop_en": "Credential saved",
+    "upstream_en": "Binding saved",
+    "upstream_lang": "Vínculo salvo"
+  },
+  {
+    "key": "credentials.deleteConfirm",
+    "desktop_en": "Delete this credential?",
+    "upstream_en": "Delete credentials for {{server}}? Future requests will require you to configure credentials again.",
+    "upstream_lang": "Excluir as credenciais de {{server}}? Será preciso configurá-las novamente para fazer novas solicitações."
+  },
+  {
+    "key": "credentials.copied",
+    "desktop_en": "Copied {count} credential(s)",
+    "upstream_en": "Credentials copied",
+    "upstream_lang": "Credenciais copiadas"
+  },
+  {
+    "key": "credentials.slots",
+    "desktop_en": "Personal credential fields",
+    "upstream_en": "Per-user credential slots",
+    "upstream_lang": "Campos de credenciais por usuário"
+  },
+  {
+    "key": "credentials.slotsHint",
+    "desktop_en": "Declare field names only. Every field requires a user binding; missing bindings never fall back to global config.",
+    "upstream_en": "Declare field names only. Every slot requires a personal binding; organization credentials are never used as a fallback.",
+    "upstream_lang": "Informe apenas os nomes dos campos. Cada usuário deve preencher todos eles com suas próprias credenciais. As credenciais da organização não serão usadas como alternativa."
+  },
+  {
+    "key": "credentials.addSlot",
+    "desktop_en": "Add field",
+    "upstream_en": "Add slot",
+    "upstream_lang": "Adicionar campo"
+  },
+  {
+    "key": "credentials.label",
+    "desktop_en": "Display label (optional)",
+    "upstream_en": "Label (optional)",
+    "upstream_lang": "Rótulo (opcional)"
+  },
+  {
+    "key": "credentials.removeSlot",
+    "desktop_en": "Remove field",
+    "upstream_en": "Remove slot",
+    "upstream_lang": "Remover campo"
+  },
+  {
+    "key": "credentials.target",
+    "desktop_en": "Injection target",
+    "upstream_en": "Credential target",
+    "upstream_lang": "Destino da credencial"
+  },
+  {
+    "key": "credentials.argsHint",
+    "desktop_en": "For argument fields use {{placeholder}} in the arguments, replacing API_KEY with the field name. Values are passed as-is, no shell.",
+    "upstream_en": "For argument slots, use {{placeholder}} in an argument, replacing API_KEY with the field name. Values are inserted literally without a shell.",
+    "upstream_lang": "Em campos de argumentos, use {{placeholder}} em um argumento, substituindo API_KEY pelo nome do campo. Os valores são inseridos literalmente, sem passar pelo shell."
+  },
+  {
+    "key": "credentials.urlHint",
+    "desktop_en": "Place {{placeholder}} at a complete host label or path segment position in the URL.",
+    "upstream_en": "For URL slots, place {{placeholder}} as a complete host label or path segment and list allowed values below.",
+    "upstream_lang": "Em campos de URL, use {{placeholder}} no lugar de um rótulo inteiro do domínio ou de um segmento inteiro do caminho e liste abaixo os valores permitidos."
+  },
+  {
+    "key": "credentials.enterValue",
+    "desktop_en": "Enter value",
+    "upstream_en": "Enter credential",
+    "upstream_lang": "Digite a credencial"
+  }
+]

@@ -638,7 +638,7 @@ pub(crate) fn clone_blocking(
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let url = gix::url::parse(url.as_bytes().into())
+    let url = gix::url::parse(url.as_bytes())
         .map_err(|e| anyhow!("url: {}", scrub_credentials(&e.to_string())))?;
     // SSH remotes: install a ssh wrapper (stderr filter + optional askpass
     // for password-auth servers) and point the clone at it via

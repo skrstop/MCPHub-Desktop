@@ -68,13 +68,13 @@ describe('transformTauriResponse: smart routing', () => {
       success: true,
       data: { a: 1 },
     });
-    expect(transformTauriResponse('smart_routing_search', [{ id: 1 }])).toEqual({
+    expect(transformTauriResponse('smart_routing_search', { items: [{ id: 1 }], total: 1 })).toEqual({
       success: true,
-      data: [{ id: 1 }],
+      data: { items: [{ id: 1 }], total: 1 },
     });
     expect(transformTauriResponse('smart_routing_search', 'nope')).toEqual({
       success: true,
-      data: [],
+      data: 'nope',
     });
     expect(transformTauriResponse('get_server_oauth_status', 'connected')).toEqual({
       success: true,

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import VisibilityLabel from '@/components/ui/VisibilityLabel';
+import { Select } from '@/components/ui/Select';
 import UserGroupSelection from '@/components/UserGroupSelection';
 import type { Group, Skill } from '@/types';
 import { getSkillShareCandidates } from '@/services/skillService';
@@ -9,6 +11,7 @@ import {
   normalizeGroupIds,
   skillDeliveryLabels,
   skillPublicationStatus,
+  skillPublicationTone,
   type SkillVisibility,
 } from '@/utils/skillPublication';
 import type { SkillPublicationUpdate } from '@/services/skillService';
@@ -199,7 +202,7 @@ export default function SkillPublicationForm({
         </h2>
         <div className="flex flex-wrap items-center gap-2">
           <span
-            className={`hub-status ${status.available > 0 && skill.enabled !== false ? 'ok' : 'muted'}`}
+            className={`hub-status ${groupsLoading ? 'muted' : skillPublicationTone(status.label)}`}
             role="status"
           >
             {groupsLoading
@@ -217,18 +220,19 @@ export default function SkillPublicationForm({
           <label htmlFor="skill-visibility" className="sr-only">
             {t('server.visibility')}
           </label>
-          <select
+          <Select
             id="skill-visibility"
-            className="hub-input w-full"
+            className="w-full"
             value={scope.visibility}
-            onChange={(event) =>
-              patchDraft({ visibility: event.target.value as SkillVisibility })
+            onChange={(nextValue) =>
+              patchDraft({ visibility: nextValue as SkillVisibility })
             }
-          >
-            <option value="private">{t('server.visibilityPrivate')}</option>
-            <option value="group">{t('server.visibilityGroup')}</option>
-            <option value="public">{t('server.visibilityPublic')}</option>
-          </select>
+            options={[
+              { value: 'private', label: t('server.visibilityPrivate') },
+              { value: 'group', label: t('server.visibilityGroup') },
+              { value: 'public', label: t('server.visibilityPublic') },
+            ]}
+          />
           <p className="hub-sub mt-1">{t('skills.visibilityDescription')}</p>
         </div>
 
@@ -330,6 +334,14 @@ export default function SkillPublicationForm({
 
       <fieldset disabled={disabled} className="min-w-0">
         <legend className="hub-sect">{t('skills.publishTo')}</legend>
+        {/* #1688① 发布即授权：常驻提示 + 私有发布黄条警示（保存前可见） */}
+        <p className="hub-sub mt-1">{t('skills.publishGrantHint')}</p>
+        {scope.visibility !== 'public'
+          && (added > 0 || (draft !== null && scope.groupIds.length > 0)) && (
+          <p role="alert" className="mt-2 rounded border border-amber-400 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            {t('skills.publishGrantWarning')}
+          </p>
+        )}
         <div className="divide-y divide-[var(--hub-line-2)] [&_input]:accent-[var(--hub-ink-2)]">
           {isAdmin && (
             <label className="flex min-h-11 cursor-pointer items-center gap-3 py-2">
@@ -388,11 +400,7 @@ export default function SkillPublicationForm({
                   {t(skillDeliveryLabels[(group.skillsDelivery as keyof typeof skillDeliveryLabels) ?? 'native'])}
                 </span>
                 {group.visibility && (
-                  <span className="hub-sub">
-                    {t(
-                      `server.visibility${group.visibility === 'group' ? 'Group' : group.visibility === 'public' ? 'Public' : 'Private'}Short`,
-                    )}
-                  </span>
+                  <VisibilityLabel visibility={group.visibility} className="hub-sub" />
                 )}
               </span>
             </label>

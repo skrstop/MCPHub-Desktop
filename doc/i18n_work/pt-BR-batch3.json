@@ -1,0 +1,802 @@
+[
+  {
+    "key": "pages.rag.excludeFileGroupRemove",
+    "en": "Re-include these files (resume update checks)"
+  },
+  {
+    "key": "pages.rag.refreshSourceDone",
+    "en": "Source update done: imported {{added}}, removed {{removed}}, updated {{updated}}"
+  },
+  {
+    "key": "pages.rag.refreshSourceTitle",
+    "en": "Source Update"
+  },
+  {
+    "key": "pages.rag.selectedCount",
+    "en": "{{count}} selected"
+  },
+  {
+    "key": "pages.rag.batchTagsPartialFailed",
+    "en": "Some tags could not be saved ({{n}} done)"
+  },
+  {
+    "key": "pages.rag.exclusionPersistFailed",
+    "en": "Exclusions could not be saved"
+  },
+  {
+    "key": "pages.rag.reembedBarChars",
+    "en": "Content read"
+  },
+  {
+    "key": "pages.rag.reembedBarChunks",
+    "en": "Chunking"
+  },
+  {
+    "key": "pages.rag.reembedBarEmbed",
+    "en": "Semantic indexing"
+  },
+  {
+    "key": "pages.rag.reembedBarToolEmbed",
+    "en": "Tool semantic indexing"
+  },
+  {
+    "key": "pages.rag.reembedDialogTitle",
+    "en": "Reload Vector Data"
+  },
+  {
+    "key": "pages.rag.reembedDialogLead",
+    "en": "After switching to {{model}}, the following data must be reloaded before it can be used:"
+  },
+  {
+    "key": "pages.rag.reembedRowRag",
+    "en": "RAG documents"
+  },
+  {
+    "key": "pages.rag.reembedRowSmart",
+    "en": "Smart Routing index"
+  },
+  {
+    "key": "pages.rag.reembedStateDone",
+    "en": "Done"
+  },
+  {
+    "key": "pages.rag.reembedStateRunning",
+    "en": "Reloading"
+  },
+  {
+    "key": "pages.rag.reembedCurrent",
+    "en": "Current"
+  },
+  {
+    "key": "pages.rag.reembedCancelHint",
+    "en": "Canceling reverts to the previous model without reloading anything; existing documents stay usable."
+  },
+  {
+    "key": "pages.rag.reembedCancelRevert",
+    "en": "Cancel & revert model"
+  },
+  {
+    "key": "pages.rag.reembedStart",
+    "en": "Start reload"
+  },
+  {
+    "key": "pages.rag.reembedRunning",
+    "en": "Reloading…"
+  },
+  {
+    "key": "pages.rag.reembedDoneHint",
+    "en": "All done — model {{model}} is ready."
+  },
+  {
+    "key": "pages.rag.reembedFinish",
+    "en": "Finish"
+  },
+  {
+    "key": "pages.rag.reembedStateWait",
+    "en": "Pending"
+  },
+  {
+    "key": "pages.rag.reembedUnitDocs",
+    "en": "docs"
+  },
+  {
+    "key": "pages.rag.reembedUnitServers",
+    "en": "servers"
+  },
+  {
+    "key": "pages.rag.reembedUnitTools",
+    "en": "tools"
+  },
+  {
+    "key": "pages.rag.reembedStateNone",
+    "en": "No reload needed"
+  },
+  {
+    "key": "pages.rag.reembedDialogLeadReload",
+    "en": "The following data will be reloaded with the current model:"
+  },
+  {
+    "key": "pages.rag.reembedDoneHintReload",
+    "en": "All done — data has been reloaded."
+  },
+  {
+    "key": "pages.rag.reloadButton",
+    "en": "Reload"
+  },
+  {
+    "key": "pages.rag.reloadButtonHint",
+    "en": "Re-embed all document vectors and the Smart Routing index with the current model"
+  },
+  {
+    "key": "pages.rag.openModelDir",
+    "en": "Open Model Folder"
+  },
+  {
+    "key": "pages.rag.openModelDirHint",
+    "en": "Open the current model's folder in the OS file manager"
+  },
+  {
+    "key": "pages.rag.rowElapsed",
+    "en": "Elapsed"
+  },
+  {
+    "key": "pages.rag.modelNotReadyHint",
+    "en": "Model not downloaded - download it first"
+  },
+  {
+    "key": "pages.rag.modelSelectSource",
+    "en": "Choose a download source"
+  },
+  {
+    "key": "pages.rag.modelDefaultSource",
+    "en": "Default"
+  },
+  {
+    "key": "pages.rag.importDialogTitle",
+    "en": "Import documents"
+  },
+  {
+    "key": "pages.rag.importSource",
+    "en": "Import source"
+  },
+  {
+    "key": "pages.rag.importSourceLocal",
+    "en": "Local directory"
+  },
+  {
+    "key": "pages.rag.importSourceLocalHint",
+    "en": "Pick a folder to scan for importable skills"
+  },
+  {
+    "key": "pages.rag.importSourceGithub",
+    "en": "GitHub repo / tree URL"
+  },
+  {
+    "key": "pages.rag.importSourceSkillsSh",
+    "en": "skills.sh skill URL"
+  },
+  {
+    "key": "pages.rag.importScanButton",
+    "en": "Scan skills"
+  },
+  {
+    "key": "pages.rag.importRemoteImporting",
+    "en": "Downloading and scanning…"
+  },
+  {
+    "key": "pages.rag.importBackToSource",
+    "en": "Back to source"
+  },
+  {
+    "key": "pages.rag.importDialogLead",
+    "en": "Importing the selected files and building the vector index. Large files may take a while."
+  },
+  {
+    "key": "pages.rag.importRowDocs",
+    "en": "Importing documents"
+  },
+  {
+    "key": "pages.rag.importRunning",
+    "en": "Importing…"
+  },
+  {
+    "key": "pages.rag.importDoneHint",
+    "en": "Import complete."
+  },
+  {
+    "key": "pages.rag.chunkedCount",
+    "en": "{{n}} chunks created"
+  },
+  {
+    "key": "pages.rag.importDialogLeadDone",
+    "en": "Selected files have been imported and indexed."
+  },
+  {
+    "key": "pages.rag.historyTitle",
+    "en": "History Versions"
+  },
+  {
+    "key": "pages.rag.historyButton",
+    "en": "History versions"
+  },
+  {
+    "key": "pages.rag.historyEmpty",
+    "en": "No history versions yet"
+  },
+  {
+    "key": "pages.rag.historySelectAll",
+    "en": "Select all"
+  },
+  {
+    "key": "pages.rag.historyView",
+    "en": "View detail"
+  },
+  {
+    "key": "pages.rag.historyOpenLocation",
+    "en": "Open file location"
+  },
+  {
+    "key": "pages.rag.historyDelete",
+    "en": "Delete history"
+  },
+  {
+    "key": "pages.rag.historyBatchDelete",
+    "en": "Delete selected"
+  },
+  {
+    "key": "pages.rag.historySelected",
+    "en": "{{count}} selected"
+  },
+  {
+    "key": "pages.rag.historyDeleteConfirm",
+    "en": "Delete {{count}} selected history version(s)? This cannot be undone."
+  },
+  {
+    "key": "pages.rag.historyDeleteSuccess",
+    "en": "Deleted {{count}} history version(s)"
+  },
+  {
+    "key": "pages.rag.historyLoadFailed",
+    "en": "Failed to load history versions"
+  },
+  {
+    "key": "pages.rag.historyRetention",
+    "en": "Doc history retention"
+  },
+  {
+    "key": "pages.rag.historyRetentionHint",
+    "en": "Changing the retention count does NOT take effect immediately and never deletes existing history; pruning happens the next time each doc is updated."
+  },
+  {
+    "key": "pages.rag.historyCompare",
+    "en": "Compare with current doc"
+  },
+  {
+    "key": "pages.rag.historyCompareSelected",
+    "en": "Compare selected versions"
+  },
+  {
+    "key": "pages.rag.historyCompareSelectTwo",
+    "en": "Select exactly two versions to compare"
+  },
+  {
+    "key": "pages.rag.historyDiffCurrent",
+    "en": "Current doc"
+  },
+  {
+    "key": "pages.rag.diffTitle",
+    "en": "Diff"
+  },
+  {
+    "key": "pages.rag.diffPrevChange",
+    "en": "Previous change"
+  },
+  {
+    "key": "pages.rag.diffNextChange",
+    "en": "Next change"
+  },
+  {
+    "key": "pages.rag.diffNoChanges",
+    "en": "No differences"
+  },
+  {
+    "key": "pages.rag.diffChangePos",
+    "en": "{{current}} / {{total}} changes"
+  },
+  {
+    "key": "pages.rag.diffOldSide",
+    "en": "Old"
+  },
+  {
+    "key": "pages.rag.diffNewSide",
+    "en": "New"
+  },
+  {
+    "key": "pages.rag.scanCollapsedHint",
+    "en": "{{count}} file(s) ({{sel}} selected)"
+  },
+  {
+    "key": "pages.rag.scanPhaseMetas",
+    "en": "Reading document metadata…"
+  },
+  {
+    "key": "pages.rag.scanPhaseGit",
+    "en": "Fetching Git source remote… ({{current}}/{{total}})"
+  },
+  {
+    "key": "pages.rag.scanPhaseScan",
+    "en": "Scanning source directories (detecting additions/removals)…"
+  },
+  {
+    "key": "pages.rag.scanPhaseChecking",
+    "en": "Comparing file changes ({{current}}/{{total}}): {{name}}"
+  },
+  {
+    "key": "pages.rag.scanPhaseCheckingCount",
+    "en": "Comparing file changes ({{current}}/{{total}})"
+  },
+  {
+    "key": "pages.rag.toolsDisabledHint",
+    "en": "RAG is off — these tools are documented but not yet exposed to MCP clients."
+  },
+  {
+    "key": "pages.rag.chunksUnit",
+    "en": "chunks"
+  },
+  {
+    "key": "pages.rag.partialSelected",
+    "en": "Partially selected"
+  },
+  {
+    "key": "pages.rag.skillsCountLabel",
+    "en": "skills"
+  },
+  {
+    "key": "pages.rag.skillsCountLabel_few",
+    "en": "skills"
+  },
+  {
+    "key": "pages.decision.title",
+    "en": "Decision Support"
+  },
+  {
+    "key": "pages.decision.subtitle",
+    "en": "Local decision model: structured decisions for MCP clients"
+  },
+  {
+    "key": "pages.decision.enabledTag",
+    "en": "On"
+  },
+  {
+    "key": "pages.decision.disabledTag",
+    "en": "Off"
+  },
+  {
+    "key": "pages.decision.enableToast",
+    "en": "Decision support enabled"
+  },
+  {
+    "key": "pages.decision.disableToast",
+    "en": "Decision support disabled"
+  },
+  {
+    "key": "pages.decision.historyTitle",
+    "en": "Request History"
+  },
+  {
+    "key": "pages.decision.clearAll",
+    "en": "Clear All"
+  },
+  {
+    "key": "pages.decision.empty",
+    "en": "No decision requests yet"
+  },
+  {
+    "key": "pages.decision.view",
+    "en": "View"
+  },
+  {
+    "key": "pages.decision.selected",
+    "en": "Selected"
+  },
+  {
+    "key": "pages.decision.detailTitle",
+    "en": "Decision Detail"
+  },
+  {
+    "key": "pages.decision.fieldType",
+    "en": "Type"
+  },
+  {
+    "key": "pages.decision.fieldTime",
+    "en": "Requested At"
+  },
+  {
+    "key": "pages.decision.fieldState",
+    "en": "State"
+  },
+  {
+    "key": "pages.decision.fieldQuestion",
+    "en": "Question"
+  },
+  {
+    "key": "pages.decision.fieldOptions",
+    "en": "Options"
+  },
+  {
+    "key": "pages.decision.score",
+    "en": "Score"
+  },
+  {
+    "key": "pages.decision.probability",
+    "en": "Probability"
+  },
+  {
+    "key": "pages.decision.selectedTag",
+    "en": "Selected"
+  },
+  {
+    "key": "pages.decision.fieldDuration",
+    "en": "Duration"
+  },
+  {
+    "key": "pages.decision.fieldSource",
+    "en": "Source"
+  },
+  {
+    "key": "pages.decision.clearedToast",
+    "en": "Cleared {{count}} entries"
+  },
+  {
+    "key": "pages.decision.clearConfirmTitle",
+    "en": "Clear All History"
+  },
+  {
+    "key": "pages.decision.clearConfirmMessage",
+    "en": "This deletes all {{count}} decision history entries and cannot be undone. Continue?"
+  },
+  {
+    "key": "pages.decision.type_choice",
+    "en": "Choice"
+  },
+  {
+    "key": "pages.decision.type_score",
+    "en": "Score"
+  },
+  {
+    "key": "pages.decision.type_noul",
+    "en": "Yes/No"
+  },
+  {
+    "key": "pages.decision.loadFailed",
+    "en": "Failed to load decision data"
+  },
+  {
+    "key": "pages.decision.retry",
+    "en": "Retry"
+  },
+  {
+    "key": "pages.decision.clearConfirmAll",
+    "en": "This deletes ALL decision history entries (including unloaded pages) and cannot be undone. Continue?"
+  },
+  {
+    "key": "pages.decision.viewTools",
+    "en": "View Tools"
+  },
+  {
+    "key": "pages.decision.viewToolsHint",
+    "en": "View the MCP tools decision support provides"
+  },
+  {
+    "key": "pages.decision.toolsEmpty",
+    "en": "No tools available."
+  },
+  {
+    "key": "pages.decision.enabled",
+    "en": "Enabled"
+  },
+  {
+    "key": "pages.decision.disabled",
+    "en": "Disabled"
+  },
+  {
+    "key": "pages.decision.toolsDisabledHint",
+    "en": "Decision support is off — this tool is documented but not yet exposed to MCP clients."
+  },
+  {
+    "key": "pages.decision.pageInfo",
+    "en": "Page {{page}}"
+  },
+  {
+    "key": "pages.decision.replay",
+    "en": "Retry"
+  },
+  {
+    "key": "pages.decision.replaying",
+    "en": "Retrying…"
+  },
+  {
+    "key": "pages.decision.replayDone",
+    "en": "Retry done: {{option}} (probability {{prob}})"
+  },
+  {
+    "key": "pages.decision.replayFailed",
+    "en": "Retry failed"
+  },
+  {
+    "key": "pages.decision.refresh",
+    "en": "Refresh"
+  },
+  {
+    "key": "pages.decision.fieldModel",
+    "en": "Model"
+  },
+  {
+    "key": "pages.decision.sourceUi",
+    "en": "Page request"
+  },
+  {
+    "key": "pages.decision.sourceMcp",
+    "en": "MCP tool call"
+  },
+  {
+    "key": "pages.decision.scoreHint",
+    "en": "Score is the raw model logit, used only to rank options — its sign has no absolute meaning; refer to the probability"
+  },
+  {
+    "key": "pages.decision.simulate",
+    "en": "Simulate"
+  },
+  {
+    "key": "pages.decision.simulateHint",
+    "en": "Manually build a request and invoke the decision model"
+  },
+  {
+    "key": "pages.decision.simulateTitle",
+    "en": "Simulate Decision"
+  },
+  {
+    "key": "pages.decision.simulateRun",
+    "en": "Run decision"
+  },
+  {
+    "key": "pages.decision.simRunning",
+    "en": "Running…"
+  },
+  {
+    "key": "pages.decision.simulateFailed",
+    "en": "Call failed"
+  },
+  {
+    "key": "pages.decision.resultTitle",
+    "en": "Decision result"
+  },
+  {
+    "key": "pages.decision.simulateDisabledHint",
+    "en": "Decision support is off — enable it before simulating."
+  },
+  {
+    "key": "pages.decision.optionPlaceholder",
+    "en": "Option content"
+  },
+  {
+    "key": "pages.decision.addOption",
+    "en": "Add option"
+  },
+  {
+    "key": "pages.decision.removeOption",
+    "en": "Remove option"
+  },
+  {
+    "key": "settings.bearerKeyExpirationDays",
+    "en": "{{count}} days"
+  },
+  {
+    "key": "settings.bearerKeyNameInvalid",
+    "en": "Name must be at most 64 characters and contain no control characters."
+  },
+  {
+    "key": "settings.multiUser",
+    "en": "Multi-user mode"
+  },
+  {
+    "key": "settings.multiUserDescription",
+    "en": "When login-free mode is off, enable username+password login for multiple accounts; the Users page manages them"
+  },
+  {
+    "key": "settings.jsonBodyLimitInvalid",
+    "en": "Enter a size between 1kb and 100mb (e.g. 512kb, 1mb, 1.5mb, or 0.05gb)."
+  },
+  {
+    "key": "settings.exposeHttp",
+    "en": "Enable HTTP Service"
+  },
+  {
+    "key": "settings.exposeHttpDescription",
+    "en": "When enabled, MCP services will be exposed to external clients via HTTP"
+  },
+  {
+    "key": "settings.httpPort",
+    "en": "HTTP Service Port"
+  },
+  {
+    "key": "settings.httpPortDescription",
+    "en": "MCP HTTP service listening port, restart required after changes"
+  },
+  {
+    "key": "settings.httpPortWarning",
+    "en": "After changing the port, you need to restart the application for changes to take effect"
+  },
+  {
+    "key": "settings.httpPortInvalid",
+    "en": "Port must be between 1024 and 65535"
+  },
+  {
+    "key": "settings.nodeVersion",
+    "en": "Node.js Version"
+  },
+  {
+    "key": "settings.nodeVersionDescription",
+    "en": "Select or install a specific Node.js version for running MCP servers"
+  },
+  {
+    "key": "settings.pythonVersion",
+    "en": "Python Version"
+  },
+  {
+    "key": "settings.pythonVersionDescription",
+    "en": "Select or install a specific Python version for running MCP servers"
+  },
+  {
+    "key": "settings.runtimeSystemDefault",
+    "en": "System Default"
+  },
+  {
+    "key": "settings.runtimeInstalled",
+    "en": "Installed"
+  },
+  {
+    "key": "settings.runtimeBundled",
+    "en": "Bundled"
+  },
+  {
+    "key": "settings.runtimeBroken",
+    "en": "Broken"
+  },
+  {
+    "key": "settings.runtimeBrokenWarning",
+    "en": "Version {{version}} is not fully installed. Consider reinstalling."
+  },
+  {
+    "key": "settings.runtimeReinstall",
+    "en": "Reinstall"
+  },
+  {
+    "key": "settings.runtimeReinstallTip",
+    "en": "Force reinstall the currently selected version"
+  },
+  {
+    "key": "settings.runtimeUninstall",
+    "en": "Uninstall"
+  },
+  {
+    "key": "settings.runtimePhase.started",
+    "en": "Started"
+  },
+  {
+    "key": "settings.runtimePhase.downloading",
+    "en": "Downloading"
+  },
+  {
+    "key": "settings.runtimePhase.extracting",
+    "en": "Extracting"
+  },
+  {
+    "key": "settings.runtimePhase.verifying",
+    "en": "Verifying"
+  },
+  {
+    "key": "settings.runtimePhase.running",
+    "en": "Running"
+  },
+  {
+    "key": "settings.runtimePhase.done",
+    "en": "Done"
+  },
+  {
+    "key": "settings.runtimePhase.error",
+    "en": "Error"
+  },
+  {
+    "key": "settings.groupGeneral",
+    "en": "General & Appearance"
+  },
+  {
+    "key": "settings.groupModels",
+    "en": "Local Models"
+  },
+  {
+    "key": "settings.groupAccess",
+    "en": "Access & Security"
+  },
+  {
+    "key": "settings.groupRouting",
+    "en": "Smart Routing"
+  },
+  {
+    "key": "settings.groupMaintenance",
+    "en": "Environment & Maintenance"
+  },
+  {
+    "key": "settings.groupAccount",
+    "en": "Account & Security"
+  },
+  {
+    "key": "settings.mvTitle",
+    "en": "Local Models"
+  },
+  {
+    "key": "settings.localModelSettings",
+    "en": "Local Model Settings"
+  },
+  {
+    "key": "settings.vectorModelTitle",
+    "en": "Vector Model"
+  },
+  {
+    "key": "settings.mvStatusRunning",
+    "en": "Running: {{model}} · {{dim}} dims · {{device}}"
+  },
+  {
+    "key": "settings.mvStatusStopped",
+    "en": "Not running: starts automatically when RAG or Smart Routing is enabled"
+  },
+  {
+    "key": "settings.mvSourceSmartRouting",
+    "en": "Smart Routing"
+  },
+  {
+    "key": "settings.mvHint",
+    "en": "The model and vector store run as a shared single instance: enabling any dependent feature starts it automatically, and it stops after the last feature is disabled."
+  },
+  {
+    "key": "settings.mvModelSwitch",
+    "en": "Embedding Model"
+  },
+  {
+    "key": "settings.mvDownloadFailed",
+    "en": "Download failed"
+  },
+  {
+    "key": "settings.mvDownloadDone",
+    "en": "Download complete"
+  },
+  {
+    "key": "settings.mvDevice",
+    "en": "Device"
+  },
+  {
+    "key": "settings.mvDeviceAuto",
+    "en": "Auto"
+  },
+  {
+    "key": "settings.mvDeviceGpu",
+    "en": "GPU"
+  },
+  {
+    "key": "settings.mvDeviceCpu",
+    "en": "CPU"
+  },
+  {
+    "key": "settings.mvDeviceRestartHint",
+    "en": "Device change takes effect on next run start"
+  },
+  {
+    "key": "settings.mvDeviceSaved",
+    "en": "Device saved"
+  },
+  {
+    "key": "settings.mvModelSwitched",
+    "en": "Model switched"
+  }
+]

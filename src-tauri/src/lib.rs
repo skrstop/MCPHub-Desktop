@@ -204,6 +204,8 @@ pub fn run() {
             }
         }))
         .setup(|app| {
+            // T5.2：admin_get_system_status 的 uptimeSeconds 起点。
+            let _ = crate::services::admin_mcp::dispatch::app_start();
             // Resolve the app data dir FIRST so the crash hook can write to
             // <app_data_dir>/crash.log during the heavy first-run init below
             // (DB creation, runtime init, MCP start). This is the path that
@@ -278,6 +280,16 @@ pub fn run() {
             // Initialize database log writer (+ file mirror under <app_data_dir>/logs/)
             services::app_logger::init(app.path().app_data_dir().ok());
             services::app_logger::log_to_db("info", "Application started, database initialized");
+            // #1777：一等用户组幂等回填（每次启动执行；失败仅告警不阻断启动）
+            {
+                let app_handle_backfill = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = services::user_group_service::ensure_user_groups_backfilled().await {
+                        services::app_logger::log_to_db("warn", &format!("[user_groups] backfill failed: {e}"));
+                    }
+                    let _ = app_handle_backfill;
+                });
+            }
 
             // Decision-support enable flag + builtin tool description
             // language: sync from persisted config once the DB is up (the
@@ -571,6 +583,12 @@ pub fn run() {
             commands::groups::add_group,
             commands::groups::update_group,
             commands::groups::delete_group,
+            commands::git_marketplace::git_marketplace_read,
+            commands::git_marketplace::git_marketplace_save,
+            commands::git_marketplace::git_marketplace_delete,
+            commands::git_marketplace::git_marketplace_publish,
+            commands::git_marketplace::git_marketplace_export,
+            commands::git_marketplace::git_marketplace_export_to_file,
             // Tool commands
             commands::tools::list_tools,
             commands::tools::call_tool,
@@ -580,6 +598,19 @@ pub fn run() {
             commands::users::update_user,
             commands::users::delete_user,
             commands::users::set_user_suspended,
+            commands::user_groups::list_user_groups,
+            commands::user_groups::get_user_group,
+            commands::user_groups::create_user_group,
+            commands::user_groups::update_user_group,
+            commands::user_groups::delete_user_group,
+            commands::user_groups::get_user_group_members,
+            commands::user_groups::set_user_group_members,
+            commands::server_tool_config::get_server_tool_tags,
+            commands::server_tool_config::update_server_tool_tags,
+            commands::branding::upload_branding_asset,
+            commands::branding::delete_branding_asset,
+            commands::branding::get_branding_assets,
+            commands::branding::get_branding_asset_data,
             // Config commands
             commands::config::get_system_config,
             commands::config::update_system_config,
@@ -636,9 +667,10 @@ pub fn run() {
             commands::registry::list_registry_servers,
             commands::registry::get_registry_server_versions,
             commands::registry::get_registry_server_version,
-            // Cloud/MCPRouter commands
-            commands::cloud::list_cloud_servers,
-            commands::cloud::get_cloud_server_tools,
+            commands::registry::get_hosted_market_catalog,
+            commands::registry::get_hosted_market_categories,
+            commands::registry::get_hosted_market_featured,
+            commands::registry::get_hosted_market_detail,
             // Per-server tool/prompt/resource config
             commands::server_tool_config::toggle_server_item,
             commands::server_tool_config::update_server_item_description,
@@ -678,10 +710,18 @@ pub fn run() {
             commands::skills::search_skills,
             commands::skills::get_skill,
             commands::skills::import_skills,
+            commands::skills::import_skill_archive,
+            commands::skills::pick_skill_archive,
             commands::skills::scan_folder_for_skills,
             commands::skills::update_skill_sharing,
             commands::skills::get_skill_share_candidates,
             commands::skills::list_skill_files,
+            commands::skills::list_skill_revisions,
+            commands::skills::read_skill_revision_file,
+            commands::skills::restore_skill_revision,
+            commands::skills::delete_skill_revision,
+            commands::skills::list_skill_file_digests,
+            commands::skills::open_skill_revision_dir,
             commands::skills::discover_skills,
             commands::skills::skill_detail,
             commands::skills::install_remote_skill,
@@ -694,6 +734,10 @@ pub fn run() {
             commands::skills::open_skill_library_dir,
             // RAG — toggle/status/list/get/pick+upload/delete/search/tags/settings/open-location
             commands::rag::rag_toggle,
+            commands::model_master::mv_master_status,
+            commands::model_master::mv_set_vector_master,
+            commands::model_master::mv_set_decision_master,
+            commands::system::system_resource_usage,
             commands::rag::rag_status,
             commands::rag::get_ocr_status,
             commands::rag::list_rag_docs,
@@ -720,7 +764,9 @@ pub fn run() {
             commands::rag::get_rag_doc_history,
             commands::rag::delete_rag_doc_history,
             commands::rag::diff_rag_doc_history,
+            commands::rag::restore_rag_doc_history,
             commands::rag::rag_model_limits,
+            commands::admin_mcp::admin_tools_docs,
             commands::rag::rag_tools,
             commands::rag::set_rag_tags,
             commands::rag::list_rag_excluded_paths,

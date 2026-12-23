@@ -2,8 +2,10 @@
 ///
 /// This works alongside env_logger — env_logger handles stderr output,
 /// while this module handles database persistence.
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use tokio::sync::mpsc;
 
 static LOG_SENDER: std::sync::OnceLock<mpsc::UnboundedSender<LogEntry>> = std::sync::OnceLock::new();
@@ -17,6 +19,7 @@ struct LogEntry {
     level: String,
     message: String,
     server_name: Option<String>,
+    tool_name: Option<String>,
 }
 
 /// Initialize the database log writer + file mirror.
@@ -61,6 +64,7 @@ pub fn init(app_data_dir: Option<PathBuf>) {
                             &entry.level,
                             &entry.message,
                             entry.server_name.as_deref(),
+                            entry.tool_name.as_deref(),
                         )
                         .await
                         {
@@ -81,6 +85,18 @@ pub fn init(app_data_dir: Option<PathBuf>) {
 /// Extracts server name from messages like "[server-name] Connected ..."
 pub fn log_to_db(level: &str, message: &str) {
     let server_name = extract_server_name(message);
+    log_to_db_ctx(level, message, server_name.as_deref(), None);
+}
+
+/// 上游 #1821/#1876：显式归属发送——server_name/tool_name 由调用点显式传递
+/// （不依赖消息前缀提取）。工具调用期间的日志带 tool_name（upstream 名，
+/// 无服务器前缀）；stdio stderr 读取循环用「该连接上唯一运行中工具」启发。
+pub fn log_to_db_ctx(
+    level: &str,
+    message: &str,
+    server_name: Option<&str>,
+    tool_name: Option<&str>,
+) {
     // Single choke-point cap: messages land in app_log AND get FTS-tokenized
     // (write amplification). Callers are mostly bounded format! strings, but
     // unbounded sources exist (stdio stderr lines, frontend log_event) — a
@@ -100,8 +116,54 @@ pub fn log_to_db(level: &str, message: &str) {
         let _ = sender.send(LogEntry {
             level: level.to_string(),
             message: message.to_string(),
-            server_name,
+            server_name: server_name.map(str::to_string),
+            tool_name: tool_name.map(str::to_string),
         });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 运行中工具登记（#1876 工具归属启发）：工具调用入口 track，退出 untrack；
+// stdio stderr 行归属「该服务器上唯一运行中的工具」——并发多个不同工具
+// 运行时不标注（宁缺勿猜）。
+// ---------------------------------------------------------------------------
+
+static RUNNING_TOOLS: std::sync::OnceLock<Mutex<HashMap<String, Vec<String>>>> =
+    std::sync::OnceLock::new();
+
+fn running_tools() -> &'static Mutex<HashMap<String, Vec<String>>> {
+    RUNNING_TOOLS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 工具调用开始：登记 (server, tool)。重复登记幂等（同工具并发调用去重）。
+pub fn track_running_tool(server: &str, tool: &str) {
+    if let Ok(mut map) = running_tools().lock() {
+        let list = map.entry(server.to_string()).or_default();
+        if !list.iter().any(|t| t == tool) {
+            list.push(tool.to_string());
+        }
+    }
+}
+
+/// 工具调用结束：移除登记。
+pub fn untrack_running_tool(server: &str, tool: &str) {
+    if let Ok(mut map) = running_tools().lock() {
+        if let Some(list) = map.get_mut(server) {
+            list.retain(|t| t != tool);
+            if list.is_empty() {
+                map.remove(server);
+            }
+        }
+    }
+}
+
+/// stdio stderr 归属启发：该服务器上唯一运行中的工具名；0 个或 ≥2 个 → None
+/// （宁缺勿猜——多工具并发时 stderr 行无法确定归属）。
+pub fn sole_running_tool(server: &str) -> Option<String> {
+    let map = running_tools().lock().ok()?;
+    match map.get(server).map(Vec::as_slice) {
+        Some([only]) => Some(only.clone()),
+        _ => None,
     }
 }
 
@@ -202,5 +264,36 @@ impl<W: std::io::Write> std::io::Write for DualWriter<W> {
 
     fn flush(&mut self) -> std::io::Result<()> {
         self.inner.flush()
+    }
+}
+
+#[cfg(test)]
+mod running_tool_tests {
+    use super::*;
+
+    /// #1876：track/untrack 幂等 + sole_running_tool 唯一性启发
+    /// （0 个或 ≥2 个并发工具 → None，宁缺勿猜）。
+    #[test]
+    fn running_tool_registry_matrix() {
+        let server = format!("srv-{}", uuid::Uuid::new_v4().simple());
+        assert_eq!(sole_running_tool(&server), None);
+
+        track_running_tool(&server, "tool_a");
+        assert_eq!(sole_running_tool(&server).as_deref(), Some("tool_a"));
+        // 重复登记幂等
+        track_running_tool(&server, "tool_a");
+        assert_eq!(sole_running_tool(&server).as_deref(), Some("tool_a"));
+
+        // 第二个不同工具 → 不标注
+        track_running_tool(&server, "tool_b");
+        assert_eq!(sole_running_tool(&server), None);
+
+        untrack_running_tool(&server, "tool_a");
+        assert_eq!(sole_running_tool(&server).as_deref(), Some("tool_b"));
+        untrack_running_tool(&server, "tool_b");
+        assert_eq!(sole_running_tool(&server), None);
+        // 重复移除安全
+        untrack_running_tool(&server, "tool_b");
+        assert_eq!(sole_running_tool(&server), None);
     }
 }

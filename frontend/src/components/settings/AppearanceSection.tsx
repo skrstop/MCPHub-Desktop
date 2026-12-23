@@ -1,7 +1,9 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
+import { Select } from '@/components/ui/Select';
 import { Palette, Monitor, Sun, Moon } from 'lucide-react';
 import { useTheme } from '@/contexts/ThemeContext';
+import { languageOptions, fallbackLanguage } from '@/i18n';
 import { SectionTitle } from '@/components/settings/SearchHighlight';
 
 interface AppearanceSectionProps {
@@ -15,16 +17,7 @@ const AppearanceSection: React.FC<AppearanceSectionProps> = ({ expanded, onToggl
   const { theme, setTheme } = useTheme();
 
   // 语言切换用原生 select（LanguageSwitch 的浮层会被卡片 overflow 裁剪）
-  const languages = [
-    { code: 'zh', label: '中文' },
-    { code: 'en', label: 'English' },
-    { code: 'vi', label: 'Tiếng Việt' },
-    { code: 'fr', label: 'Français' },
-    { code: 'tr', label: 'Türkçe' },
-    { code: 'es', label: 'Español' },
-  ];
-  const currentLang =
-    languages.find((l) => (i18n?.language || '').startsWith(l.code))?.code ?? 'en';
+  const currentLang = i18n.resolvedLanguage ?? fallbackLanguage;
 
   const options: Array<{ value: 'system' | 'light' | 'dark'; label: string; Icon: typeof Monitor }> = [
     { value: 'system', label: t('theme.system'), Icon: Monitor },
@@ -83,22 +76,16 @@ const AppearanceSection: React.FC<AppearanceSectionProps> = ({ expanded, onToggl
             <div className="text-[12.5px] font-medium text-[var(--hub-ink-2)] mb-1.5">
               {t('pages.settings.language')}
             </div>
-            <select
-              className="hub-input w-full max-w-xs"
+            <Select
+              className="w-full max-w-xs"
               value={currentLang}
-              onChange={(e) => {
-                localStorage.setItem('i18nextLng', e.target.value);
-                void (i18n?.changeLanguage?.(e.target.value) ?? Promise.resolve()).then(() =>
+              onChange={(nextValue) => {
+                void (i18n?.changeLanguage?.(nextValue) ?? Promise.resolve()).then(() =>
                   window.location.reload(),
                 );
               }}
-            >
-              {languages.map((l) => (
-                <option key={l.code} value={l.code}>
-                  {l.label}
-                </option>
-              ))}
-            </select>
+              options={languageOptions.map((l) => ({ value: l.code, label: l.label }))}
+            />
           </div>
         </div>
       )}

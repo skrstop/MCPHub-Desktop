@@ -89,6 +89,9 @@ pub async fn call_tool(
     // Executes arbitrary upstream tools; admin-gated in multi-user mode
     // (skipAuth short-circuits).
     crate::commands::config::require_access(&session, "servers.call").await?;
+    // MCP 规范：arguments 必须为对象；缺失/Null 补 {}，数组/标量明确拒绝（#1762）。
+    let arguments = crate::services::call_args::validate_call_arguments(Some(arguments))
+        .map_err(|e| e.to_string())?;
     // 归属守卫：非 admin 不得以服务器 owner 配置的凭据调用他人 private 服务器
     {
         let principal = crate::services::data_scope::principal_from_session(&session)

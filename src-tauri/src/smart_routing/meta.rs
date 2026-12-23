@@ -52,6 +52,18 @@ pub async fn compute_scope(scope_clean: &str) -> (String, String, Option<Vec<Str
     compute_scope_with(scope_clean, None).await
 }
 
+/// #1866 parity (`shouldAdvertiseServer`): whether Smart Routing should name a
+/// server in the "Available servers" roster of its meta-tool descriptions —
+/// it can serve tool requests (connected, or on-demand) and is healthy,
+/// meaning connected or an on-demand server that is asleep rather than
+/// failing. A sleeping on-demand server has no recorded error; one whose last
+/// start failed keeps that error until a later wake-up succeeds. Such a
+/// server stays reachable through search and call_tool; it is only left out
+/// of the advertised roster.
+fn should_advertise_server(s: &crate::models::server::ServerStatus) -> bool {
+    (s.connected || s.start_on_demand) && (s.connected || s.error.is_none())
+}
+
 /// Like `compute_scope`, but with an optional bearer-key server allow-list
 /// applied BEFORE the servers list is formatted — the meta tool descriptions
 /// must not leak server names the bearer key cannot access.
@@ -74,10 +86,12 @@ pub async fn compute_scope_with(
     let mut allowed: Vec<String> = crate::mcp::pool::get_all_statuses()
         .await
         .into_iter()
-        // Sleeping on-demand servers keep their cached tools discoverable —
-        // same rule as the global scope filter and reindex_all
-        // (connected || start_on_demand); pool::call_tool wakes them on demand.
-        .filter(|s| s.connected || s.start_on_demand)
+        // #1866 parity: the roster names only healthy servers — connected, or
+        // an on-demand server asleep without a recorded error. A sleeping
+        // on-demand server whose last start failed is omitted from the
+        // description but stays reachable via search/call_tool (a call
+        // retries the wake-up).
+        .filter(should_advertise_server)
         .map(|s| s.name)
         .collect();
     // The builtin "mcphub-desktop" server is virtual (no pool entry) — add it
@@ -131,21 +145,39 @@ pub async fn compute_scope_with(
 /// tools/list rewrite in http_server.
 pub async fn format_servers_list(allowed: &[String], full: bool) -> String {
     if !full {
-        return allowed.join(", ");
+        return allowed.join(", "); // names 模式不加标签（对齐上游仅 full 模式加 tagSuffix）
     }
     let mut lines: Vec<String> = Vec::new();
     for name in allowed {
-        let desc = crate::services::server_service::get_by_name(name)
+        let cfg = crate::services::server_service::get_by_name(name)
             .await
             .ok()
-            .flatten()
-            .and_then(|c| c.description)
+            .flatten();
+        let desc = cfg
+            .as_ref()
+            .and_then(|c| c.description.clone())
             .unwrap_or_default();
         let desc = desc.trim().split_whitespace().collect::<Vec<_>>().join(" ");
-        if desc.is_empty() {
-            lines.push(format!("- {name}"));
+        // #1720：服务器标签（规范化后）；坏标签（>64 字符）记 warn 后按无标签处理
+        let tags: Vec<String> = match crate::models::server::normalize_tags(
+            cfg.as_ref().and_then(|c| c.tags.as_deref()).unwrap_or(&[]),
+        ) {
+            Ok(Some(v)) => v,
+            Ok(None) => Vec::new(),
+            Err(msg) => {
+                log::warn!("[smart] server '{name}' has invalid tags, omitting: {msg}");
+                Vec::new()
+            }
+        };
+        let tag_suffix = if tags.is_empty() {
+            String::new()
         } else {
-            lines.push(format!("- {name}: {desc}"));
+            format!(" [tags: {}]", tags.join(", "))
+        };
+        if desc.is_empty() {
+            lines.push(format!("- {name}{tag_suffix}"));
+        } else {
+            lines.push(format!("- {name}{tag_suffix}: {desc}"));
         }
     }
     if lines.is_empty() {
@@ -186,19 +218,23 @@ pub fn build_meta_tools(
     servers_list: &str,
     progressive: bool,
     full_schema_top_n: Option<u32>,
+    available_tags: &[String],
 ) -> Vec<Value> {
     use crate::services::tool_i18n as ti;
     let lang = ti::current_tool_language();
+    let tags_section = ti::available_tags_section(available_tags, &lang);
     if progressive {
         vec![
             json!({
                 "name": "smart_route_search",
-                "description": ti::smart_route_search_desc(&lang, true, &scope_description, &servers_list, ""),
+                "description": format!("{}{}", ti::smart_route_search_desc(&lang, true, &scope_description, &servers_list, ""), tags_section),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "query": {"type": "string", "description": ti::prop_description("smart_query", &lang),},
-                        "limit": {"type": "integer", "description": ti::prop_description("smart_limit", &lang), "default": 10}
+                        "limit": {"type": "integer", "description": ti::prop_description("smart_limit", &lang), "default": 10},
+                        "tags": {"type": "array", "items": {"type": "string"}, "description": ti::prop_description("smart_tags", &lang)},
+                        "servers": {"type": "array", "items": {"type": "string"}, "description": ti::prop_description("smart_servers", &lang)}
                     },
                     "required": ["query"]
                 },
@@ -240,12 +276,14 @@ pub fn build_meta_tools(
         let mut tools = vec![
             json!({
                 "name": "smart_route_search",
-                "description": ti::smart_route_search_desc(&lang, false, &scope_description, &servers_list, &schema_note),
+                "description": format!("{}{}", ti::smart_route_search_desc(&lang, false, &scope_description, &servers_list, &schema_note), tags_section),
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "query": {"type": "string", "description": ti::prop_description("smart_query", &lang),},
-                        "limit": {"type": "integer", "description": ti::prop_description("smart_limit", &lang), "default": 10}
+                        "limit": {"type": "integer", "description": ti::prop_description("smart_limit", &lang), "default": 10},
+                        "tags": {"type": "array", "items": {"type": "string"}, "description": ti::prop_description("smart_tags", &lang)},
+                        "servers": {"type": "array", "items": {"type": "string"}, "description": ti::prop_description("smart_servers", &lang)}
                     },
                     "required": ["query"]
                 },
@@ -367,6 +405,272 @@ fn attach_optional_pairs(
 
 /// Handle `smart_route_search` (meta). `limit` defaults to 10 (origin), clamped
 /// [1, settings.max_results] on top of the settings-driven scoring.
+/// #1720 L1: 搜索过滤参数（tags/servers）。空列表 = 不过滤。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SearchFilters {
+    pub tags: Vec<String>,
+    pub servers: Vec<String>,
+}
+
+/// 从 meta 工具 arguments / REST body 提取过滤参数。
+/// **null 语义（阻断项）**：键缺失与键存在但显式 `null` 一律 = 空过滤——
+/// 命令面恒传 `json!({"tags": payload.tags, "servers": payload.servers})`，
+/// 未传时序列化即 `null`，把 null 判成「非数组」会让默认路径 100% Err。
+/// 非 null 时必须是字符串数组（非数组/含非字符串 → Err，对齐上游）；
+/// 空串项丢弃；去重保留首见（小写比较）。
+pub fn search_filters_from_args(args: &serde_json::Value) -> Result<SearchFilters, String> {
+    fn read_list(
+        obj: &serde_json::Map<String, serde_json::Value>,
+        key: &str,
+        err: &str,
+    ) -> Result<Vec<String>, String> {
+        match obj.get(key) {
+            // 键缺失 / 显式 null = 空过滤（不是错误）
+            None | Some(serde_json::Value::Null) => Ok(Vec::new()),
+            Some(serde_json::Value::Array(items)) => {
+                let mut out: Vec<String> = Vec::new();
+                let mut seen: std::collections::HashSet<String> =
+                    std::collections::HashSet::new();
+                for item in items {
+                    let s = item.as_str().ok_or_else(|| err.to_string())?;
+                    let s = s.trim();
+                    if s.is_empty() {
+                        continue;
+                    }
+                    if seen.insert(s.to_lowercase()) {
+                        out.push(s.to_string());
+                    }
+                }
+                Ok(out)
+            }
+            Some(_) => Err(err.to_string()),
+        }
+    }
+    let Some(obj) = args.as_object() else {
+        // 顶层非对象（如 `null` / 数组）：视同无过滤参数，与键缺失同语义
+        return Ok(SearchFilters::default());
+    };
+    Ok(SearchFilters {
+        tags: read_list(obj, "tags", "Tags parameter must be an array of strings")?,
+        servers: read_list(obj, "servers", "Servers parameter must be an array of strings")?,
+    })
+}
+
+/// 有效标签 = 服务器标签 ∪ 工具级标签（大小写不敏感去重，首见大小写保留）。
+/// 【T3.11 阶段】工具级标签恒为空（server_tool_config.tags 列 T3.12 才有）。
+pub fn effective_tool_tags(server_tags: &[String], tool_tags: Option<&[String]>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for t in server_tags.iter().chain(tool_tags.into_iter().flatten()) {
+        if seen.insert(t.to_lowercase()) {
+            out.push(t.clone());
+        }
+    }
+    out
+}
+
+/// 单条命中是否通过过滤（纯函数）：
+/// - servers 过滤：server_display_name（对外名/aliases 映射后）必须精确在请求列表中；
+/// - tags 过滤：有效标签与请求标签（均小写比较）任一命中即通过（OR）；
+/// - 两类过滤之间 AND；空过滤恒通过。
+pub fn hit_passes_filters(
+    filters: &SearchFilters,
+    server_display_name: &str,
+    effective_tags: &[String],
+) -> bool {
+    if !filters.servers.is_empty() && !filters.servers.contains(&server_display_name.to_string()) {
+        return false;
+    }
+    if !filters.tags.is_empty() {
+        let lower: std::collections::HashSet<String> =
+            effective_tags.iter().map(|t| t.to_lowercase()).collect();
+        if !filters.tags.iter().any(|t| lower.contains(&t.to_lowercase())) {
+            return false;
+        }
+    }
+    true
+}
+
+/// 未匹配值计算（纯函数）：unmatched_tags = 请求 tags 中（小写）不在 available_tags
+/// （小写集合）的项；unmatched_servers = 请求 servers 中不在 available_server_names 的项。
+pub fn unmatched_filters(
+    filters: &SearchFilters,
+    available_tags: &[String],
+    available_server_names: &[String],
+) -> (Vec<String>, Vec<String>) {
+    let tag_set: std::collections::HashSet<String> =
+        available_tags.iter().map(|t| t.to_lowercase()).collect();
+    let unmatched_tags: Vec<String> = filters
+        .tags
+        .iter()
+        .filter(|t| !tag_set.contains(&t.to_lowercase()))
+        .cloned()
+        .collect();
+    let unmatched_servers: Vec<String> = filters
+        .servers
+        .iter()
+        .filter(|s| !available_server_names.contains(s))
+        .cloned()
+        .collect();
+    (unmatched_tags, unmatched_servers)
+}
+
+/// 一次取数、过滤与广告共用的标签缓存（#1720 单点取数）。
+/// T3.12 只需往 `server_tags` 之外再加一份工具级标签来源，不改调用方形状。
+#[derive(Debug, Clone, Default)]
+pub struct ScopeTagIndex {
+    /// 真实服务器名 -> 规范化后的服务器标签（`normalize_tags` 成功值；坏值按空）
+    pub server_tags: std::collections::HashMap<String, Vec<String>>,
+    /// scope 内全部服务器标签并集（首见大小写保留，按字母序）
+    pub available_tags: Vec<String>,
+    /// 真实服务器名 -> (tool_name -> 工具级标签)（#1720 L2；无标签工具不入表）
+    pub tool_tags: std::collections::HashMap<String, std::collections::HashMap<String, Vec<String>>>,
+}
+
+/// 取 scope 内各服务器的 ServerConfig.tags，规范化后建索引。
+/// 坏标签（单标签 >64 字符）记 warn 后按空，绝不让一条坏标签让整个搜索失败。
+pub async fn build_scope_tag_index(allowed: Option<&[String]>) -> ScopeTagIndex {
+    let mut index = ScopeTagIndex::default();
+    let all = match crate::services::server_service::list_all().await {
+        Ok(v) => v,
+        Err(e) => {
+            log::warn!("[smart] scope tags: server list failed: {e}");
+            return index;
+        }
+    };
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for cfg in all {
+        if let Some(list) = allowed {
+            if !list.iter().any(|n| n == &cfg.name) {
+                continue;
+            }
+        }
+        let tags = match crate::models::server::normalize_tags(cfg.tags.as_deref().unwrap_or(&[])) {
+            Ok(Some(v)) => v,
+            Ok(None) => Vec::new(),
+            Err(msg) => {
+                log::warn!("[smart] server '{}' has invalid tags, ignoring: {msg}", cfg.name);
+                Vec::new()
+            }
+        };
+        for t in &tags {
+            if seen.insert(t.to_lowercase()) {
+                index.available_tags.push(t.clone());
+            }
+        }
+        // #1720 L2：并入该服务器全部工具级标签（坏 JSON/查询失败按空，不让搜索失败）
+        let tool_map = crate::services::server_tool_config_service::tool_tags_for_server(&cfg.name)
+            .await
+            .unwrap_or_default();
+        for tags in tool_map.values() {
+            for t in tags {
+                if seen.insert(t.to_lowercase()) {
+                    index.available_tags.push(t.clone());
+                }
+            }
+        }
+        index.server_tags.insert(cfg.name.clone(), tags);
+        index.tool_tags.insert(cfg.name, tool_map);
+    }
+    index.available_tags.sort_by_key(|t| t.to_lowercase());
+    index
+}
+
+/// 当前 scope（allowed 服务器集合）的可用标签并集。
+/// 【T3.11】= 各服务器 ServerConfig.tags 并集；【T3.12】再并入各工具级 tags。
+pub async fn scope_available_tags(allowed: Option<&[String]>) -> Vec<String> {
+    build_scope_tag_index(allowed).await.available_tags
+}
+
+/// 短路引导（纯函数）。`has_scope` = 候选服务器名单非空（**不是** `allowed.is_some()`）。
+pub fn build_short_circuit_guidance(
+    filters: &SearchFilters,
+    available_tags: &[String],
+    available_server_names: &[String],
+    has_scope: bool,
+) -> (String, String) {
+    if !has_scope || available_server_names.is_empty() {
+        return (
+            "No tools are available: no server is connected to this scope.".to_string(),
+            "Tell the user that no tools are currently available.".to_string(),
+        );
+    }
+    let server_scoped_empty = !filters.servers.is_empty()
+        && available_server_names.iter().all(|n| !filters.servers.contains(n));
+    let tags_all_unmatched = !filters.tags.is_empty()
+        && filters
+            .tags
+            .iter()
+            .all(|t| !available_tags.iter().any(|a| a.eq_ignore_ascii_case(t)));
+    if server_scoped_empty {
+        let mut guideline = format!(
+            "No tools found: none of the requested servers ({}) are available. Available servers: {}.",
+            filters.servers.join(", "),
+            available_server_names.join(", ")
+        );
+        if !available_tags.is_empty() {
+            guideline.push_str(&format!(" Available tags: {}.", available_tags.join(", ")));
+        }
+        return (
+            guideline,
+            "Retry search_tools using servers from the available list or omit the servers filter."
+                .to_string(),
+        );
+    }
+    if tags_all_unmatched {
+        let requested = filters.tags.join(", ");
+        return if available_tags.is_empty() {
+            (
+                format!("No tools matched the requested tags ({requested}): no tags are configured on the available tools."),
+                "Retry search_tools without the tags filter.".to_string(),
+            )
+        } else {
+            (
+                format!(
+                    "No tools matched the requested tags ({requested}). Available tags: {}.",
+                    available_tags.join(", ")
+                ),
+                "Retry search_tools using tags from availableTags or omit the tags filter."
+                    .to_string(),
+            )
+        };
+    }
+    // 兜底（两类短路标志都为 false 时不会走到）
+    (
+        "No tools matched the current filters.".to_string(),
+        "Retry search_tools without filters.".to_string(),
+    )
+}
+
+/// 未匹配短路 envelope：空 tools + 引导 metadata。空的 unmatched 数组不出现。
+fn empty_filtered_search_result(
+    query: &str,
+    progressive: bool,
+    unmatched_tags: &[String],
+    unmatched_servers: &[String],
+    available_tags: &[String],
+    guideline: String,
+    next_steps: String,
+) -> serde_json::Value {
+    let mut meta = serde_json::json!({
+        "query": query,
+        "totalResults": 0,
+        "progressiveDisclosure": progressive,
+        "guideline": guideline,
+        "nextSteps": next_steps,
+    });
+    if !unmatched_servers.is_empty() {
+        meta["unmatchedServers"] = json!(unmatched_servers);
+    }
+    if !unmatched_tags.is_empty() {
+        meta["unmatchedTags"] = json!(unmatched_tags);
+    }
+    if !available_tags.is_empty() {
+        meta["availableTags"] = json!(available_tags);
+    }
+    serde_json::json!({ "tools": [], "metadata": meta })
+}
+
 pub async fn handle_search_tools(
     query: &str,
     limit: Value,
@@ -375,6 +679,7 @@ pub async fn handle_search_tools(
     pinned: Option<&std::collections::HashSet<(String, String)>>,
     policy: Option<&crate::services::tool_policy::ToolPolicy>,
     aliases: &std::collections::HashMap<String, String>,
+    filters: &SearchFilters,
 ) -> Result<Value, String> {
     if query.is_empty() {
         return Err("Query parameter is required and must be a string".to_string());
@@ -393,7 +698,8 @@ pub async fn handle_search_tools(
     // candidates through the merge (merge_limit = 4x window): truncating to
     // the window before filtering could hide valid gated/pinned hits ranked
     // below the cut (the old over-fetch was exactly the final window size).
-    let filtered = group_gate.is_some() || pinned.is_some() || policy.is_some();
+    let filters_active = !filters.tags.is_empty() || !filters.servers.is_empty();
+    let filtered = group_gate.is_some() || pinned.is_some() || policy.is_some() || filters_active;
     let search_limit = if filtered {
         settings.max_results.max(1)
     } else {
@@ -417,6 +723,58 @@ pub async fn handle_search_tools(
     .await
     .map_err(|e| e.to_string())?;
     let progressive = settings.progressive_disclosure;
+    // 一次取数：广告（availableTags）与过滤（逐命中服务器标签）共用同一份缓存
+    let tag_index = build_scope_tag_index(allowed.as_deref()).await;
+    let available_tags = tag_index.available_tags.clone();
+    // 候选服务器名单：allowed=None 必须展开成全量（全局 scope），禁用 unwrap_or(&[])。
+    // 展开口径与 compute_scope_with、命令面完全同源。
+    let scope_names: Vec<String> = match allowed.as_deref() {
+        Some(list) => list.to_vec(),
+        None => {
+            let mut names: Vec<String> = crate::mcp::pool::get_all_statuses()
+                .await
+                .into_iter()
+                .filter(|s| s.connected || s.start_on_demand)
+                .map(|s| s.name)
+                .collect();
+            if crate::rag::service::builtin_server_active() {
+                names.push(crate::rag::service::BUILTIN_SERVER_NAME.to_string());
+            }
+            names
+        }
+    };
+    // 对外名列表：与 `Available servers` 广告同源（aliases 映射后的 exposedName）
+    let available_server_names: Vec<String> = scope_names
+        .iter()
+        .map(|n| aliases.get(n).cloned().unwrap_or_else(|| n.clone()))
+        .collect();
+    let (unmatched_tags, unmatched_servers) =
+        unmatched_filters(filters, &available_tags, &available_server_names);
+    let server_scoped_empty = !filters.servers.is_empty()
+        && available_server_names.iter().all(|n| !filters.servers.contains(n));
+    let tags_all_unmatched = !filters.tags.is_empty()
+        && filters
+            .tags
+            .iter()
+            .all(|t| unmatched_tags.iter().any(|u| u.eq_ignore_ascii_case(t)));
+    if server_scoped_empty || tags_all_unmatched {
+        let (guideline, next_steps) = build_short_circuit_guidance(
+            filters,
+            &available_tags,
+            &available_server_names,
+            // has_scope = 候选集非空（不是 allowed.is_some()：None 是全局 scope）
+            !available_server_names.is_empty(),
+        );
+        return Ok(text_response(empty_filtered_search_result(
+            query,
+            progressive,
+            &unmatched_tags,
+            &unmatched_servers,
+            &available_tags,
+            guideline,
+            next_steps,
+        )));
+    }
     let name_sep = tool_name_separator().await;
     // Alias-aware display names: in group scope the caller passes the
     // server → exposed-name map; unmapped servers keep their real name.
@@ -502,6 +860,26 @@ pub async fn handle_search_tools(
             policy.map_or(true, |p| {
                 p.authorize(&r.server_name, Some(&r.tool_name)).decision == "allow"
             })
+        })
+        // #1720 L1: tags/servers 过滤（tags 组内 OR、与 servers 之间 AND）。
+        .filter(|r| {
+            // 对外名：与既有 display_name 闭包同源 —— aliases 映射后的 exposedName
+            let display = aliases
+                .get(&r.server_name)
+                .map(String::as_str)
+                .unwrap_or(&r.server_name);
+            // 服务器标签：取步骤 4b 已建好的 tag_index（禁再查库）
+            let server_tags = tag_index
+                .server_tags
+                .get(&r.server_name)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let tool_tags = tag_index
+                .tool_tags
+                .get(&r.server_name)
+                .and_then(|m| m.get(&r.tool_name))
+                .map(Vec::as_slice);
+            hit_passes_filters(filters, display, &effective_tool_tags(server_tags, tool_tags))
         })
         .map(|r| {
             let idx = hit_index;
@@ -700,31 +1078,6 @@ pub(crate) fn display_tool_name(sep: &str, server: &str, tool: &str) -> String {
     format!("{server}{sep}{tool}")
 }
 
-/// 分组 scope 下 server → 对外暴露名（alias 优先）的映射；非分组 scope 返回空。
-async fn exposed_names_for_scope(scope_clean: &str) -> std::collections::HashMap<String, String> {
-    let mut map = std::collections::HashMap::new();
-    let Some(group) = target_group(scope_clean) else {
-        return map;
-    };
-    if let Ok(groups) = crate::services::group_service::list_all().await {
-        if let Some(grp) = groups.iter().find(|gr| gr.name == group || gr.id == group) {
-            for sv in &grp.servers {
-                let Some(name) = sv.get("name").and_then(|n| n.as_str()) else {
-                    continue;
-                };
-                let alias = sv
-                    .get("alias")
-                    .and_then(|a| a.as_str())
-                    .map(str::trim)
-                    .filter(|a| !a.is_empty());
-                if let Some(a) = alias {
-                    map.insert(name.to_string(), a.to_string());
-                }
-            }
-        }
-    }
-    map
-}
 
 /// Read the configured tool-name separator (`nameSeparator`, default `-`).
 pub(crate) async fn tool_name_separator() -> String {
@@ -788,7 +1141,7 @@ pub(crate) async fn resolve_tool_with_aliases(
         .chain(
             aliases
                 .iter()
-                .filter(|(a, s)| servers.contains(*s))
+                .filter(|(_a, s)| servers.contains(*s))
                 .map(|(a, s)| (a.clone(), Some(s))),
         )
         .collect();
@@ -1078,6 +1431,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn should_advertise_server_three_state_matrix() {
+        use crate::models::server::ServerStatus;
+        let st = |connected: bool, start_on_demand: bool, error: Option<&str>| ServerStatus {
+            name: "s".into(),
+            connected,
+            starting: false,
+            start_on_demand,
+            tool_count: 0,
+            error: error.map(str::to_string),
+            last_connected: None,
+            server_version: None,
+            protocol_version: None,
+        };
+        // connected（无论有无历史 error）→ 广告
+        assert!(should_advertise_server(&st(true, false, None)));
+        assert!(should_advertise_server(&st(true, false, Some("stale"))));
+        // on-demand 睡眠且无记录错误 → 广告
+        assert!(should_advertise_server(&st(false, true, None)));
+        // on-demand 上次启动失败（有记录错误）→ 不广告（search/call 仍可达）
+        assert!(!should_advertise_server(&st(
+            false,
+            true,
+            Some("Failed to start on-demand server: spawn ENOENT")
+        )));
+        // 非 on-demand 断连（无论有无错误）→ 不广告
+        assert!(!should_advertise_server(&st(false, false, None)));
+        assert!(!should_advertise_server(&st(
+            false,
+            false,
+            Some("Keep-alive failed: timeout")
+        )));
+    }
+
+    #[test]
     fn scope_parsing_matrix() {
         assert!(is_smart_scope("$smart"));
         assert!(is_smart_scope("$smart/"));
@@ -1108,16 +1495,16 @@ mod tests {
         // global TOOL_LANG — hold the lang lock against the tool_i18n
         // mutators (same pattern as the decision identity tests).
         let _lg = crate::services::tool_i18n::lang_test_lock();
-        let p = build_meta_tools("all servers", "a, b", true, None);
+        let p = build_meta_tools("all servers", "a, b", true, None, &[]);
         assert_eq!(p.len(), 3, "progressive = search/describe/call");
         let names: Vec<&str> = p.iter().filter_map(|t| t.get("name").and_then(|n| n.as_str())).collect();
         assert_eq!(names, vec!["smart_route_search", "smart_route_describe", "smart_route_call"]);
         // Progressive search description should NOT inline the schemas hint.
         assert!(!p[0]["description"].as_str().unwrap_or_default().contains("full inputSchema"), "progressive search must not inline the schema hint");
-        let f = build_meta_tools("all servers", "a, b", false, None);
+        let f = build_meta_tools("all servers", "a, b", false, None, &[]);
         assert_eq!(f.len(), 2, "flat = search/call (no describe without fullSchemaTopN)");
         // fullSchemaTopN set → describe_tool is listed in standard mode too (#1234).
-        let ft = build_meta_tools("all servers", "a, b", false, Some(3));
+        let ft = build_meta_tools("all servers", "a, b", false, Some(3), &[]);
         assert_eq!(ft.len(), 3, "flat + fullSchemaTopN = search/describe/call");
         assert!(ft.iter().any(|t| t.get("name").and_then(|n| n.as_str()) == Some("smart_route_describe")));
         assert!(ft[0].get("description").and_then(|v| v.as_str()).unwrap().contains("first 3 results"),
@@ -1168,7 +1555,7 @@ pub async fn builtin_meta_tools() -> Vec<crate::models::server::Tool> {
     let scope_desc = "all MCP servers managed by MCPHub Desktop";
     let full_n = if settings.progressive_disclosure { None } else { settings.full_schema_top_n };
     let mut tools: Vec<crate::models::server::Tool> =
-        build_meta_tools(scope_desc, "", settings.progressive_disclosure, full_n)
+        build_meta_tools(scope_desc, "", settings.progressive_disclosure, full_n, &[])
             .into_iter()
             .map(|v| crate::models::server::Tool {
                 hidden_params: None,
@@ -1233,7 +1620,8 @@ pub async fn call_meta_tool_builtin(
         "smart_route_search" => {
             let q = args.get("query").and_then(|v| v.as_str()).unwrap_or("");
             let limit = args.get("limit").cloned().unwrap_or(json!(10));
-            handle_search_tools(q, limit, None, None, None, policy, &std::collections::HashMap::new()).await
+            let filters = search_filters_from_args(&args).unwrap_or_default();
+            handle_search_tools(q, limit, None, None, None, policy, &std::collections::HashMap::new(), &filters).await
         }
         "smart_route_describe" => {
             let tn = args.get("toolName").and_then(|v| v.as_str()).unwrap_or("");
@@ -1310,5 +1698,132 @@ mod reserved_name_tests {
         for n in ["search", "smart_code_execute_extra", "my_smart_code_execute", ""] {
             assert!(!is_reserved_smart_name(n), "{n} must not be reserved");
         }
+    }
+}
+
+#[cfg(test)]
+mod search_filter_tests {
+    use super::*;
+    use crate::services::tool_i18n::available_tags_section;
+
+    // ── T3.11 #1720 L1：搜索过滤纯函数 ──
+    #[test]
+    fn search_filters_from_args_null_and_shapes() {
+        use serde_json::json;
+        // 键缺失 / 显式 null = 空过滤（不是错误）
+        assert_eq!(search_filters_from_args(&json!({})), Ok(SearchFilters::default()));
+        assert_eq!(
+            search_filters_from_args(&json!({"tags": null, "servers": null})),
+            Ok(SearchFilters::default())
+        );
+        assert_eq!(search_filters_from_args(&json!(null)), Ok(SearchFilters::default()));
+        // 合法数组：trim / 丢空串 / 小写去重保留首见
+        let f = search_filters_from_args(&json!({"tags": [" sql ", "", "SQL", "db"], "servers": ["a", "a", " b "]})).unwrap();
+        assert_eq!(f.tags, vec!["sql", "db"]);
+        assert_eq!(f.servers, vec!["a", "b"]);
+        // 非法形状
+        assert_eq!(
+            search_filters_from_args(&json!({"tags": "x"})),
+            Err("Tags parameter must be an array of strings".to_string())
+        );
+        assert_eq!(
+            search_filters_from_args(&json!({"tags": [1]})),
+            Err("Tags parameter must be an array of strings".to_string())
+        );
+        assert_eq!(
+            search_filters_from_args(&json!({"servers": {}})),
+            Err("Servers parameter must be an array of strings".to_string())
+        );
+    }
+
+    #[test]
+    fn hit_passes_filters_or_and_semantics() {
+        let f = SearchFilters { tags: vec!["sql".into()], servers: vec!["db".into()] };
+        // tags OR：任一命中即过
+        assert!(hit_passes_filters(&f, "db", &["SQL".into()]));
+        assert!(hit_passes_filters(&f, "db", &["other".into(), "sql".into()]));
+        // tags 全不命中 → 拒
+        assert!(!hit_passes_filters(&f, "db", &["other".into()]));
+        // servers 精确匹配（大小写敏感）
+        assert!(!hit_passes_filters(&f, "DB", &["sql".into()]));
+        // 两类之间 AND：servers 不中即拒
+        assert!(!hit_passes_filters(&f, "web", &["sql".into()]));
+        // 空过滤恒通过
+        assert!(hit_passes_filters(&SearchFilters::default(), "any", &[]));
+        // #1720 L2：工具级标签命中（服务器无该 tag，工具带 tag → 命中）
+        let merged = effective_tool_tags(&[], Some(&["sql".into()].as_slice()));
+        assert!(hit_passes_filters(&f, "db", &merged));
+        // 工具标签不含请求 tag → 拒
+        let merged2 = effective_tool_tags(&[], Some(&["perf".into()].as_slice()));
+        assert!(!hit_passes_filters(&f, "db", &merged2));
+    }
+
+    #[test]
+    fn effective_tool_tags_merges_server_and_tool() {
+        // 首见大小写保留 + 大小写不敏感去重
+        assert_eq!(
+            effective_tool_tags(&["SQL".into()], Some(&["perf".into(), "sql".into()].as_slice())),
+            vec!["SQL".to_string(), "perf".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn scope_available_tags_includes_tool_tags() {
+        crate::db::ensure_test_pool().await;
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let srv = format!("tag_srv_{tag}");
+        sqlx::query("INSERT INTO servers (name, server_type, enabled) VALUES (?, 'stdio', 1)")
+            .bind(&srv)
+            .execute(crate::db::pool())
+            .await
+            .unwrap();
+        crate::services::server_tool_config_service::update_tags(&srv, "tool", "t1", &["tooltag".to_string()])
+            .await
+            .unwrap();
+        let tags = scope_available_tags(Some(&[srv])).await;
+        assert!(tags.iter().any(|t| t == "tooltag"), "tool tags must join available tags: {tags:?}");
+    }
+
+    #[test]
+    fn short_circuit_guidance_and_unmatched() {
+        let f = SearchFilters { tags: vec!["nope".into()], servers: vec!["ghost".into()] };
+        let (ut, us) = unmatched_filters(&f, &["sql".into()], &["db".into()]);
+        assert_eq!(ut, vec!["nope"]);
+        assert_eq!(us, vec!["ghost"]);
+        // servers 短路引导
+        let (g, n) = build_short_circuit_guidance(&f, &["sql".into()], &["db".into()], true);
+        assert!(g.contains("none of the requested servers (ghost)"));
+        assert!(g.contains("Available tags: sql"));
+        assert!(n.contains("servers from the available list"));
+        // tags 短路引导（available 非空）
+        let f2 = SearchFilters { tags: vec!["nope".into()], servers: vec![] };
+        let (g, n) = build_short_circuit_guidance(&f2, &["sql".into()], &["db".into()], true);
+        assert!(g.contains("No tools matched the requested tags (nope)"));
+        assert!(n.contains("availableTags"));
+        // tags 短路引导（available 空）
+        let (g, n) = build_short_circuit_guidance(&f2, &[], &["db".into()], true);
+        assert!(g.contains("no tags are configured"));
+        assert!(n.contains("without the tags filter"));
+        // scope 无服务器
+        let (g, n) = build_short_circuit_guidance(&f2, &[], &[], false);
+        assert!(g.contains("no server is connected"));
+        assert!(n.contains("no tools are currently available"));
+    }
+
+    #[test]
+    fn available_tags_section_and_effective_tool_tags() {
+        assert_eq!(available_tags_section(&[], "en"), "");
+        assert_eq!(
+            available_tags_section(&["sql".into(), "db".into()], "en"),
+            "\nAvailable tags: sql, db"
+        );
+        assert_eq!(
+            available_tags_section(&["sql".into()], "zh"),
+            "\n可用标签： sql"
+        );
+        // 有效标签 = 服务器 ∪ 工具级（大小写不敏感去重，首见保留）
+        let eff = effective_tool_tags(&["SQL".into(), "db".into()], Some(&["sql".into(), "ETL".into()].as_slice()));
+        assert_eq!(eff, vec!["SQL", "db", "ETL"]);
+        assert_eq!(effective_tool_tags(&[], None), Vec::<String>::new());
     }
 }

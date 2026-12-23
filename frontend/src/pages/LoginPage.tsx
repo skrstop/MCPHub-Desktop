@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -9,6 +9,7 @@ import ThemeSwitch from '@/components/ui/ThemeSwitch';
 import LanguageSwitch from '@/components/ui/LanguageSwitch';
 import GitHubIcon from '@/components/icons/GitHubIcon';
 import DefaultPasswordWarningModal from '@/components/ui/DefaultPasswordWarningModal';
+import BrandLogo from '@/components/ui/BrandLogo';
 
 
 const sanitizeReturnUrl = (value: string | null): string | null => {
@@ -28,25 +29,28 @@ const sanitizeReturnUrl = (value: string | null): string | null => {
 const LoginPage: React.FC = () => {
   const { t } = useTranslation();
   const { dashboardTitle } = useBranding();
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('admin');
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [showDefaultPasswordWarning, setShowDefaultPasswordWarning] = useState(false);
   const { login, auth } = useAuth();
+  const multiUser = auth.multiUser === true;
   // Multi-user mode (settings): no credentials prefilled — the username field
   // is editable and both fields start empty. The default single-user mode
   // keeps the fixed readonly "admin" with the seeded admin/admin prefilled.
-  const multiUser = auth.multiUser === true;
+  // 首帧不能预填 admin/admin 再靠 effect 清空——multiUser 开启时会闪现
+  // 默认账密；auth.multiUser 未决（auth.loading）时按 multiUser 处理留空，
+  // resolve 后 single-user 模式由下方 effect 补填。
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [showDefaultPasswordWarning, setShowDefaultPasswordWarning] = useState(false);
   useEffect(() => {
     if (multiUser) {
       setUsername('');
       setPassword('');
-    } else {
+    } else if (!auth.loading) {
       setUsername('admin');
       setPassword('admin');
     }
-  }, [multiUser]);
+  }, [multiUser, auth.loading]);
   const location = useLocation();
   const navigate = useNavigate();
   const returnUrl = useMemo(() => {
@@ -150,13 +154,13 @@ const LoginPage: React.FC = () => {
       style={{ background: 'var(--hub-bg)', color: 'var(--hub-ink)' }}
     >
       {/* Top-right controls */}
-      <div className="absolute top-3 right-4 z-20 flex items-center gap-1">
+      <div className="absolute top-3 end-4 z-20 flex items-center gap-1">
         <a
           href="https://github.com/skrstop/mcphub-desktop"
           target="_blank"
           rel="noopener noreferrer"
           className="hub-icon-btn"
-          aria-label="GitHub Repository"
+          aria-label={t('header.github')}
         >
           <GitHubIcon className="h-4 w-4" />
         </a>
@@ -189,9 +193,8 @@ const LoginPage: React.FC = () => {
         <div className="w-full space-y-8">
           {/* Brand */}
           <div className="flex flex-col items-center gap-3">
-            <img
-              src="/assets/logo.png"
-              alt="MCPHub Desktop"
+            <BrandLogo
+              kind="logo"
               style={{
                 width: 64,
                 height: 64,

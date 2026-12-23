@@ -50,7 +50,6 @@ const h = vi.hoisted(() => {
     SmartRoutingSection: sectionStub(),
     ToolResultCompressionSection: sectionStub(),
     OAuthServerSection: sectionStub(),
-    McpRouterSection: sectionStub(),
     SystemSettingsSection: sectionStub(),
     RouteConfigSection: sectionStub(),
     InstallConfigSection: sectionStub(),
@@ -72,7 +71,6 @@ const h = vi.hoisted(() => {
       installConfig: { baseUrl: 'http://localhost:23333', pythonIndexUrl: '', npmRegistry: '' },
       smartRoutingConfig: { enabled: false },
       toolResultCompressionConfig: { enabled: false, maxTokens: 2000, threshold: 500, strategy: 'truncate' },
-      mcpRouterConfig: { apiKey: '', baseUrl: '' },
       oauthServerConfig: { enabled: false },
       nameSeparator: '::',
       enableSessionRebuild: false,
@@ -92,7 +90,6 @@ const h = vi.hoisted(() => {
       updateSmartRoutingConfigBatch: vi.fn(),
       updateToolResultCompressionConfig: vi.fn(),
       updateToolResultCompressionConfigBatch: vi.fn(),
-      updateMCPRouterConfig: vi.fn(),
       updateOAuthServerConfig: vi.fn(),
       updateNameSeparator: vi.fn(),
       updateSessionRebuild: vi.fn(),
@@ -106,7 +103,7 @@ const h = vi.hoisted(() => {
   };
 });
 
-vi.mock('react-router-dom', () => ({
+vi.mock('react-router', () => ({
   useNavigate: () => h.navigateMock,
 }));
 
@@ -153,9 +150,6 @@ vi.mock('@/components/settings/ToolResultCompressionSection', () => ({
 }));
 vi.mock('@/components/settings/OAuthServerSection', () => ({
   default: (props: unknown) => (h.OAuthServerSection(props), null),
-}));
-vi.mock('@/components/settings/McpRouterSection', () => ({
-  default: (props: unknown) => (h.McpRouterSection(props), null),
 }));
 vi.mock('@/components/settings/SystemSettingsSection', () => ({
   default: (props: unknown) => (h.SystemSettingsSection(props), null),
@@ -262,7 +256,6 @@ describe('SettingsPage', () => {
     expect(h.SmartRoutingSection).toHaveBeenCalled();
     // 环境与维护
     openGroup('settings.groupMaintenance');
-    expect(h.McpRouterSection).toHaveBeenCalled();
     expect(h.InstallConfigSection).toHaveBeenCalled();
     expect(h.ExportConfigSection).toHaveBeenCalled();
     // 账号与安全
@@ -375,17 +368,6 @@ describe('SettingsPage', () => {
     expect(screen.getByRole('status')).toBeTruthy();
   });
 
-  it('Tauri 下搜索 web 专属分区（mcprouter）：命中但不可见 → 空态提示', () => {
-    setupTauriEnv();
-    renderPage();
-    openGroup('settings.groupModels');
-    const routerBefore = callCount(h.McpRouterSection);
-    setSearch('mcprouter');
-    expect(callCount(h.McpRouterSection)).toBe(routerBefore);
-    expect(screen.getByRole('status')).toBeTruthy();
-    expect(h.VectorModelSection).toHaveBeenCalled();
-  });
-
   it('清空搜索恢复用户手动展开状态', () => {
     renderPage();
     // 手动展开 bearerKeys（访问安全组）
@@ -431,7 +413,6 @@ describe('SettingsPage', () => {
     toggleAndCheck(h.SmartRoutingSection);
     // 环境与维护
     openGroup('settings.groupMaintenance');
-    toggleAndCheck(h.McpRouterSection);
     toggleAndCheck(h.ExportConfigSection);
     toggleAndCheck(h.InstallConfigSection);
     toggleAndCheck(h.DataCleanupSection);

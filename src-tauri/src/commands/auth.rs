@@ -62,11 +62,95 @@ pub(crate) async fn is_multi_user_enabled() -> bool {
     }
 }
 
+/// #1685 (D8): 失败登录日志节流窗口（秒）。同用户名窗口内至多 1 条失败日志，
+/// 防密码爆破把 app_log 灌水（成功登录不节流）。
+const LOGIN_FAIL_LOG_WINDOW_SECS: u64 = 60;
+
+/// 失败登录节流状态：用户名（小写）→ 最近一次失败留痕时刻。进程内存即可——
+/// app_log 是持久审计，节流只控制「重复告警密度」，重启后重置无害。
+static LOGIN_FAIL_LOG_SEEN: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+/// 失败日志节流判定（纯函数，可单测）：
+/// - `username`（按小写键）从未记录 → 记录 `now` 并返回 true；
+/// - 距上次记录 < `window_secs` → 返回 false（不记录）；
+/// - 距上次记录 >= `window_secs` → 更新记录并返回 true。
+/// 插入前顺带清掉所有超窗旧项（表大小有界，防长跑累积）。
+pub(crate) fn should_log_login_failure(
+    seen: &mut std::collections::HashMap<String, std::time::Instant>,
+    username: &str,
+    now: std::time::Instant,
+    window_secs: u64,
+) -> bool {
+    seen.retain(|_, at| now.duration_since(*at).as_secs() < window_secs);
+    let key = username.to_lowercase();
+    match seen.get(&key) {
+        Some(at) if now.duration_since(*at).as_secs() < window_secs => false,
+        _ => {
+            seen.insert(key, now);
+            true
+        }
+    }
+}
+
+/// 登录尝试结果（审计维度）。加新失败原因 = 本 enum 加变体 + `login_audit_line` 加行。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoginOutcome {
+    Success,
+    InvalidCredentials,
+    AccountSuspended,
+    LookupError,
+    TokenIssueError,
+}
+
+/// 登录审计消息（纯函数）：返回 (level, message)。
+/// - username 按**尝试提交值**原样记录（审计以提交值为准，即使单用户模式把它钉成 admin）；
+/// - 时间由 app_log.created_at 承载（log_to_db 链路自动落库），不重复写进消息；
+/// - 消息**绝不包含**密码/哈希/token。
+pub(crate) fn login_audit_line(outcome: LoginOutcome, username: &str) -> (&'static str, String) {
+    match outcome {
+        LoginOutcome::Success => ("info", format!("[auth] login succeeded username={username}")),
+        LoginOutcome::InvalidCredentials => (
+            "warn",
+            format!("[auth] login failed username={username} reason=invalid_credentials"),
+        ),
+        LoginOutcome::AccountSuspended => (
+            "warn",
+            format!("[auth] login failed username={username} reason=account_suspended"),
+        ),
+        LoginOutcome::LookupError => (
+            "warn",
+            format!("[auth] login failed username={username} reason=lookup_error"),
+        ),
+        LoginOutcome::TokenIssueError => (
+            "warn",
+            format!("[auth] login failed username={username} reason=token_issue_error"),
+        ),
+    }
+}
+
+/// 落一条登录审计：成功恒记；失败经 60s 同用户名节流。fire-and-forget（log_to_db 异步入库）。
+fn record_login(outcome: LoginOutcome, username: &str) {
+    let (level, message) = login_audit_line(outcome, username);
+    let loggable = matches!(outcome, LoginOutcome::Success)
+        || should_log_login_failure(
+            &mut LOGIN_FAIL_LOG_SEEN.lock().unwrap_or_else(|p| p.into_inner()),
+            username,
+            std::time::Instant::now(),
+            LOGIN_FAIL_LOG_WINDOW_SECS,
+        );
+    if loggable {
+        crate::services::app_logger::log_to_db(level, &message);
+    }
+}
+
 #[tauri::command]
 pub async fn login(
     request: LoginRequest,
     session: State<'_, SessionState>,
 ) -> Result<LoginResponse, String> {
+    let attempted_username = request.username.clone();
     // Single-user mode pins the username to the fixed admin account.
     let username = if is_multi_user_enabled().await {
         request.username
@@ -76,7 +160,10 @@ pub async fn login(
     let user = match user_service::find_by_username(&username).await {
         Ok(Some(u)) => Some(u),
         Ok(None) => None,
-        Err(e) => return Err(e.to_string()),
+        Err(e) => {
+            record_login(LoginOutcome::LookupError, &attempted_username);
+            return Err(e.to_string());
+        }
     };
 
     // Constant-time-ish login: when the user doesn't exist, verify against a
@@ -100,12 +187,14 @@ pub async fn login(
         .unwrap_or(false);
 
     let Some(user) = user.filter(|_| valid) else {
+        record_login(LoginOutcome::InvalidCredentials, &attempted_username);
         return Err("Invalid username or password".to_string());
     };
 
     // Suspended accounts are rejected after credential verification so the
     // error is unambiguous (and the timing profile stays uniform).
     if user.suspended {
+        record_login(LoginOutcome::AccountSuspended, &attempted_username);
         return Err("Account is suspended".to_string());
     }
 
@@ -115,8 +204,14 @@ pub async fn login(
         crate::models::user::UserRole::Guest => "guest",
     };
 
-    let token = auth_util::issue_token(&user.id, &user.username, role_str, &user.password_hash)
-        .map_err(|e| e.to_string())?;
+    let token = match auth_util::issue_token(&user.id, &user.username, role_str, &user.password_hash) {
+        Ok(token) => token,
+        Err(e) => {
+            record_login(LoginOutcome::TokenIssueError, &attempted_username);
+            return Err(e.to_string());
+        }
+    };
+    record_login(LoginOutcome::Success, &attempted_username);
 
     let mut guard = session.0.lock().await;
     *guard = Some(token.clone());
@@ -239,4 +334,66 @@ pub async fn change_password(
         *guard = Some(new_token);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod login_audit_tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn login_audit_line_formats_all_outcomes() {
+        const CASES: [(LoginOutcome, &str, &str, &str); 5] = [
+            (LoginOutcome::Success, "info",
+             "[auth] login succeeded username=bob", ""),
+            (LoginOutcome::InvalidCredentials, "warn",
+             "[auth] login failed username=bob reason=invalid_credentials", ""),
+            (LoginOutcome::AccountSuspended, "warn",
+             "[auth] login failed username=bob reason=account_suspended", ""),
+            (LoginOutcome::LookupError, "warn",
+             "[auth] login failed username=bob reason=lookup_error", ""),
+            (LoginOutcome::TokenIssueError, "warn",
+             "[auth] login failed username=bob reason=token_issue_error", ""),
+        ];
+        for (outcome, want_level, want_msg, _) in CASES {
+            let (level, msg) = login_audit_line(outcome, "bob");
+            assert_eq!(level, want_level, "{outcome:?} level");
+            assert_eq!(msg, want_msg, "{outcome:?} message");
+            assert!(!msg.contains("password") && !msg.contains("hash") && !msg.contains("Bearer"), "{outcome:?} leaks secrets");
+        }
+    }
+
+    /// 窗口语义：首次 true；窗内 false；到窗 true；不同用户名独立；键大小写不敏感。
+    #[test]
+    fn login_fail_throttle_window_semantics() {
+        let mut seen: HashMap<String, Instant> = HashMap::new();
+        let now = Instant::now();
+        const W: u64 = 60;
+
+        assert!(should_log_login_failure(&mut seen, "bob", now, W), "首次必须记录");
+        assert!(!should_log_login_failure(&mut seen, "bob", now + Duration::from_secs(59), W),
+                "59s 仍在窗内 → 不记");
+        assert!(should_log_login_failure(&mut seen, "bob", now + Duration::from_secs(60), W),
+                "60s 到窗 → 记");
+        assert!(should_log_login_failure(&mut seen, "alice", now, W), "alice 独立于 bob");
+        assert!(!should_log_login_failure(&mut seen, "BOB", now + Duration::from_secs(61), W),
+                "BOB 与 bob 共享 60s 窗口（键为小写）");
+    }
+
+    /// 超窗旧项被 retain 清掉（表大小有界，防长跑累积）。
+    #[test]
+    fn login_fail_throttle_prunes_stale_entries() {
+        let mut seen: HashMap<String, Instant> = HashMap::new();
+        let now = Instant::now();
+        const W: u64 = 60;
+
+        for u in ["a", "b", "c"] {
+            assert!(should_log_login_failure(&mut seen, u, now, W));
+        }
+        assert_eq!(seen.len(), 3);
+        assert!(should_log_login_failure(&mut seen, "d", now + Duration::from_secs(61), W));
+        assert!(seen.len() <= 2, "超窗旧项必须被清掉，实际 len={}", seen.len());
+        assert!(seen.contains_key("d"));
+    }
 }

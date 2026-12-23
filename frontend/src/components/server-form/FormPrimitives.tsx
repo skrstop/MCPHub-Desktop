@@ -7,6 +7,7 @@ import {
   Globe,
   Plus,
   Radio,
+  Share2,
   Terminal,
   Trash2,
 } from 'lucide-react';
@@ -206,7 +207,7 @@ export const KeyValueListEditor: React.FC<KeyValueListEditorProps> = ({
                 type="button"
                 onClick={() => onRemove(index)}
                 aria-label={getRemoveAriaLabel(index + 1)}
-                className="hub-icon-btn sm flex-shrink-0 hover:text-[var(--hub-err)]"
+                className="hub-icon-btn sm danger flex-shrink-0"
               >
                 <Trash2 size={14} />
               </button>
@@ -270,7 +271,7 @@ export const ArgumentListEditor: React.FC<ArgumentListEditorProps> = ({
               type="button"
               aria-label={getRemoveAriaLabel(index + 1)}
               onClick={() => onRemove(index)}
-              className="hub-icon-btn sm flex-shrink-0 hover:text-[var(--hub-err)]"
+              className="hub-icon-btn sm danger flex-shrink-0"
             >
               <Trash2 size={14} />
             </button>
@@ -326,6 +327,14 @@ const SERVER_TYPE_OPTIONS: Array<{
     hintKey: 'server.typeOpenapiHint',
     fallbackHint: 'REST API bridge',
     icon: FileCode2,
+  },
+  {
+    type: 'graphql',
+    id: 'server-type-graphql',
+    labelKey: 'server.typeGraphql',
+    hintKey: 'server.typeGraphqlHint',
+    fallbackHint: 'Predefined queries',
+    icon: Share2,
   },
 ];
 

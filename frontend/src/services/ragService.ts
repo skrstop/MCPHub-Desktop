@@ -425,6 +425,7 @@ export const getRagSettings = async (): Promise<RagSettings> => {
       scoreThreshold: 0.65,
       chunkSize: 0,
       chunkOverlap: 0,
+      chunkStrategy: 'auto',
       autoUpdateEnabled: true,
       autoUpdateIntervalSecs: 300,
       docLoadChunkKb: 200,
@@ -460,6 +461,20 @@ export const getRagDocHistory = async (docId: string, version: number): Promise<
 export const deleteRagDocHistory = async (docId: string, versions: number[]): Promise<void> => {
   const response: ApiResponse = await apiPost('/rag/docs/history/delete', { docId, versions });
   if (!response.success) throw new Error(response.message || 'Failed to delete doc history');
+};
+
+/** B13/T14.3「设为主版本」：当前内容入史 + 所选历史上台 + 重嵌。
+ *  返回 (归档出的新版本号, 上台后的主版本号)。 */
+export const restoreRagDocHistory = async (
+  docId: string,
+  version: number,
+): Promise<[number, number]> => {
+  const response: ApiResponse<[number, number]> = await apiPost('/rag/docs/history/restore', {
+    docId,
+    version,
+  });
+  if (!response.success) throw new Error(response.message || 'Failed to restore doc history');
+  return response.data ?? [0, version];
 };
 
 /** Diff two versions of a doc (toVersion omitted = current content). */

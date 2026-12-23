@@ -13,7 +13,7 @@ const baseRoutingConfig = {
   enableGroupNameRoute: false,
   skipAuth: false,
   multiUser: false,
-  jsonBodyLimit: '1m',
+  jsonBodyLimit: '1mb',
   exposeHttp: false,
   mcpStrictValidation: false,
   httpPort: 23333,
@@ -24,7 +24,7 @@ const baseProps = {
   onToggle: vi.fn(),
   loading: false,
   routingConfig: { ...baseRoutingConfig },
-  tempRoutingConfig: { jsonBodyLimit: '1m', bearerAuthHeaderName: 'Authorization' },
+  tempRoutingConfig: { jsonBodyLimit: '1mb', bearerAuthHeaderName: 'Authorization' },
   onTempRoutingConfigChange: vi.fn(),
   onRoutingConfigChange: vi.fn(),
   allowedCidrs: ['192.168.1.0/24'],
@@ -67,11 +67,11 @@ describe('RouteConfigSection', () => {
   it('jsonBodyLimit 输入与保存', async () => {
     const user = userEvent.setup();
     renderComp();
-    const input = screen.getByDisplayValue('1m');
+    const input = screen.getByDisplayValue('1mb');
     await user.type(input, '2');
-    expect(baseProps.onTempRoutingConfigChange).toHaveBeenCalledWith('jsonBodyLimit', '1m2');
+    expect(baseProps.onTempRoutingConfigChange).toHaveBeenCalledWith('jsonBodyLimit', '1mb2');
     await user.click(screen.getAllByText('common.save')[0]);
-    expect(baseProps.onRoutingConfigChange).toHaveBeenCalledWith('jsonBodyLimit', '1m');
+    expect(baseProps.onRoutingConfigChange).toHaveBeenCalledWith('jsonBodyLimit', '1mb');
   });
 
   it('httpPort blur：合法且变化则提交', async () => {
@@ -149,7 +149,7 @@ describe('RouteConfigSection', () => {
       .getAllByRole('button')
       .filter((b) => b.textContent === 'common.save')
       .forEach((b) => expect((b as HTMLButtonElement).disabled).toBe(true));
-    expect((screen.getByDisplayValue('1m') as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByDisplayValue('1mb') as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByDisplayValue('23333') as HTMLInputElement).disabled).toBe(true);
     expect((document.getElementById('allowed-cidrs') as HTMLTextAreaElement).disabled).toBe(
       true,

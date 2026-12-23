@@ -4,6 +4,13 @@ import {
   canManageSkills,
   canViewSystemLogs,
   canViewActivity,
+  canViewServers,
+  canViewGroups,
+  canViewPrompts,
+  canViewResources,
+  canViewMarket,
+  canViewRag,
+  canViewDecision,
   type NavigationUser,
 } from './navigationPermissions';
 
@@ -52,4 +59,34 @@ describe('navigationPermissions', () => {
     expect(canViewSystemLogs({ isAdmin: false, domainPermissions: ['activity.view'] })).toBe(false);
     expect(canViewActivity({ isAdmin: false, domainPermissions: ['logs.view'] })).toBe(false);
   });
+  // ── T3.5：7 目录路由守卫（表驱动三态）──
+  const directoryGuards: Array<[string, (u: NavigationUser) => boolean, string, string]> = [
+    ['canViewServers', canViewServers, 'servers', 'servers.view'],
+    ['canViewGroups', canViewGroups, 'groups', 'groups.view'],
+    ['canViewPrompts', canViewPrompts, 'prompts', 'prompts.manage'],
+    ['canViewResources', canViewResources, 'resources', 'resources.manage'],
+    ['canViewMarket', canViewMarket, 'market', 'market.view'],
+    ['canViewRag', canViewRag, 'rag', 'rag.view'],
+    ['canViewDecision', canViewDecision, 'decision', 'decision.view'],
+  ];
+
+  it.each(directoryGuards)('%s: admin always granted', (_name, fn) => {
+    expect(fn({ isAdmin: true })).toBe(true);
+    expect(fn({ isAdmin: true, domainPermissions: [] })).toBe(true);
+  });
+
+  it.each(directoryGuards)('%s: granted via parent or leaf point', (_name, fn, parent, leaf) => {
+    expect(fn({ isAdmin: false, domainPermissions: [parent] })).toBe(true);
+    expect(fn({ isAdmin: false, domainPermissions: [leaf] })).toBe(true);
+  });
+
+  it.each(directoryGuards)('%s: fail-closed for null / no grants / other domain', (_name, fn, parent, leaf) => {
+    expect(fn(null)).toBe(false);
+    expect(fn(undefined)).toBe(false);
+    expect(fn({ isAdmin: false })).toBe(false);
+    expect(fn({ isAdmin: false, domainPermissions: [] })).toBe(false);
+    const other = parent === 'servers' ? 'groups' : 'servers';
+    expect(fn({ isAdmin: false, domainPermissions: [other, leaf === 'prompts.manage' ? 'servers.view' : 'prompts.manage'] })).toBe(false);
+  });
 });
+

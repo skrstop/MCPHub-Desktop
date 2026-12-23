@@ -9,6 +9,7 @@ export type SettingsSectionId =
   | 'decisionModel'
   | 'toolPolicies'
   | 'bearerKeys'
+  | 'adminMcpConfig'
   | 'smartRoutingConfig'
   | 'oauthServerConfig'
   | 'routingConfig'
@@ -16,9 +17,9 @@ export type SettingsSectionId =
   | 'nameSeparator'
   | 'password'
   | 'exportConfig'
-  | 'mcpRouterConfig'
   | 'toolResultCompressionConfig'
   | 'dataCleanup'
+  | 'skillConfig'
   | 'appearance';
 
 export interface SettingsSectionMeta {
@@ -80,6 +81,13 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
     fallbackTitle: 'Tool Policies',
     icon: 'Wrench',
     keywords: ['tool policy', 'rules', '工具策略', '规则', '策略'],
+  },
+  {
+    id: 'adminMcpConfig',
+    titleKey: 'settings.adminMcp.title',
+    fallbackTitle: 'Admin MCP endpoint',
+    icon: 'ShieldCheck',
+    keywords: ['admin mcp', 'mcp-admin', 'admin endpoint', '管理', '管理端点', '管理工具'],
   },
   {
     id: 'bearerKeys',
@@ -150,13 +158,6 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
     keywords: ['export', 'json', 'backup', '导出', '备份', '配置'],
   },
   {
-    id: 'mcpRouterConfig',
-    titleKey: 'settings.mcpRouterConfig',
-    fallbackTitle: 'MCPRouter',
-    icon: 'Cloud',
-    keywords: ['mcprouter', 'api key', 'base url', '路由', '密钥'],
-  },
-  {
     id: 'toolResultCompressionConfig',
     titleKey: 'settings.toolResultCompressionTitle',
     fallbackTitle: 'Tool Result Compression',
@@ -173,11 +174,20 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
       '清理', '数据清理', '保留天数', '日志清理', '历史清理',
     ],
   },
+  {
+    id: 'skillConfig',
+    titleKey: 'settings.skillConfig.title',
+    fallbackTitle: 'Skill Settings',
+    icon: 'Puzzle',
+    keywords: [
+      'skill', 'skills', 'revision', 'history', 'retention', 'version',
+      '技能', '技能设置', '历史', '版本', '留存',
+    ],
+  },
 ];
 
 /** 桌面端（Tauri）永不渲染的 web 专属分区：搜索不应命中，避免静默空结果。 */
 export const WEB_ONLY_SECTIONS: ReadonlySet<SettingsSectionId> = new Set([
-  'mcpRouterConfig',
   'toolResultCompressionConfig',
 ]);
 
@@ -248,7 +258,7 @@ export const SETTINGS_GROUPS: SettingsGroupMeta[] = [
     id: 'access',
     titleKey: 'settings.groupAccess',
     fallbackTitle: 'Access & Security',
-    sectionIds: ['bearerKeys', 'oauthServerConfig', 'toolPolicies'],
+    sectionIds: ['bearerKeys', 'adminMcpConfig', 'oauthServerConfig', 'toolPolicies'],
   },
   {
     id: 'routing',
@@ -260,7 +270,7 @@ export const SETTINGS_GROUPS: SettingsGroupMeta[] = [
     id: 'maintenance',
     titleKey: 'settings.groupMaintenance',
     fallbackTitle: 'Environment & Maintenance',
-    sectionIds: ['installConfig', 'exportConfig', 'dataCleanup', 'mcpRouterConfig'],
+    sectionIds: ['installConfig', 'exportConfig', 'dataCleanup', 'skillConfig'],
   },
   {
     id: 'account',

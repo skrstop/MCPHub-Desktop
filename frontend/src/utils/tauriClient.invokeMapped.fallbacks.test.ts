@@ -11,26 +11,6 @@ const invokeMock = vi.mocked(invoke);
 describe('invokeMapped: remaining fallback branches', () => {
   beforeEach(() => invokeMock.mockReset());
 
-  it('handles missing name/query args for cloud helpers', async () => {
-    invokeMock.mockResolvedValue([{ description: 'd' }]);
-    await expect(invokeMapped('__cloud_server_by_name__', {})).resolves.toEqual({
-      success: false,
-      message: 'Server not found',
-    });
-
-    invokeMock.mockResolvedValue(null);
-    await expect(invokeMapped('__cloud_server_search__', { query: 'x' })).resolves.toEqual({
-      success: true,
-      data: [],
-    });
-
-    invokeMock.mockResolvedValue([{ name: undefined, description: undefined }]);
-    await expect(invokeMapped('__cloud_server_search__', { query: 'x' })).resolves.toEqual({
-      success: true,
-      data: [],
-    });
-  });
-
   it('handles missing ids and non-array member lists for group ops', async () => {
     invokeMock.mockResolvedValue([]);
     await expect(invokeMapped('__group_add_server__', {})).resolves.toEqual({
@@ -73,16 +53,8 @@ describe('invokeMapped: remaining fallback branches', () => {
 describe('invokeMapped: null list fallbacks', () => {
   beforeEach(() => invokeMock.mockReset());
 
-  it('tolerates null lists for cloud search and group lookups', async () => {
+  it('tolerates null lists for group lookups', async () => {
     invokeMock.mockResolvedValue(null);
-    await expect(invokeMapped('__cloud_server_search__', { query: 'x' })).resolves.toEqual({
-      success: true,
-      data: [],
-    });
-    await expect(invokeMapped('__cloud_server_search__', {})).resolves.toEqual({
-      success: true,
-      data: [],
-    });
     await expect(invokeMapped('__group_add_server__', { id: 'g1', serverName: 's' })).resolves.toEqual({
       success: false,
       message: "Group 'g1' not found",

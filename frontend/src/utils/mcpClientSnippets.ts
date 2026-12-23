@@ -58,6 +58,8 @@
  * - ZCode MCP docs: https://zcode.z.ai/en/docs/mcp-services
  */
 
+import { marketplaceBase, validPluginName } from '@/utils/marketplaceBase';
+
 export type ClientSnippetId =
   | 'generic-mcp-servers'
   | 'generic-http'
@@ -106,8 +108,18 @@ export const CLIENT_SNIPPET_PRESETS: readonly ClientSnippetPreset[] = [
 
 export interface ClientSnippetTarget {
   name: string;
+  /** T15.9：分组级私有插件市场（UUID 形分组 id 才有）。 */
+  marketplace?: {
+    pluginName: string;
+    baseUrl: string;
+    groupId: string;
+    header: string;
+    bearerEnabled: boolean;
+    /** #1930：OAuth 优先（省略静态凭据头，客户端 401 后发现 OAuth）。 */
+    oauth?: boolean;
+  };
   /** Stored transport type; `sse` is called out so clients do not misdial it as http. */
-  type?: 'stdio' | 'sse' | 'streamable-http' | 'openapi';
+  type?: 'stdio' | 'sse' | 'streamable-http' | 'openapi' | 'graphql';
   /** HTTP targets carry a URL (and usually an Authorization header). */
   url?: string;
   headers?: Record<string, string>;
@@ -119,7 +131,7 @@ export interface ClientSnippetTarget {
 }
 
 export interface ClientSnippetBlock {
-  kind: 'config' | 'command';
+  kind: 'config' | 'command' | 'marketplace' | 'install';
   text: string;
 }
 
@@ -421,6 +433,7 @@ const asServerType = (value: unknown): ClientSnippetTarget['type'] => {
     case 'sse':
     case 'streamable-http':
     case 'openapi':
+    case 'graphql':
       return value;
     default:
       return undefined;
@@ -527,3 +540,34 @@ export const buildClientSnippetBlocks = (
 
   return blocks;
 };
+
+/** T15.9：UUID 形分组 id 才提供私有插件市场入口。 */
+export const isMarketplaceGroup = (id: string): boolean =>
+  /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id);
+
+/** T15.9：marketplace 安装段（extraKnownMarketplaces + plugin install 命令）。 */
+export function buildMarketplaceBlocks(
+  market: NonNullable<ClientSnippetTarget['marketplace']>,
+): ClientSnippetBlock[] {
+  const baseUrl = marketplaceBase(market.baseUrl);
+  if (
+    !validPluginName(market.pluginName) ||
+    !isMarketplaceGroup(market.groupId) ||
+    !baseUrl ||
+    !market.bearerEnabled
+  )
+    return [];
+
+  const source = {
+    source: 'url',
+    url: baseUrl + '/plugins/claude/marketplace.json',
+    headers: { [market.header || 'Authorization']: '******' },
+  };
+  return [
+    {
+      kind: 'marketplace',
+      text: JSON.stringify({ extraKnownMarketplaces: { mcphub: { source } } }, null, 2),
+    },
+    { kind: 'install', text: `claude plugin install ${market.pluginName}@mcphub` },
+  ];
+}

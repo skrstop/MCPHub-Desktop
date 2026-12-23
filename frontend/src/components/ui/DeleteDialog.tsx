@@ -8,9 +8,11 @@ interface DeleteDialogProps {
   serverName: string
   isGroup?: boolean
   isUser?: boolean
+  /** #1777：一等用户组删除分支（用 userGroups.* 键，不复用 MCP 分组的 groups.*）。 */
+  isUserGroup?: boolean
 }
 
-const DeleteDialog = ({ isOpen, onClose, onConfirm, serverName, isGroup = false, isUser = false }: DeleteDialogProps) => {
+const DeleteDialog = ({ isOpen, onClose, onConfirm, serverName, isGroup = false, isUser = false, isUserGroup = false }: DeleteDialogProps) => {
   const { t } = useTranslation()
   const [busy, setBusy] = useState(false)
   const cancelRef = useRef<HTMLButtonElement>(null)
@@ -50,14 +52,18 @@ const DeleteDialog = ({ isOpen, onClose, onConfirm, serverName, isGroup = false,
       <div className="hub-card max-w-md w-full" onClick={(e) => e.stopPropagation()}>
         <div className="p-6">
           <h3 className="text-lg font-medium text-gray-900 mb-3">
-            {isUser
+            {isUserGroup
+              ? t('userGroups.confirmDelete')
+              : isUser
               ? t('users.confirmDelete')
               : isGroup
                 ? t('groups.confirmDelete')
                 : t('server.confirmDelete')}
           </h3>
           <p className="text-gray-500 mb-6">
-            {isUser
+            {isUserGroup
+              ? t('userGroups.deleteWarning', { name: serverName })
+              : isUser
               ? t('users.deleteWarning', { username: serverName })
               : isGroup
                 ? t('groups.deleteWarning', { name: serverName })

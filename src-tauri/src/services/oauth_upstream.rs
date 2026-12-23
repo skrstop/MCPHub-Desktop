@@ -116,6 +116,9 @@ struct DbCredentialStore {
     username: String,
 }
 
+// Relies on rmcp 3.13+ CredentialStore default implementations
+// (e.g. `on_refresh_token_rejected` leaves stored credentials unchanged and
+// surfaces `AuthError::TokenRefreshRejected` so callers can reauthorize).
 #[async_trait::async_trait]
 impl CredentialStore for DbCredentialStore {
     async fn load(&self) -> Result<Option<StoredCredentials>, rmcp::transport::auth::AuthError> {
@@ -240,6 +243,33 @@ impl StateStore for DbStateStore {
                 rmcp::transport::auth::AuthError::OAuthError(format!("state store delete: {e}"))
             })?;
         Ok(())
+    }
+}
+
+// ── GraphQL oauth2 token persistence (upstream #1663; desktop decision:
+//    tokens live in oauth_upstream_tokens, never back in servers.graphql) ──
+
+/// Persist a refreshed graphql oauth2 token state (global grant row,
+/// username='admin' — same pre-personal scope as the shared upstream grant).
+pub async fn save_graphql_oauth2_token(server_name: &str, state: &serde_json::Value) -> Result<(), String> {
+    let json = serde_json::to_string(state).map_err(|e| e.to_string())?;
+    upsert_token_row(server_name, "admin", "connected", Some(&json), Some(""), now_epoch()).await
+}
+
+/// Load a previously persisted graphql oauth2 token state, if any.
+pub async fn load_graphql_oauth2_token(server_name: &str) -> Result<Option<serde_json::Value>, String> {
+    let row: Option<String> = sqlx::query_scalar(
+        "SELECT credentials_json FROM oauth_upstream_tokens WHERE server_name = ? AND username = 'admin'",
+    )
+    .bind(server_name)
+    .fetch_optional(crate::db::pool())
+    .await
+    .map_err(|e| e.to_string())?;
+    match row {
+        Some(json) if !json.is_empty() => {
+            serde_json::from_str(&json).map(Some).map_err(|e| e.to_string())
+        }
+        _ => Ok(None),
     }
 }
 

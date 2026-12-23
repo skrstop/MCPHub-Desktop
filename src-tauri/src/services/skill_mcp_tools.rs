@@ -136,19 +136,49 @@ async fn published_skills(group: &Group) -> Vec<Skill> {
         return Vec::new();
     };
     match crate::services::skill_service::list_library(app).await {
-        Ok(all) => all
-            .into_iter()
-            .filter(|s| {
-                s.enabled
-                    && s
-                        .group_ids
-                        .as_ref()
-                        .map(|ids| ids.contains(&group.id) || ids.contains(&group.name))
-                        .unwrap_or(false)
-            })
-            .collect(),
+        Ok(all) => published_for_group(all, group),
         Err(_) => Vec::new(),
     }
+}
+
+/// 可见性谓词（原 `allow` 闭包的纯函数化；根路由/Internal 分支共用）。
+/// 纯函数（无 AppHandle/无 IO/无 DB），可单测。
+fn skill_visible_to(
+    p: &crate::services::data_scope::DataPrincipal,
+    s: &Skill,
+) -> bool {
+    crate::services::data_scope::skill_visible(
+        p,
+        &s.owner,
+        &s.visibility,
+        &s.shared_with_users,
+        &s.shared_with_user_groups,
+    )
+}
+
+/// 发布即授权（#1688①）：分组路由只按「enabled + group_ids 命中」过滤，**不**过 skill_visible。
+/// 纯函数（无 AppHandle/无 IO），可单测。
+fn published_for_group(all: Vec<Skill>, group: &Group) -> Vec<Skill> {
+    all.into_iter()
+        .filter(|s| {
+            s.enabled
+                && s.group_ids
+                    .as_ref()
+                    .map(|ids| ids.contains(&group.id) || ids.contains(&group.name))
+                    .unwrap_or(false)
+        })
+        .collect()
+}
+
+/// 根路由分支（`/mcp`；同时是 Internal 面带 viewer + `scope=""` 的落点）：可见性仍生效。
+/// 纯函数（无 AppHandle/无 IO），可单测。
+fn visible_for_root(
+    all: Vec<Skill>,
+    p: &crate::services::data_scope::DataPrincipal,
+) -> Vec<Skill> {
+    all.into_iter()
+        .filter(|s| s.enabled && s.global_publish && skill_visible_to(p, s))
+        .collect()
 }
 
 /// viewer 用户名 → DataPrincipal（None/"admin" → admin 语义）。
@@ -183,8 +213,8 @@ async fn viewer_principal(viewer: Option<&str>) -> crate::services::data_scope::
 /// - Http + 分组路由：published_skills（enabled + group_ids）。
 /// - Http + 根路由（/mcp）：仅 enabled && global（上游全局发布语义）。
 /// - Http + 服务器路由（/mcp/<server>）：不投递技能（上游 parity）。
-/// - Http 面按 viewer 做技能可见性过滤（owner/public/group-share，上游
-///   canUserSeeSkill → filterData 语义，BUG 13）。
+/// - Http 面可见性过滤仅作用于根路由（/mcp）；分组路由为**发布即授权**
+///   （#1688①），发布到分组即对组内调用方全可见，与技能可见性无关。
 async fn visible_skills(scope: &str, surface: SkillSurface, viewer: Option<&str>) -> Vec<Skill> {
     let Some(app) = crate::mcp::progress::get_app_handle() else {
         return Vec::new();
@@ -201,25 +231,16 @@ async fn visible_skills(scope: &str, surface: SkillSurface, viewer: Option<&str>
         }
     }
     let p = viewer_principal(viewer).await;
-    let allow = |s: &Skill| {
-        crate::services::data_scope::skill_visible(
-            &p,
-            &s.owner,
-            &s.visibility,
-            &s.shared_with_users,
-            &s.shared_with_user_groups,
-        )
-    };
     if let Some(group) = route_group(scope).await {
-        return published_skills(&group).await.into_iter().filter(|s| allow(s)).collect();
+        // #1688① 发布即授权（D6 定案）：发布到分组即对组内调用方全可见——
+        // 不再按技能自身可见性（skill_visible）过滤；可见性只管仪表盘目录
+        // 与全局端点（下方根路由分支仍按 skill_visible 过滤）。
+        return published_skills(&group).await;
     }
     let scope_clean = scope.trim_start_matches('/').trim().trim_end_matches('/');
     if scope_clean.is_empty() {
         // 根路由 /mcp：全局发布的技能
-        return all
-            .into_iter()
-            .filter(|s| s.enabled && s.global_publish && allow(s))
-            .collect();
+        return visible_for_root(all, &p);
     }
     // 服务器路由：不投递技能
     Vec::new()
@@ -241,9 +262,14 @@ pub async fn should_expose_skill_tools(
     scope: &str,
     surface: SkillSurface,
     viewer: Option<&str>,
+    key: Option<&crate::models::bearer_key::BearerKey>,
 ) -> bool {
     if surface == SkillSurface::Http {
         if let Some(group) = route_group(scope).await {
+            // #1688②：无分组发布物授予 → 不广告技能工具定义
+            if !crate::services::http_server::key_has_group_grant(key, &group.name, &group.id) {
+                return false;
+            }
             let mode = group.skills_delivery.as_deref().unwrap_or("native");
             if mode != "tools" && mode != "both" {
                 return false;
@@ -341,9 +367,14 @@ pub async fn execute_skill_tool(
     scope: &str,
     surface: SkillSurface,
     viewer: Option<&str>,
+    key: Option<&crate::models::bearer_key::BearerKey>,
 ) -> Result<Value, String> {
     if surface == SkillSurface::Http {
         if let Some(group) = route_group(scope).await {
+            // #1688②：无授予 = 不可见 = 不存在（防枚举，禁 "Access denied"）
+            if !crate::services::http_server::key_has_group_grant(key, &group.name, &group.id) {
+                return Err("Tool not found".to_string());
+            }
             let mode = group.skills_delivery.as_deref().unwrap_or("native");
             if mode != "tools" && mode != "both" {
                 return failure("Skills tools are not enabled on this route");
@@ -618,11 +649,22 @@ pub async fn read_skill_directory(
 /// SEP-2640 `resources/read` 的技能 URI 分支（上游 readHostedSkillResource
 /// parity）：返回文件文本（text contents）或小体积二进制（base64 blob）。
 /// 门禁与 read_skill_directory 同口径（visible_skills 发布模型过滤）。
+/// #1688②：无授予时的统一 not-found 措辞（三入口共用；与 T1.7 防枚举口径一致——
+/// 不可见 = 不存在，禁用 "Access denied" 类措辞泄露存在性）。
+const SKILL_NOT_FOUND: &str = "Unknown Skill or resource";
+
 pub async fn read_skill_resource(
     uri: &str,
     scope: &str,
     viewer: Option<&str>,
+    key: Option<&crate::models::bearer_key::BearerKey>,
 ) -> Result<rmcp::model::ResourceContents, String> {
+    // #1688② 前置门控：本函数不解析分组路由，先自己判定 scope→group。
+    if let Some(group) = route_group(scope).await {
+        if !crate::services::http_server::key_has_group_grant(key, &group.name, &group.id) {
+            return Err(SKILL_NOT_FOUND.to_string());
+        }
+    }
     use base64::Engine as _;
     let Some(dir_name) = uri_to_dir_name(uri) else {
         return Err("Unknown Skill or resource".to_string());
@@ -849,7 +891,7 @@ mod connectivity_tests {
         crate::db::ensure_test_pool().await;
         let suffix = uuid::Uuid::new_v4().simple().to_string();
         let scope = format!("no-such-group-{suffix}");
-        let res = execute_skill_tool("skill_list", &json!({}), &scope, SkillSurface::Http, None).await;
+        let res = execute_skill_tool("skill_list", &json!({}), &scope, SkillSurface::Http, None, None).await;
         match res {
             Err(_) => {}
             Ok(v) => assert!(
@@ -897,12 +939,13 @@ mod connectivity_tests {
             shared_with_users: None,
             shared_with_user_groups: None,
             skills_delivery: Some("tools".to_string()),
+            plugin_name: None,
         };
         let g = crate::services::group_service::create(&p).await.unwrap();
 
         // delivery=tools 但技能未投递到该组 → 不暴露（fail-closed）
         assert!(
-            !should_expose_skill_tools(&name, SkillSurface::Http, None).await,
+            !should_expose_skill_tools(&name, SkillSurface::Http, None, None).await,
             "no published skills yet, must not expose"
         );
 
@@ -920,8 +963,117 @@ mod connectivity_tests {
         crate::services::group_service::update(&g.id, &p).await.unwrap();
 
         // 未知 scope 永不暴露
-        assert!(!should_expose_skill_tools(&format!("nope-{suffix}"), SkillSurface::Http, None).await);
+        assert!(!should_expose_skill_tools(&format!("nope-{suffix}"), SkillSurface::Http, None, None).await);
 
         crate::services::group_service::delete(&g.id).await.unwrap();
     }
+
+/// 夹具：组 G（id=`gid-1`，name=`G`）。
+fn group_fixture() -> Group {
+    Group {
+        id: "gid-1".to_string(),
+        name: "G".to_string(),
+        description: None,
+        instructions: None,
+        servers: vec![],
+        created_at: "2026-01-01 00:00:00".to_string(),
+        owner: Some("admin".to_string()),
+        visibility: "private".to_string(),
+        shared_with_users: None,
+        shared_with_user_groups: None,
+        skills_delivery: Some("tools".to_string()),
+        plugin_name: None,
+    }
+}
+
+/// 夹具：技能（默认 enabled=true、global_publish=false、group_ids=None、未分享）。
+fn skill_fixture(dir_name: &str, owner: &str, visibility: &str) -> Skill {
+    Skill {
+        id: format!("id-{dir_name}"),
+        dir_name: dir_name.to_string(),
+        name: Some(dir_name.to_string()),
+        description: None,
+        source_agent: None,
+        source_path: None,
+        created_at: None,
+        exports: vec![],
+        owner: owner.to_string(),
+        visibility: visibility.to_string(),
+        shared_with_users: None,
+        shared_with_user_groups: None,
+        group_ids: None,
+        enabled: true,
+        global_publish: false,
+    }
+}
+
+/// 夹具：非 admin 主体（组内普通用户）。
+fn member_principal(
+    username: &str,
+    user_groups: Vec<String>,
+) -> crate::services::data_scope::DataPrincipal {
+    crate::services::data_scope::DataPrincipal {
+        username: username.to_string(),
+        is_admin: false,
+        user_groups,
+    }
+}
+
+/// #1688① 发布即授权：分组路由只按「enabled + group_ids 命中」过滤，**不看**技能可见性。
+#[test]
+fn group_publication_visible_regardless_of_skill_visibility() {
+    let group = group_fixture();
+    let mut a = skill_fixture("a", "other", "private"); // private、owner=别人、未分享，但发布到组 G
+    a.group_ids = Some(vec!["gid-1".to_string()]);
+    let mut b = skill_fixture("b", "other", "group"); // visibility=group 未分享给 viewer，按**组名**命中
+    b.group_ids = Some(vec!["G".to_string()]);
+    let mut c = skill_fixture("c", "other", "private"); // 暂停发布（enabled=false）→ 发布模型仍生效
+    c.group_ids = Some(vec!["gid-1".to_string()]);
+    c.enabled = false;
+    let d = skill_fixture("d", "other", "public"); // 未发布到该组
+    let mut e = skill_fixture("e", "other", "private"); // global_publish 不影响分组分支
+    e.group_ids = Some(vec!["gid-1".to_string()]);
+    e.global_publish = true;
+
+    let out = published_for_group(vec![a, b, c, d, e], &group);
+    let names: Vec<&str> = out.iter().map(|s| s.dir_name.as_str()).collect();
+    assert_eq!(names, vec!["a", "b", "e"]);
+}
+
+/// 回归钉死：根路由（/mcp）仍按 skill_visible 过滤（可见性仍管全局端点）。
+#[test]
+fn root_route_keeps_visibility_filter() {
+    let p = member_principal("bob", vec!["other-group".to_string()]);
+    let mut a = skill_fixture("a", "other", "private"); // 全局发布但 private 未分享 → 不含
+    a.global_publish = true;
+    let mut pub_skill = skill_fixture("pub", "other", "public"); // public → 含
+    pub_skill.global_publish = true;
+    let mut own = skill_fixture("own", "bob", "private"); // 自己的 → 含
+    own.global_publish = true;
+    let not_global = skill_fixture("ng", "other", "public"); // 未全局发布 → 不含
+
+    let out = visible_for_root(vec![a, pub_skill, own, not_global], &p);
+    let names: Vec<&str> = out.iter().map(|s| s.dir_name.as_str()).collect();
+    assert_eq!(names, vec!["pub", "own"]);
+}
+
+/// Internal 面带 viewer 仍按 skill_visible 过滤（防跨用户越权读，不许顺手放开）。
+#[test]
+fn internal_surface_keeps_visibility_filter() {
+    let p = member_principal("bob", vec!["G".to_string()]);
+    let a = skill_fixture("a", "other", "private");
+    let pub_skill = skill_fixture("pub", "other", "public");
+    // 谓词底线：private + 未分享 对非 owner 恒 false（#1688① 不得放开）
+    assert!(!skill_visible_to(&p, &a));
+    assert!(skill_visible_to(&p, &pub_skill));
+    // Internal 的唯一调用点（mcp/pool.rs:1254）恒传 scope="" → 落 visible_for_root，
+    // 可见性过滤不被分组分支的改动放开。
+    let mut a_global = a.clone();
+    a_global.global_publish = true;
+    let mut pub_global = pub_skill.clone();
+    pub_global.global_publish = true;
+    let out = visible_for_root(vec![a_global, pub_global], &p);
+    let names: Vec<&str> = out.iter().map(|s| s.dir_name.as_str()).collect();
+    assert_eq!(names, vec!["pub"]);
+}
 }

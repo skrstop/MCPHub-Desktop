@@ -18,14 +18,14 @@ describe('mapRestToCommand: POST /smart-routing/search', () => {
     });
     expect(r.command).toBe('smart_routing_search');
     expect(r.args).toEqual({
-      payload: { query: 'deploy', scope: 'group:uuid-1', limit: 20 },
+      payload: { query: 'deploy', scope: 'group:uuid-1', limit: 20, tags: null, servers: null },
     });
   });
 
   it('defaults scope to "all" and query to "" when body fields are missing', () => {
     const r = mapRestToCommand('POST', '/smart-routing/search', {});
     expect(r.args).toEqual({
-      payload: { query: '', scope: 'all', limit: undefined },
+      payload: { query: '', scope: 'all', limit: undefined, tags: null, servers: null },
     });
   });
 
@@ -33,7 +33,7 @@ describe('mapRestToCommand: POST /smart-routing/search', () => {
     const r = mapRestToCommand('POST', '/smart-routing/search', null);
     expect(r.command).toBe('smart_routing_search');
     expect(r.args).toEqual({
-      payload: { query: '', scope: 'all', limit: undefined },
+      payload: { query: '', scope: 'all', limit: undefined, tags: null, servers: null },
     });
   });
 
@@ -47,39 +47,46 @@ describe('mapRestToCommand: POST /smart-routing/search', () => {
 describe('transformTauriResponse: smart_routing_search', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('wraps a result array as {success, data}', () => {
-    const rows = [
-      {
-        serverName: 'playwright',
-        toolName: 'click',
-        contentId: 'c1',
-        contentType: 'tool',
-        textContent: null,
-        metadata: { description: 'd' },
-        score: 1.42,
-      },
-    ];
-    expect(transformTauriResponse('smart_routing_search', rows)).toEqual({
+  it('passes an envelope result through as {success, data}', () => {
+    const envelope = {
+      items: [
+        {
+          serverName: 'playwright',
+          toolName: 'click',
+          contentId: 'c1',
+          contentType: 'tool',
+          textContent: null,
+          metadata: { description: 'd' },
+          score: 1.42,
+        },
+      ],
+      total: 1,
+      unmatchedTags: [],
+      unmatchedServers: [],
+      availableTags: ['sql'],
+    };
+    expect(transformTauriResponse('smart_routing_search', envelope)).toEqual({
       success: true,
-      data: rows,
+      data: envelope,
     });
   });
 
-  it('coerces a non-array result to an empty array', () => {
+  it('passes a non-array result through unchanged', () => {
     expect(transformTauriResponse('smart_routing_search', null)).toEqual({
       success: true,
-      data: [],
+      data: null,
     });
     expect(transformTauriResponse('smart_routing_search', 'garbage')).toEqual({
       success: true,
-      data: [],
+      data: 'garbage',
     });
   });
 
-  it('preserves an empty result array', () => {
-    expect(transformTauriResponse('smart_routing_search', [])).toEqual({
+  it('preserves an empty envelope', () => {
+    const envelope = { items: [], total: 0, unmatchedTags: [], unmatchedServers: [], availableTags: [] };
+    expect(transformTauriResponse('smart_routing_search', envelope)).toEqual({
       success: true,
-      data: [],
+      data: envelope,
     });
   });
 });

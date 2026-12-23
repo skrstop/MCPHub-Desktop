@@ -7,7 +7,7 @@ import {
   SkillPage,
   ApiResponse,
 } from '@/types';
-import { apiGet, apiPost, apiPut } from '../utils/fetchInterceptor';
+import { apiGet, apiPost, apiPut, apiDelete } from '../utils/fetchInterceptor';
 
 /**
  * Get the configured AI agents and their skills install paths.
@@ -149,15 +149,121 @@ export const getSkillFiles = async (id: string): Promise<string[]> => {
   return response.data || [];
 };
 
+// ── B13/T14.3 技能历史修订 ──────────────────────────────────────────────────
+
+/** 一条修订（revision.json 字段 + current 标记）。 */
+export interface SkillRevisionEntry {
+  revision: number;
+  version: string;
+  createdAt: string;
+  fileCount: number;
+  size: number;
+  restoredFrom?: number | null;
+  current: boolean;
+}
+
+/** 修订列表（新→旧）。 */
+export const listSkillRevisions = async (id: string): Promise<SkillRevisionEntry[]> => {
+  const response: ApiResponse<SkillRevisionEntry[]> = await apiGet(
+    `/skills/${encodeURIComponent(id)}/revisions`,
+  );
+  if (!response.success) {
+    throw new Error(response.message || 'Failed to fetch skill revisions');
+  }
+  return response.data || [];
+};
+
+/** 修订库内某文件的文本内容（预览用；二进制拒绝）。 */
+export const readSkillRevisionFile = async (
+  id: string,
+  revision: number,
+  path: string,
+): Promise<string> => {
+  const response: ApiResponse<string> = await apiGet(
+    `/skills/${encodeURIComponent(id)}/revisions/${revision}/files?path=${encodeURIComponent(path)}`,
+  );
+  if (!response.success) {
+    throw new Error(response.message || 'Failed to read revision file');
+  }
+  return response.data ?? '';
+};
+
+/** 「设为主版本」：当前内容入史 + 所选历史上台。返回 [新归档号, 来源号]。 */
+export const restoreSkillRevision = async (
+  id: string,
+  revision: number,
+): Promise<[number, number]> => {
+  const response: ApiResponse<[number, number]> = await apiPost(
+    `/skills/${encodeURIComponent(id)}/revisions/${revision}/restore`,
+  );
+  if (!response.success) {
+    throw new Error(response.message || 'Failed to restore revision');
+  }
+  return response.data ?? [0, revision];
+};
+
+/** 删除单条历史修订。 */
+export const deleteSkillRevision = async (id: string, revision: number): Promise<void> => {
+  const response: ApiResponse<void> = await apiDelete(
+    `/skills/${encodeURIComponent(id)}/revisions/${revision}`,
+  );
+  if (!response.success) {
+    throw new Error(response.message || 'Failed to delete revision');
+  }
+};
+
+/** 逐文件指纹（比对数据源）：side="revision" 读修订快照，side="live" 读当前版本。 */
+export const listSkillFileDigests = async (
+  id: string,
+  side: 'revision' | 'live',
+  revision?: number,
+): Promise<Array<{ path: string; digest: string }>> => {
+  const q = new URLSearchParams({ side });
+  if (revision !== undefined) q.set('revision', String(revision));
+  const response: ApiResponse<Array<[string, string]>> = await apiGet(
+    `/skills/${encodeURIComponent(id)}/file-digests?${q.toString()}`,
+  );
+  if (!response.success) {
+    throw new Error(response.message || 'Failed to fetch skill file digests');
+  }
+  return (response.data || []).map(([path, digest]) => ({ path, digest }));
+};
+
+/** 打开一条历史修订的快照文件夹（OS 文件管理器）。 */
+export const openSkillRevisionDir = async (id: string, revision: number): Promise<void> => {
+  const response: ApiResponse = await apiPost(
+    `/skills/${encodeURIComponent(id)}/revisions/${revision}/open-dir`,
+  );
+  if (!response.success) {
+    throw new Error(response.message || 'Failed to open revision folder');
+  }
+};
+
 /**
  * Import selected skills into the app library. Agent-grouped items set `agentId`
  * (source = <agent.skillsPath>/<dirName>, a source-agent record is written);
  * manual items set `path` (source = that folder, no source-agent record).
  */
+export interface ImportResultItemInfo {
+  dir_name?: string;
+  dirName?: string;
+  success: boolean;
+  message?: string | null;
+  /** B13/T14.3：同名冲突标记（ask 模式返回）——前端弹三选后带 mode 重提。 */
+  conflict?: boolean;
+}
+
 export const importSkills = async (
-  items: Array<{ agentId: string; dirName: string; path?: string; replaceExisting?: boolean }>,
-): Promise<{ successCount: number; failureCount: number; results: ExportResultItem[] }> => {
-  const response: ApiResponse<{ successCount: number; failureCount: number; results: ExportResultItem[] }> =
+  items: Array<{
+    agentId: string;
+    dirName: string;
+    path?: string;
+    replaceExisting?: boolean;
+    /** B13/T14.3：ask（默认）| overwrite（旧内容入史后覆盖）| add（派生名共存）。 */
+    importMode?: 'ask' | 'overwrite' | 'add';
+  }>,
+): Promise<{ successCount: number; failureCount: number; results: ImportResultItemInfo[] }> => {
+  const response: ApiResponse<{ successCount: number; failureCount: number; results: ImportResultItemInfo[] }> =
     await apiPost('/skills/import', { items });
   if (!response.success) {
     throw new Error(response.message || 'Failed to import skills');
@@ -278,6 +384,32 @@ export const pickDirectory = async (): Promise<string | null> => {
     throw new Error(response.message || 'Failed to pick directory');
   }
   return response.data ?? null;
+};
+
+/**
+ * Open the OS file dialog to pick a .zip skill archive, or null if cancelled.
+ */
+export const pickSkillArchive = async (): Promise<string | null> => {
+  const response: ApiResponse<string | null> = await apiPost('/skills/pick-archive', {});
+  if (!response.success) {
+    throw new Error(response.message || 'Failed to pick skill archive');
+  }
+  return response.data ?? null;
+};
+
+/**
+ * Import a single skill from a .zip archive (unpacked and validated on the
+ * Rust side; the error message is shown verbatim in the UI).
+ */
+export const importSkillArchive = async (
+  path: string,
+): Promise<{ successCount: number; failureCount: number; results: ImportResultItemInfo[] }> => {
+  const response: ApiResponse<{ successCount: number; failureCount: number; results: ImportResultItemInfo[] }> =
+    await apiPost('/skills/import-archive', { path });
+  if (!response.success) {
+    throw new Error(response.message || 'Failed to import skill archive');
+  }
+  return response.data as { successCount: number; failureCount: number; results: ImportResultItemInfo[] };
 };
 
 /**

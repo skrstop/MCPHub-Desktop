@@ -554,3 +554,151 @@ describe('buildServerPayload: #1547 rewrite regression (G1-G10)', () => {
     expect(p.config.expectedVisibleValues).toBeUndefined();
   });
 });
+
+describe('buildServerPayload: #1767 credential slot prefix', () => {
+  const formWithSlots = (slots: unknown[]) =>
+    ({
+      ...baseForm,
+      command: 'x',
+      url: 'http://127.0.0.1:9/mcp',
+      credentialTemplate: slots,
+    }) as unknown as ServerFormData;
+
+  it('carries prefix only for headers slots with a non-empty prefix', () => {
+    const p = buildServerPayload({
+      formData: formWithSlots([
+        { target: 'headers', name: 'X-Token', label: 'Token', prefix: 'Bearer ' },
+        { target: 'env', name: 'K', prefix: 'strip-me' },
+        { target: 'headers', name: 'X-Empty', prefix: '' },
+      ]),
+      serverType: 'streamable-http',
+      envVars: [],
+      headerVars: [],
+    });
+    const slots = p.config.credentialTemplate as unknown as Array<Record<string, unknown>>;
+    expect(slots[0]).toMatchObject({ target: 'headers', prefix: 'Bearer ' });
+    expect(slots[1].prefix).toBeUndefined();
+    expect(slots[2].prefix).toBeUndefined();
+  });
+
+  it('keeps empty template array → undefined semantics', () => {
+    const p = buildServerPayload({
+      formData: formWithSlots([]),
+      serverType: 'streamable-http',
+      envVars: [],
+      headerVars: [],
+    });
+    expect(p.config.credentialTemplate).toBeUndefined();
+  });
+});
+
+describe('buildServerPayload: graphql (T8.2/T8.3)', () => {
+  const graphqlForm = (graphql: Record<string, unknown>) =>
+    ({ ...baseForm, command: '', graphql }) as unknown as ServerFormData;
+
+  it('builds an inline-schema graphql config with endpoint as url', () => {
+    const p = buildServerPayload({
+      formData: graphqlForm({
+        endpoint: ' https://api.example.com/graphql ',
+        schema: 'type Query { a: String }',
+        operations: [{ inputMode: 'inline', document: ' query A { a } ', description: ' Op ' }],
+        securityType: 'none',
+        passthroughHeaders: 'A, B',
+      }),
+      serverType: 'graphql',
+      envVars: [],
+      headerVars: [],
+    });
+    expect(p.config.url).toBe('https://api.example.com/graphql');
+    expect(p.config.graphql).toEqual({
+      schema: 'type Query { a: String }',
+      operations: [{ document: 'query A { a }', description: 'Op' }],
+      passthroughHeaders: ['A', 'B'],
+    });
+    expect(p.config.graphql!.security).toBeUndefined();
+  });
+
+  it('builds a path-schema graphql config with root', () => {
+    const p = buildServerPayload({
+      formData: graphqlForm({
+        endpoint: 'https://api.example.com/graphql',
+        schemaInputMode: 'path',
+        schemaPath: ' schema.graphql ',
+        root: ' /srv/graphql ',
+        operations: [],
+        securityType: 'none',
+      }),
+      serverType: 'graphql',
+      envVars: [],
+      headerVars: [],
+    });
+    expect(p.config.graphql).toMatchObject({
+      schemaPath: 'schema.graphql',
+      root: '/srv/graphql',
+    });
+    expect(p.config.graphql!.operations).toBeUndefined();
+  });
+
+  it('emits exactly one of document|path per operation', () => {
+    const p = buildServerPayload({
+      formData: graphqlForm({
+        endpoint: 'https://api.example.com/graphql',
+        schema: 'type Query { a: String }',
+        operations: [
+          { inputMode: 'inline', document: 'query A { a }', path: 'should-be-dropped' },
+          { inputMode: 'path', path: 'ops/b.graphql', document: 'should-be-dropped' },
+        ],
+        securityType: 'none',
+      }),
+      serverType: 'graphql',
+      envVars: [],
+      headerVars: [],
+    });
+    expect(p.config.graphql!.operations).toEqual([
+      { document: 'query A { a }', description: undefined },
+      { path: 'ops/b.graphql', description: undefined },
+    ]);
+  });
+
+  it('assembles all five security shapes', () => {
+    const build = (securityType: string, extra: Record<string, unknown> = {}) =>
+      buildServerPayload({
+        formData: graphqlForm({
+          endpoint: 'https://api.example.com/graphql',
+          schema: 'type Query { a: String }',
+          operations: [{ inputMode: 'inline', document: 'query A { a }' }],
+          securityType,
+          ...extra,
+        }),
+        serverType: 'graphql',
+        envVars: [],
+        headerVars: [],
+      }).config.graphql!.security;
+
+    expect(build('none')).toBeUndefined();
+    expect(
+      build('apiKey', { apiKeyName: 'X-Key', apiKeyIn: 'query', apiKeyValue: 'secret' }),
+    ).toEqual({ type: 'apiKey', apiKey: { name: 'X-Key', in: 'query', value: 'secret' } });
+    expect(build('http', { httpScheme: 'basic', httpCredentials: 'user:pass' })).toEqual({
+      type: 'http',
+      http: { scheme: 'basic', credentials: 'user:pass' },
+    });
+    expect(
+      build('oauth2', {
+        oauth2TokenUrl: 'https://a/token',
+        oauth2ClientId: 'cid',
+        oauth2ClientSecret: 'csec',
+        oauth2Token: 'tok',
+      }),
+    ).toEqual({
+      type: 'oauth2',
+      oauth2: { tokenUrl: 'https://a/token', clientId: 'cid', clientSecret: 'csec', token: 'tok' },
+    });
+    expect(
+      build('openIdConnect', { openIdConnectUrl: 'https://a/.well-known', openIdConnectToken: 'idt' }),
+    ).toEqual({
+      type: 'openIdConnect',
+      openIdConnect: { url: 'https://a/.well-known', token: 'idt' },
+    });
+  });
+});

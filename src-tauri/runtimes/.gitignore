@@ -2,3 +2,5 @@
 # Run scripts/download-runtimes.sh to populate this directory.
 *
 !.gitignore
+# Bundled market catalog (compile-time include_str!, keep tracked).
+!servers.json

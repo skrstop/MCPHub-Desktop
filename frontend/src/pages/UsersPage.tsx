@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { User } from '@/types';
 import { useUserData } from '@/hooks/useUserData';
@@ -7,6 +8,7 @@ import AddUserForm from '@/components/AddUserForm';
 import EditUserForm from '@/components/EditUserForm';
 import UserPermissionsDialog from '@/components/UserPermissionsDialog';
 import { mapUserError } from '@/utils/userErrors';
+import UserGroupsPanel from '@/components/UserGroupsPanel';
 import { Edit3, Trash2, User as UserIcon, Plus, AlertCircle, X, RefreshCw, Ban, CircleCheck, Shield } from 'lucide-react';
 import DeleteDialog from '@/components/ui/DeleteDialog';
 import InputDialog from '@/components/ui/InputDialog';
@@ -29,6 +31,18 @@ const UsersPage: React.FC = () => {
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [permUser, setPermUser] = useState<User | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
+  // #1777：用户组 tab 状态（URL ?tab=groups 同步，replace 不留历史）
+  const [groupCount, setGroupCount] = useState(0);
+  const [groupRefreshSignal, setGroupRefreshSignal] = useState(0);
+  const [groupCreateSignal, setGroupCreateSignal] = useState(0);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = searchParams.get('tab') === 'groups' ? 'groups' : 'users';
+  const setActiveTab = (tab: 'users' | 'groups') => {
+    const next = new URLSearchParams(searchParams);
+    if (tab === 'groups') next.set('tab', 'groups');
+    else next.delete('tab');
+    setSearchParams(next, { replace: true });
+  };
   const [userToDelete, setUserToDelete] = useState<string | null>(null);
   const [suspendUser, setSuspendUser] = useState<User | null>(null);
   const doSetSuspended = async (u: User, until: string | null) => {
@@ -71,27 +85,86 @@ const UsersPage: React.FC = () => {
 
   return (
     <div>
-      <div className="flex items-end justify-between gap-4 mb-6">
+      <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
           <h1 className="hub-h1">{t('pages.users.title')}</h1>
           <p className="hub-sub">
-            <span className="hub-num">{users.length}</span> {t('nav.users').toLowerCase()}
+            {activeTab === 'groups' ? (
+              <>
+                <span className="hub-num">{groupCount}</span> {t('userGroups.countLabel')}
+              </>
+            ) : (
+              <>
+                <span className="hub-num">{users.length}</span> {t('common.countUser', { count: users.length })}
+              </>
+            )}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             className="hub-btn"
-            onClick={() => triggerRefresh()}
+            onClick={() =>
+              activeTab === 'groups' ? setGroupRefreshSignal((n) => n + 1) : triggerRefresh()
+            }
             aria-label={t('common.refresh')}
           >
             <RefreshCw size={13} /> {t('common.refresh')}
           </button>
-          <button className="hub-btn primary" onClick={() => setShowAddForm(true)}>
-            <Plus size={13} /> {t('users.add')}
+          <button
+            className="hub-btn primary"
+            onClick={() =>
+              activeTab === 'groups' ? setGroupCreateSignal((n) => n + 1) : setShowAddForm(true)
+            }
+          >
+            <Plus size={13} /> {activeTab === 'groups' ? t('userGroups.add') : t('users.add')}
           </button>
         </div>
       </div>
 
+      {/* #1777：用户 / 用户组 双 tab（样式照上游 diff） */}
+      <div
+        role="tablist"
+        className="flex items-center gap-1 mb-6"
+        style={{ borderBottom: '1px solid var(--hub-line)' }}
+      >
+        <button
+          role="tab"
+          aria-selected={activeTab === 'users'}
+          onClick={() => setActiveTab('users')}
+          className="hub-btn ghost sm"
+          style={
+            activeTab === 'users'
+              ? { borderBottom: '2px solid var(--hub-accent)', marginBottom: -1, borderRadius: 0 }
+              : undefined
+          }
+        >
+          {t('nav.users')}
+        </button>
+        <button
+          role="tab"
+          aria-selected={activeTab === 'groups'}
+          onClick={() => setActiveTab('groups')}
+          className="hub-btn ghost sm"
+          style={
+            activeTab === 'groups'
+              ? { borderBottom: '2px solid var(--hub-accent)', marginBottom: -1, borderRadius: 0 }
+              : undefined
+          }
+        >
+          {t('userGroups.title')}
+        </button>
+      </div>
+
+      {activeTab === 'groups' ? (
+        <UserGroupsPanel
+          users={users}
+          refreshSignal={groupRefreshSignal}
+          createSignal={groupCreateSignal}
+          onCountChange={setGroupCount}
+          onMembershipChanged={() => triggerRefresh()}
+        />
+      ) : (
+      <>
       {userError && (
         <div
           className="hub-card flex items-center justify-between gap-3 mb-4"
@@ -144,13 +217,10 @@ const UsersPage: React.FC = () => {
           </div>
         </div>
       ) : (
-        <div className="hub-card overflow-hidden">
-          <div
-            className="hub-row head hub-mono"
-            style={{ gridTemplateColumns: '1.6fr 1.2fr 100px 130px' }}
-          >
+        <div className="hub-card @container overflow-hidden">
+          <div className="hub-row head hub-mono hub-grid-users">
             <div>{t('users.username')}</div>
-            <div>{t('users.email')}</div>
+            <div className="hidden @[580px]:block">{t('users.email')}</div>
             <div>{t('users.role')}</div>
             <div className="text-right">{t('users.actions')}</div>
           </div>
@@ -159,8 +229,7 @@ const UsersPage: React.FC = () => {
             return (
               <div
                 key={user.username}
-                className="hub-row hover"
-                style={{ gridTemplateColumns: '1.6fr 1.2fr 100px 130px' }}
+                className="hub-row hover hub-grid-users"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <div
@@ -202,7 +271,7 @@ const UsersPage: React.FC = () => {
                     </span>
                   )}
                 </div>
-                <div className="flex items-center min-w-0">
+                <div className="hidden @[580px]:flex items-center min-w-0">
                   <span
                     className="truncate"
                     style={{ fontSize: 13, color: user.email ? 'var(--hub-ink)' : 'var(--hub-ink-3)' }}
@@ -253,9 +322,8 @@ const UsersPage: React.FC = () => {
                   {!isCurrentUser && (
                     <button
                       onClick={() => setUserToDelete(user.username)}
-                      className="hub-icon-btn sm"
+                      className="hub-icon-btn sm danger"
                       title={t('users.delete')}
-                      style={{ color: 'var(--hub-err)' }}
                     >
                       <Trash2 size={13} />
                     </button>
@@ -265,6 +333,9 @@ const UsersPage: React.FC = () => {
             );
           })}
         </div>
+      )}
+
+      </>
       )}
 
       {showAddForm && (

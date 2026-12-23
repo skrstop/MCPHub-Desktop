@@ -41,7 +41,7 @@ const deferred = () => {
 
 beforeEach(() => {
   searchMock.mockReset();
-  searchMock.mockResolvedValue([]);
+  searchMock.mockResolvedValue({ items: [], total: 0, unmatchedTags: [], unmatchedServers: [], availableTags: [] });
   perfMock.mockReset();
   perfMock.mockResolvedValue({ vectorStore: { totalRows: 42, toolRows: 40 } });
 });
@@ -52,7 +52,7 @@ describe('SmartSearchDialog', () => {
     render(<SmartSearchDialog onClose={() => {}} scopeOptions={scopes} />);
     const btn = screen.getByRole('button', { name: /searchBtn/ });
     expect((btn as HTMLButtonElement).disabled).toBe(true);
-    await user.type(screen.getByRole('textbox'), 'deploy');
+    await user.type(screen.getByPlaceholderText('server.smartSearch.queryPlaceholder'), 'deploy');
     expect((btn as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -74,7 +74,7 @@ describe('SmartSearchDialog', () => {
 
   it('sends the scope verbatim and renders scored results', async () => {
     const user = userEvent.setup();
-    searchMock.mockResolvedValue([
+    searchMock.mockResolvedValue({ items: [
       {
         serverName: 'pw',
         toolName: 'click',
@@ -84,14 +84,14 @@ describe('SmartSearchDialog', () => {
         metadata: { description: 'desc' },
         score: 1.42,
       },
-    ]);
+      ], total: 1, unmatchedTags: [], unmatchedServers: [], availableTags: [] });
     render(<SmartSearchDialog onClose={() => {}} scopeOptions={scopes} />);
     await user.click(screen.getByRole('combobox'));
     await user.click(screen.getByText('Group: web'));
-    await user.type(screen.getByRole('textbox'), 'deploy');
+    await user.type(screen.getByPlaceholderText('server.smartSearch.queryPlaceholder'), 'deploy');
     await user.click(screen.getByRole('button', { name: /searchBtn/ }));
     await waitFor(() => expect(screen.getByText(/click/)).toBeTruthy());
-    expect(searchMock).toHaveBeenCalledWith('deploy', 'group:g1', 20);
+    expect(searchMock).toHaveBeenCalledWith('deploy', 'group:g1', 20, undefined);
     expect(screen.getByText(/1\.42/)).toBeTruthy();
   });
 
@@ -100,7 +100,7 @@ describe('SmartSearchDialog', () => {
     const d = deferred();
     searchMock.mockImplementation(() => d.promise);
     render(<SmartSearchDialog onClose={() => {}} scopeOptions={scopes} />);
-    await user.type(screen.getByRole('textbox'), 'deploy');
+    await user.type(screen.getByPlaceholderText('server.smartSearch.queryPlaceholder'), 'deploy');
     await user.click(screen.getByRole('button', { name: /searchBtn/ }));
     // Change scope while the request is in flight, then resolve the old response.
     await user.click(screen.getByRole('combobox'));
@@ -169,7 +169,7 @@ describe('SmartSearchDialog', () => {
     const user = userEvent.setup();
     searchMock.mockRejectedValue(new Error('mv runtime not running'));
     render(<SmartSearchDialog onClose={() => {}} scopeOptions={scopes} />);
-    await user.type(screen.getByRole('textbox'), 'deploy');
+    await user.type(screen.getByPlaceholderText('server.smartSearch.queryPlaceholder'), 'deploy');
     await user.click(screen.getByRole('button', { name: /searchBtn/ }));
     await waitFor(() =>
       expect(screen.getByText('server.smartSearch.errMvNotRunning')).toBeTruthy(),
@@ -182,7 +182,7 @@ describe('SmartSearchDialog', () => {
     // → generic hint" and would catch a default flipping to toolRows: 0.
     perfMock.mockResolvedValue({ vectorStore: { totalRows: 42, toolRows: 40 } });
     render(<SmartSearchDialog onClose={() => {}} scopeOptions={scopes} />);
-    await user.type(screen.getByRole('textbox'), 'deploy');
+    await user.type(screen.getByPlaceholderText('server.smartSearch.queryPlaceholder'), 'deploy');
     await user.click(screen.getByRole('button', { name: /searchBtn/ }));
     await waitFor(() =>
       expect(screen.getByText('server.smartSearch.noResults')).toBeTruthy(),
@@ -198,7 +198,7 @@ describe('SmartSearchDialog', () => {
       <SmartSearchDialog onClose={() => {}} scopeOptions={scopes} />,
     );
     // Focus moved into the dialog's query input on open.
-    const input = screen.getByRole('textbox');
+    const input = screen.getByPlaceholderText('server.smartSearch.queryPlaceholder');
     expect(document.activeElement).toBe(input);
     unmount();
     expect(document.activeElement).toBe(trigger);
@@ -207,10 +207,10 @@ describe('SmartSearchDialog', () => {
 
   it('shows the index-empty hint when the vector store has no rows', async () => {
     const user = userEvent.setup();
-    searchMock.mockResolvedValue([]);
+    searchMock.mockResolvedValue({ items: [], total: 0, unmatchedTags: [], unmatchedServers: [], availableTags: [] });
     perfMock.mockResolvedValue({ vectorStore: { totalRows: 0, toolRows: 0 } });
     render(<SmartSearchDialog onClose={() => {}} scopeOptions={scopes} />);
-    await user.type(screen.getByRole('textbox'), 'deploy');
+    await user.type(screen.getByPlaceholderText('server.smartSearch.queryPlaceholder'), 'deploy');
     await user.click(screen.getByRole('button', { name: /searchBtn/ }));
     await waitFor(() =>
       expect(screen.getByText('server.smartSearch.indexEmpty')).toBeTruthy(),
@@ -219,10 +219,10 @@ describe('SmartSearchDialog', () => {
 
   it('keeps the generic no-results hint when the index has rows', async () => {
     const user = userEvent.setup();
-    searchMock.mockResolvedValue([]);
+    searchMock.mockResolvedValue({ items: [], total: 0, unmatchedTags: [], unmatchedServers: [], availableTags: [] });
     perfMock.mockResolvedValue({ vectorStore: { totalRows: 42, toolRows: 40 } });
     render(<SmartSearchDialog onClose={() => {}} scopeOptions={scopes} />);
-    await user.type(screen.getByRole('textbox'), 'deploy');
+    await user.type(screen.getByPlaceholderText('server.smartSearch.queryPlaceholder'), 'deploy');
     await user.click(screen.getByRole('button', { name: /searchBtn/ }));
     await waitFor(() =>
       expect(screen.getByText('server.smartSearch.noResults')).toBeTruthy(),
@@ -232,10 +232,10 @@ describe('SmartSearchDialog', () => {
 
   it('falls back to the generic hint when the status probe fails', async () => {
     const user = userEvent.setup();
-    searchMock.mockResolvedValue([]);
+    searchMock.mockResolvedValue({ items: [], total: 0, unmatchedTags: [], unmatchedServers: [], availableTags: [] });
     perfMock.mockRejectedValue(new Error('probe down'));
     render(<SmartSearchDialog onClose={() => {}} scopeOptions={scopes} />);
-    await user.type(screen.getByRole('textbox'), 'deploy');
+    await user.type(screen.getByPlaceholderText('server.smartSearch.queryPlaceholder'), 'deploy');
     await user.click(screen.getByRole('button', { name: /searchBtn/ }));
     await waitFor(() =>
       expect(screen.getByText('server.smartSearch.noResults')).toBeTruthy(),
@@ -254,21 +254,21 @@ describe('SmartSearchDialog', () => {
       metadata: {},
       score: 1,
     }));
-    searchMock.mockResolvedValue(rows);
+    searchMock.mockResolvedValue({ items: rows, total: rows.length, unmatchedTags: [], unmatchedServers: [], availableTags: [] });
     render(
       <SmartSearchDialog onClose={() => {}} scopeOptions={scopes} maxResults={5} />,
     );
-    await user.type(screen.getByRole('textbox'), 'deploy');
+    await user.type(screen.getByPlaceholderText('server.smartSearch.queryPlaceholder'), 'deploy');
     await user.click(screen.getByRole('button', { name: /searchBtn/ }));
     await waitFor(() => expect(screen.getByText(/tool-4/)).toBeTruthy());
-    expect(searchMock).toHaveBeenCalledWith('deploy', 'all', 5);
+    expect(searchMock).toHaveBeenCalledWith('deploy', 'all', 5, undefined);
     expect(screen.getByText('server.smartSearch.resultsTruncated[5]')).toBeTruthy();
   });
 
   it('does not search on Enter with a whitespace-only query', async () => {
     const user = userEvent.setup();
     render(<SmartSearchDialog onClose={() => {}} scopeOptions={scopes} />);
-    await user.type(screen.getByRole('textbox'), '   ');
+    await user.type(screen.getByPlaceholderText('server.smartSearch.queryPlaceholder'), '   ');
     await user.keyboard('{Enter}');
     expect(searchMock).not.toHaveBeenCalled();
   });
@@ -276,14 +276,14 @@ describe('SmartSearchDialog', () => {
   it('searches on Enter with a valid query', async () => {
     const user = userEvent.setup();
     render(<SmartSearchDialog onClose={() => {}} scopeOptions={scopes} />);
-    await user.type(screen.getByRole('textbox'), 'deploy');
+    await user.type(screen.getByPlaceholderText('server.smartSearch.queryPlaceholder'), 'deploy');
     await user.keyboard('{Enter}');
-    await waitFor(() => expect(searchMock).toHaveBeenCalledWith('deploy', 'all', 20));
+    await waitFor(() => expect(searchMock).toHaveBeenCalledWith('deploy', 'all', 20, undefined));
   });
 
   it('falls back to textContent when metadata has no description', async () => {
     const user = userEvent.setup();
-    searchMock.mockResolvedValue([
+    searchMock.mockResolvedValue({ items: [
       {
         serverName: 'pw',
         toolName: 'click',
@@ -293,26 +293,26 @@ describe('SmartSearchDialog', () => {
         metadata: {},
         score: 1,
       },
-    ]);
+      ], total: 1, unmatchedTags: [], unmatchedServers: [], availableTags: [] });
     render(<SmartSearchDialog onClose={() => {}} scopeOptions={scopes} />);
-    await user.type(screen.getByRole('textbox'), 'deploy');
+    await user.type(screen.getByPlaceholderText('server.smartSearch.queryPlaceholder'), 'deploy');
     await user.click(screen.getByRole('button', { name: /searchBtn/ }));
     await waitFor(() => expect(screen.getByText('fallback text')).toBeTruthy());
   });
 
   it('clears a stale index-empty flag when a later search errors', async () => {
     const user = userEvent.setup();
-    searchMock.mockResolvedValueOnce([]);
+    searchMock.mockResolvedValueOnce({ items: [], total: 0, unmatchedTags: [], unmatchedServers: [], availableTags: [] });
     perfMock.mockResolvedValueOnce({ vectorStore: { totalRows: 0, toolRows: 0 } });
     render(<SmartSearchDialog onClose={() => {}} scopeOptions={scopes} />);
-    await user.type(screen.getByRole('textbox'), 'deploy');
+    await user.type(screen.getByPlaceholderText('server.smartSearch.queryPlaceholder'), 'deploy');
     await user.click(screen.getByRole('button', { name: /searchBtn/ }));
     await waitFor(() =>
       expect(screen.getByText('server.smartSearch.indexEmpty')).toBeTruthy(),
     );
     // Second search fails — the index-empty hint must not survive the error.
     searchMock.mockRejectedValueOnce(new Error('boom'));
-    await user.type(screen.getByRole('textbox'), ' again');
+    await user.type(screen.getByPlaceholderText('server.smartSearch.queryPlaceholder'), ' again');
     await user.click(screen.getByRole('button', { name: /searchBtn/ }));
     await waitFor(() =>
       expect(screen.getByText('boom')).toBeTruthy(),
@@ -325,7 +325,7 @@ describe('SmartSearchDialog', () => {
     const d = deferred();
     searchMock.mockImplementation(() => d.promise);
     render(<SmartSearchDialog onClose={() => {}} scopeOptions={scopes} />);
-    await user.type(screen.getByRole('textbox'), 'deploy');
+    await user.type(screen.getByPlaceholderText('server.smartSearch.queryPlaceholder'), 'deploy');
     await user.click(screen.getByRole('button', { name: /searchBtn/ }));
     await user.click(screen.getByRole('combobox'));
     await user.click(screen.getByText('Server: pw'));
@@ -341,7 +341,7 @@ describe('SmartSearchDialog', () => {
     const user = userEvent.setup();
     searchMock.mockRejectedValue('plain string failure');
     render(<SmartSearchDialog onClose={() => {}} scopeOptions={scopes} />);
-    await user.type(screen.getByRole('textbox'), 'deploy');
+    await user.type(screen.getByPlaceholderText('server.smartSearch.queryPlaceholder'), 'deploy');
     await user.click(screen.getByRole('button', { name: /searchBtn/ }));
     await waitFor(() => expect(screen.getByText('plain string failure')).toBeTruthy());
   });
@@ -357,9 +357,9 @@ describe('SmartSearchDialog', () => {
       metadata: {},
       score: 1,
     }));
-    searchMock.mockResolvedValue(rows);
+    searchMock.mockResolvedValue({ items: rows, total: rows.length, unmatchedTags: [], unmatchedServers: [], availableTags: [] });
     render(<SmartSearchDialog onClose={() => {}} scopeOptions={scopes} />);
-    await user.type(screen.getByRole('textbox'), 'deploy');
+    await user.type(screen.getByPlaceholderText('server.smartSearch.queryPlaceholder'), 'deploy');
     await user.click(screen.getByRole('button', { name: /searchBtn/ }));
     await waitFor(() =>
       expect(screen.getByText('server.smartSearch.resultsTruncated[20]')).toBeTruthy(),

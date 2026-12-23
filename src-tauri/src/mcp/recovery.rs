@@ -1,4 +1,5 @@
-//! Per-server reconnect recovery state for remote (sse/streamable-http) MCP
+//! Per-server reconnect recovery state for remote (sse/streamable-http) and
+//! always-on stdio MCP
 //! servers. Mirrors origin #1385: a disconnected remote server ALWAYS
 //! auto-reconnects in the background with exponential backoff + equal jitter,
 //! independent of the keep-alive toggle (`enableKeepAlive` only governs

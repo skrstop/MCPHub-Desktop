@@ -42,7 +42,7 @@ const OAuthClientsPager: React.FC<{
   const safePage = Math.min(page, totalPages - 1);
   const start = safePage * OAUTH_CLIENTS_PAGE_SIZE;
   const visible = clients.slice(start, start + OAUTH_CLIENTS_PAGE_SIZE);
-  const tr = t as (key: string, fallback?: string) => string;
+  const tr = t as unknown as (key: string, fallback?: string) => string;
   return (
     <div>
       <ul className="divide-y divide-[var(--hub-line-2)]">

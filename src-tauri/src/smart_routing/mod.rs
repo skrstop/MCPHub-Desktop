@@ -20,6 +20,7 @@
 
 pub mod code_mode;
 pub mod index;
+pub mod instructions;
 pub mod meta;
 pub mod models;
 pub mod search;

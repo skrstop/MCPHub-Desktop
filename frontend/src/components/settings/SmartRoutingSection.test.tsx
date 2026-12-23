@@ -272,9 +272,9 @@ describe('SmartRoutingSection', () => {
     expect((inputs[6] as HTMLInputElement).value).toBe('512');
     expect((inputs[9] as HTMLInputElement).value).toBe('0.5');
     expect((inputs[10] as HTMLInputElement).value).toBe('10');
-    const selects = container.querySelectorAll('select');
-    expect((selects[0] as HTMLSelectElement).value).toBe('openai');
-    expect((selects[2] as HTMLSelectElement).value).toBe('base64');
+    const comboboxes = container.querySelectorAll<HTMLElement>('[role="combobox"]');
+    expect(comboboxes[0].textContent).toContain('OpenAI (or compatible)');
+    expect(comboboxes[2].textContent).toContain('Base64');
   });
 
   it('dirty: saved config update does not rebuild temp', () => {
@@ -358,8 +358,11 @@ describe('SmartRoutingSection', () => {
 
   it('preset change marks dirty and prefills baseUrl/model', async () => {
     const { container } = renderSection();
-    const selects = container.querySelectorAll('select');
-    fireEvent.change(selects[1], { target: { value: 'openrouter' } });
+    const combobox = container.querySelectorAll<HTMLElement>('[role="combobox"]')[1];
+    fireEvent.click(combobox);
+    fireEvent.click(
+      screen.getByRole('option', { name: 'settings.embeddingProviderPresetOpenrouter' }),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     await waitFor(() => {
       expect(settingsMocks.updateSmartRoutingConfigBatch).toHaveBeenCalledWith(
@@ -373,8 +376,11 @@ describe('SmartRoutingSection', () => {
 
   it('preset custom: no prefill', async () => {
     const { container } = renderSection();
-    const selects = container.querySelectorAll('select');
-    fireEvent.change(selects[1], { target: { value: 'custom' } });
+    const combobox = container.querySelectorAll<HTMLElement>('[role="combobox"]')[1];
+    fireEvent.click(combobox);
+    fireEvent.click(
+      screen.getByRole('option', { name: 'settings.embeddingProviderPresetCustom' }),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     await waitFor(() => {
       expect(settingsMocks.updateSmartRoutingConfigBatch).toHaveBeenCalled();
@@ -390,16 +396,18 @@ describe('SmartRoutingSection', () => {
 
   it('provider select to azure: azure blocks render', () => {
     const { container } = renderSection();
-    const selects = container.querySelectorAll('select');
-    fireEvent.change(selects[0], { target: { value: 'azure_openai' } });
+    const combobox = container.querySelectorAll<HTMLElement>('[role="combobox"]')[0];
+    fireEvent.click(combobox);
+    fireEvent.click(screen.getByRole('option', { name: 'Azure OpenAI' }));
     expect(screen.getByText('settings.azureOpenaiEndpoint')).toBeTruthy();
     expect(screen.queryByText('settings.embeddingProviderPreset')).toBeNull();
   });
 
   it('encoding select change commits on save', async () => {
     const { container } = renderSection();
-    const selects = container.querySelectorAll('select');
-    fireEvent.change(selects[2], { target: { value: 'float' } });
+    const combobox = container.querySelectorAll<HTMLElement>('[role="combobox"]')[2];
+    fireEvent.click(combobox);
+    fireEvent.click(screen.getByRole('option', { name: 'Float' }));
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     await waitFor(() => {
       expect(settingsMocks.updateSmartRoutingConfigBatch).toHaveBeenCalledWith(
@@ -826,8 +834,9 @@ describe('SmartRoutingSection', () => {
     const { container } = renderSection({
       smartRoutingConfig: savedConfig({ basePacingDelayMs: 0 }) as any,
     });
-    let selects = container.querySelectorAll('select');
-    fireEvent.change(selects[0], { target: { value: 'azure_openai' } });
+    let comboboxes = container.querySelectorAll<HTMLElement>('[role="combobox"]');
+    fireEvent.click(comboboxes[0]);
+    fireEvent.click(screen.getByRole('option', { name: 'Azure OpenAI' }));
     let inputs = valueInputs(container);
     // azure: 0 dbUrl, 1 endpoint, 2 key, 3 version, 4 deployment, 5 model, 6 dimensions, 7 pacing, 8 maxTokens...
     fireEvent.change(inputs[1], { target: { value: 'https://az' } });
@@ -836,8 +845,9 @@ describe('SmartRoutingSection', () => {
     fireEvent.change(inputs[4], { target: { value: 'dep1' } });
     fireEvent.change(inputs[5], { target: { value: 'embed-1' } });
     fireEvent.change(inputs[7], { target: { value: '300' } });
-    selects = container.querySelectorAll('select');
-    fireEvent.change(selects[1], { target: { value: 'base64' } }); // encoding（azure 模式无 preset select）
+    comboboxes = container.querySelectorAll<HTMLElement>('[role="combobox"]');
+    fireEvent.click(comboboxes[1]); // encoding（azure 模式无 preset select）
+    fireEvent.click(screen.getByRole('option', { name: 'Base64' }));
     fireEvent.click(switches()[0]);
     await waitFor(() => {
       expect(settingsMocks.updateSmartRoutingConfigBatch).toHaveBeenCalledTimes(1);
@@ -868,8 +878,9 @@ describe('SmartRoutingSection', () => {
         embeddingDocumentPrefix: 'd',
       }) as any,
     });
-    const selects = container.querySelectorAll('select');
-    fireEvent.change(selects[0], { target: { value: 'azure_openai' } });
+    const comboboxes = container.querySelectorAll<HTMLElement>('[role="combobox"]');
+    fireEvent.click(comboboxes[0]);
+    fireEvent.click(screen.getByRole('option', { name: 'Azure OpenAI' }));
     let inputs = valueInputs(container);
     fireEvent.change(inputs[1], { target: { value: 'https://az' } });
     fireEvent.change(inputs[2], { target: { value: 'az-key' } });
@@ -883,8 +894,9 @@ describe('SmartRoutingSection', () => {
     fireEvent.change(inputs[10], { target: { value: 'd2' } });
     fireEvent.change(inputs[11], { target: { value: '0.7' } });
     fireEvent.change(inputs[12], { target: { value: '30' } });
-    const sel = container.querySelectorAll('select');
-    fireEvent.change(sel[1], { target: { value: 'float' } });
+    const sel = container.querySelectorAll<HTMLElement>('[role="combobox"]');
+    fireEvent.click(sel[1]);
+    fireEvent.click(screen.getByRole('option', { name: 'Float' }));
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     await waitFor(() => {
       expect(settingsMocks.updateSmartRoutingConfigBatch).toHaveBeenCalledTimes(1);
@@ -942,8 +954,8 @@ describe('SmartRoutingSection 补充分支', () => {
     const { container } = renderSection({
       smartRoutingConfig: savedConfig({ embeddingEncodingFormat: 'float' }) as any,
     });
-    const selects = container.querySelectorAll('select');
-    expect((selects[2] as HTMLSelectElement).value).toBe('float');
+    const combobox = container.querySelectorAll<HTMLElement>('[role="combobox"]')[2];
+    expect(combobox.textContent).toContain('Float');
   });
 
   it('enable（azure 全字段已保存、无编辑）：diff 全部相等走 else 分支', async () => {
@@ -1245,6 +1257,7 @@ describe('SmartRoutingSection codeMode', () => {
     fireEvent.change(cardInput('settings.codeModeCpuTimeoutMs'), { target: { value: '2000' } });
     fireEvent.change(cardInput('settings.codeModeMemoryLimitMb'), { target: { value: '64' } });
     fireEvent.change(cardInput('settings.codeModeMaxToolCalls'), { target: { value: '50' } });
+    fireEvent.change(cardInput('settings.codeModeMaxSearchCalls'), { target: { value: '10' } });
     fireEvent.click(screen.getByRole('button', { name: 'common.save' }));
     await waitFor(() => {
       expect(settingsMocks.updateSmartRoutingConfigBatch).toHaveBeenCalledWith(
@@ -1256,6 +1269,7 @@ describe('SmartRoutingSection codeMode', () => {
             cpuTimeoutMs: 2000,
             memoryLimitMb: 64,
             maxToolCalls: 50,
+            maxSearchCalls: 10,
           },
         }),
       );
@@ -1318,7 +1332,8 @@ describe('SmartRoutingSection codeMode', () => {
             timeoutMs: 30000,
             cpuTimeoutMs: 5000,
             memoryLimitMb: 32,
-            maxToolCalls: 20,
+            maxToolCalls: 50,
+            maxSearchCalls: 10,
           }),
         }),
       );

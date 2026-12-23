@@ -3,7 +3,10 @@
  * 后端返回英文哨兵串（如 "Username 'x' already exists"），在此按模式
  * 匹配并翻译；未匹配的原样透传（兜底）。
  */
-export const mapUserError = (message: string | undefined | null, t: (k: string, opts?: any) => string): string => {
+export const mapUserError = (
+  message: string | undefined | null,
+  t: import('i18next').TFunction,
+): string => {
   if (!message) return '';
   const m = message.match(/Username '(.+?)' already exists/);
   if (m) return t('users.usernameExists', { name: m[1] });

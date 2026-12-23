@@ -1,0 +1,714 @@
+[
+  {
+    "key": "server.smartSearch.indexEmpty",
+    "en": "The smart routing index is empty. Rebuild it in Settings → Smart Routing, then search again."
+  },
+  {
+    "key": "server.smartSearch.scoreHint",
+    "en": "Weighted hybrid score (vector + keyword). Per-channel scores are 0-1; with your weight settings the combined score can reach up to 2."
+  },
+  {
+    "key": "server.smartSearch.filterTags",
+    "en": "Filter by tags"
+  },
+  {
+    "key": "server.smartSearch.filterTagsHint",
+    "en": "Match tools whose tags include any selected tag (OR)."
+  },
+  {
+    "key": "server.smartSearch.filterServers",
+    "en": "Filter by servers"
+  },
+  {
+    "key": "server.smartSearch.clearFilters",
+    "en": "Clear filters"
+  },
+  {
+    "key": "server.smartSearch.unmatchedTags",
+    "en": "Unmatched tags: {{tags}}"
+  },
+  {
+    "key": "server.smartSearch.unmatchedServers",
+    "en": "Unmatched servers: {{servers}}"
+  },
+  {
+    "key": "server.smartSearch.filterEmptyHint",
+    "en": "No tools matched the current filters. Remove or adjust the filters and try again."
+  },
+  {
+    "key": "server.smartRoutingSettings.title",
+    "en": "Smart Routing Settings"
+  },
+  {
+    "key": "server.smartRoutingSettings.hint",
+    "en": "Hybrid retrieval settings for Smart Routing (independent of RAG settings). Changes take effect on the next search."
+  },
+  {
+    "key": "server.smartRoutingSettings.thresholdHint",
+    "en": "The score threshold filters results in the $smart endpoint; the relevance-search dialog shows below-threshold matches too (with scores)."
+  },
+  {
+    "key": "server.visibilityHint",
+    "en": "Who can see this entry in multi-user mode; skip-auth acts as admin and is unrestricted"
+  },
+  {
+    "key": "server.sharedUsers",
+    "en": "Shared with users"
+  },
+  {
+    "key": "server.sharedUsersPlaceholder",
+    "en": "Usernames, comma-separated"
+  },
+  {
+    "key": "server.sharedUserGroups",
+    "en": "Shared with user groups"
+  },
+  {
+    "key": "server.sharedUserGroupsPlaceholder",
+    "en": "Group names, comma-separated"
+  },
+  {
+    "key": "server.personalOAuth.connect",
+    "en": "Connect my account"
+  },
+  {
+    "key": "server.personalOAuth.disconnect",
+    "en": "Disconnect my account"
+  },
+  {
+    "key": "server.personalOAuth.connectStarted",
+    "en": "Personal authorization started — complete it in the browser"
+  },
+  {
+    "key": "server.personalOAuth.connectFailed",
+    "en": "Failed to start personal authorization"
+  },
+  {
+    "key": "server.personalOAuth.disconnectSuccess",
+    "en": "Personal authorization disconnected"
+  },
+  {
+    "key": "server.personalOAuth.disconnectFailed",
+    "en": "Failed to disconnect personal authorization"
+  },
+  {
+    "key": "server.revealValue",
+    "en": "Reveal saved value"
+  },
+  {
+    "key": "groups.notFoundOrNoAccess",
+    "en": "Group not found or you do not have access."
+  },
+  {
+    "key": "groups.tabTools",
+    "en": "Tools"
+  },
+  {
+    "key": "groups.tabPrompts",
+    "en": "Prompts"
+  },
+  {
+    "key": "groups.tabResources",
+    "en": "Resources"
+  },
+  {
+    "key": "groups.noItemsForTab",
+    "en": "No items for this server"
+  },
+  {
+    "key": "groups.builtinPrompts",
+    "en": "Builtin prompts"
+  },
+  {
+    "key": "groups.builtinResources",
+    "en": "Builtin resources"
+  },
+  {
+    "key": "groups.builtinPromptsSelected",
+    "en": "Selected"
+  },
+  {
+    "key": "groups.builtinResourcesSelected",
+    "en": "Selected"
+  },
+  {
+    "key": "groups.allBuiltinPrompts",
+    "en": "All"
+  },
+  {
+    "key": "groups.allBuiltinResources",
+    "en": "All"
+  },
+  {
+    "key": "groups.noPrompts",
+    "en": "No prompts"
+  },
+  {
+    "key": "groups.noResources",
+    "en": "No resources"
+  },
+  {
+    "key": "groups.configureTools",
+    "en": "Configure Tools"
+  },
+  {
+    "key": "groups.pinToolSuccess",
+    "en": "Pinned {{name}}"
+  },
+  {
+    "key": "groups.unpinToolSuccess",
+    "en": "Unpinned {{name}}"
+  },
+  {
+    "key": "groups.viewTools",
+    "en": "View tools"
+  },
+  {
+    "key": "groups.skillsDeliveryHint",
+    "en": "How skills are exposed to clients on this group's MCP route"
+  },
+  {
+    "key": "groups.skillsDeliveryNativeDesc",
+    "en": "Exposed via the native MCP Skills extension (skills/list, skill:// resources); only visible to clients that declare it"
+  },
+  {
+    "key": "groups.skillsDeliveryToolsDesc",
+    "en": "Exposed as three read-only MCP tools (skill_list / skill_get / skill_get_file); works with any client"
+  },
+  {
+    "key": "groups.skillsDeliveryBothDesc",
+    "en": "Both native extension and MCP tools; native-only when the client declares the Skills extension"
+  },
+  {
+    "key": "groups.skillsDeliveryOffDesc",
+    "en": "No skills are delivered on this group route"
+  },
+  {
+    "key": "groups.skillsCountLabel_many",
+    "en": "skills"
+  },
+  {
+    "key": "groups.skillsCountLabel",
+    "en": "skills"
+  },
+  {
+    "key": "groups.toolsEmpty",
+    "en": "No tools exposed by this group"
+  },
+  {
+    "key": "groups.tabGeneral",
+    "en": "General"
+  },
+  {
+    "key": "groups.tabServers",
+    "en": "Servers"
+  },
+  {
+    "key": "groups.promptsCountLabel",
+    "en": "Prompts"
+  },
+  {
+    "key": "groups.resourcesCountLabel",
+    "en": "Resources"
+  },
+  {
+    "key": "groups.promptsCountLabel_few",
+    "en": "Prompts"
+  },
+  {
+    "key": "groups.promptsCountLabel_many",
+    "en": "Prompts"
+  },
+  {
+    "key": "groups.resourcesCountLabel_few",
+    "en": "Resources"
+  },
+  {
+    "key": "groups.resourcesCountLabel_many",
+    "en": "Resources"
+  },
+  {
+    "key": "groups.skillsCountLabel_few",
+    "en": "skills"
+  },
+  {
+    "key": "credentials.add",
+    "en": "Add"
+  },
+  {
+    "key": "credentials.server",
+    "en": "Server"
+  },
+  {
+    "key": "credentials.name",
+    "en": "Name"
+  },
+  {
+    "key": "credentials.value",
+    "en": "Value"
+  },
+  {
+    "key": "credentials.serverPlaceholder",
+    "en": "Server name (e.g. github)"
+  },
+  {
+    "key": "credentials.namePlaceholder",
+    "en": "Credential name (e.g. API_KEY)"
+  },
+  {
+    "key": "credentials.valuePlaceholder",
+    "en": "Credential value"
+  },
+  {
+    "key": "credentials.missingFields",
+    "en": "Server, name and value are all required"
+  },
+  {
+    "key": "credentials.duplicateTarget",
+    "en": "A credential with this name already exists for this server"
+  },
+  {
+    "key": "credentials.copyPrompt",
+    "en": "Copy to target server name:"
+  },
+  {
+    "key": "credentials.copyToServer",
+    "en": "Copy to another server"
+  },
+  {
+    "key": "credentials.createdAt",
+    "en": "Added"
+  },
+  {
+    "key": "credentials.hint",
+    "en": "Credentials are isolated per user. Admin-only when multi-user is off."
+  },
+  {
+    "key": "credentials.slotMissing",
+    "en": "Missing fields: {{slots}}"
+  },
+  {
+    "key": "credentials.placeholderHint",
+    "en": "Click to insert placeholder:"
+  },
+  {
+    "key": "credentials.slotKeyHint",
+    "en": "Click to insert a placeholder (replaced with the value bound in \"My Credentials\" at connect time; left as-is if unbound):"
+  },
+  {
+    "key": "credentials.userKeysHint",
+    "en": "Keys already bound in \"My Credentials\" (click to fill; customization allowed):"
+  },
+  {
+    "key": "credentials.customFieldHint",
+    "en": "Click a tag to fill an existing key, or type your own:"
+  },
+  {
+    "key": "credentials.noUserKeys",
+    "en": "None configured in My Credentials yet"
+  },
+  {
+    "key": "credentials.noServerKeys",
+    "en": "None configured on the server yet"
+  },
+  {
+    "key": "credentials.noSlotsAtAll",
+    "en": "No personal credential fields declared yet — add them on the \"Access & Credentials\" tab and clickable credential tags will appear here."
+  },
+  {
+    "key": "credentials.noSlotsForKind",
+    "en": "No credential fields of this type declared (add them on the \"Access & Credentials\" tab)."
+  },
+  {
+    "key": "menu.file",
+    "en": "File"
+  },
+  {
+    "key": "menu.edit",
+    "en": "Edit"
+  },
+  {
+    "key": "menu.view",
+    "en": "View"
+  },
+  {
+    "key": "menu.window",
+    "en": "Window"
+  },
+  {
+    "key": "menu.help",
+    "en": "Help"
+  },
+  {
+    "key": "menu.undo",
+    "en": "Undo"
+  },
+  {
+    "key": "menu.redo",
+    "en": "Redo"
+  },
+  {
+    "key": "menu.cut",
+    "en": "Cut"
+  },
+  {
+    "key": "menu.copy",
+    "en": "Copy"
+  },
+  {
+    "key": "menu.paste",
+    "en": "Paste"
+  },
+  {
+    "key": "menu.selectAll",
+    "en": "Select All"
+  },
+  {
+    "key": "menu.minimize",
+    "en": "Minimize"
+  },
+  {
+    "key": "menu.maximize",
+    "en": "Maximize"
+  },
+  {
+    "key": "menu.closeWindow",
+    "en": "Close Window"
+  },
+  {
+    "key": "menu.fullScreen",
+    "en": "Full Screen"
+  },
+  {
+    "key": "menu.services",
+    "en": "Services"
+  },
+  {
+    "key": "menu.hide",
+    "en": "Hide"
+  },
+  {
+    "key": "menu.hideOthers",
+    "en": "Hide Others"
+  },
+  {
+    "key": "menu.about",
+    "en": "About {{app}}"
+  },
+  {
+    "key": "menu.quitApp",
+    "en": "Quit {{app}}"
+  },
+  {
+    "key": "accessUrl.title",
+    "en": "Service Access URLs"
+  },
+  {
+    "key": "accessUrl.baseUrl",
+    "en": "Base URL"
+  },
+  {
+    "key": "accessUrl.globalRoute",
+    "en": "Global Route (all servers)"
+  },
+  {
+    "key": "accessUrl.groupRoute",
+    "en": "Group Route"
+  },
+  {
+    "key": "accessUrl.serverRoute",
+    "en": "Server Route"
+  },
+  {
+    "key": "accessUrl.smartRoute",
+    "en": "Smart Routing Route"
+  },
+  {
+    "key": "accessUrl.smartApiRoute",
+    "en": "Smart Routing REST API"
+  },
+  {
+    "key": "accessUrl.sseRoute",
+    "en": "SSE Route"
+  },
+  {
+    "key": "accessUrl.intro",
+    "en": "MCPHub Desktop starts a local HTTP service. Configure the addresses below directly into MCP-capable clients such as Cursor or Cherry Studio:"
+  },
+  {
+    "key": "accessUrl.bearerNotice",
+    "en": "Bearer authentication is enabled — include the configured Bearer Token in the request header when calling."
+  },
+  {
+    "key": "accessUrl.exposeHttpDisabled",
+    "en": "HTTP exposure is currently off, so external clients cannot reach these addresses. Enable HTTP exposure in Settings → Routing Configuration first."
+  },
+  {
+    "key": "accessUrl.smartRouteDescription",
+    "en": "Does not expose all tools directly; clients retrieve and call tools on demand via the search/describe/call meta tools (requires Smart Routing enabled in Settings). The optional suffix in parentheses is a server or group name to scope the search."
+  },
+  {
+    "key": "accessUrl.globalRouteDescription",
+    "en": "Aggregates tools/resources from all enabled MCP servers. Requires global routing enabled in Routing Configuration."
+  },
+  {
+    "key": "accessUrl.groupRouteDescription",
+    "en": "Aggregates by group — replace {groupName} with the target group name."
+  },
+  {
+    "key": "accessUrl.serverRouteDescription",
+    "en": "Connects to a single MCP server — replace {serverName} with the server name."
+  },
+  {
+    "key": "accessUrl.sseRouteDescription",
+    "en": "Entry URL for legacy SSE clients."
+  },
+  {
+    "key": "accessUrl.smartApiRouteDescription",
+    "en": "Exposes the Smart Routing meta tools as an OpenAPI spec for REST clients such as OpenWebUI. The optional suffix in parentheses is a server or group name."
+  },
+  {
+    "key": "tray.show",
+    "en": "Show Window"
+  },
+  {
+    "key": "tray.checkForUpdates",
+    "en": "Check for Updates"
+  },
+  {
+    "key": "tray.about",
+    "en": "About MCPHub Desktop"
+  },
+  {
+    "key": "tray.settings",
+    "en": "Settings"
+  },
+  {
+    "key": "tray.autoStart",
+    "en": "Start at Login"
+  },
+  {
+    "key": "tray.quit",
+    "en": "Quit MCPHub Desktop"
+  },
+  {
+    "key": "app.exitGuestMode",
+    "en": "Exit Login-Free Mode"
+  },
+  {
+    "key": "about.officialWebsite",
+    "en": "Official Website"
+  },
+  {
+    "key": "about.installUpdate",
+    "en": "Install Update"
+  },
+  {
+    "key": "about.installing",
+    "en": "Installing update..."
+  },
+  {
+    "key": "about.downloading",
+    "en": "Downloading..."
+  },
+  {
+    "key": "about.cancelUpdate",
+    "en": "Cancel Update"
+  },
+  {
+    "key": "about.installed",
+    "en": "Update installed. Relaunching..."
+  },
+  {
+    "key": "about.installFailed",
+    "en": "Update failed. Please try again."
+  },
+  {
+    "key": "about.downloadManual",
+    "en": "Download Update"
+  },
+  {
+    "key": "about.connecting",
+    "en": "Connecting..."
+  },
+  {
+    "key": "auth.defaultPasswordHint",
+    "en": "Default account: admin / password: admin"
+  },
+  {
+    "key": "auth.skipAuthGuestName",
+    "en": "Guest Mode"
+  },
+  {
+    "key": "errors.failedToUpdateSystemConfig",
+    "en": "Failed to update system config"
+  },
+  {
+    "key": "errors.failedToUpdateInstallConfig",
+    "en": "Failed to update install configuration"
+  },
+  {
+    "key": "errors.failedToUpdateMCPRouterConfig",
+    "en": "Failed to update MCP Router configuration"
+  },
+  {
+    "key": "errors.failedToUpdateNameSeparator",
+    "en": "Failed to update name separator"
+  },
+  {
+    "key": "errors.failedToUpdateOAuthServerConfig",
+    "en": "Failed to update OAuth server configuration"
+  },
+  {
+    "key": "errors.failedToUpdateSessionRebuild",
+    "en": "Failed to update session rebuild setting"
+  },
+  {
+    "key": "errors.failedToUpdateSettings",
+    "en": "Failed to update settings"
+  },
+  {
+    "key": "errors.failedToReloadServer",
+    "en": "Failed to reload server"
+  },
+  {
+    "key": "errors.failedToUpdateBearerKey",
+    "en": "Failed to update bearer key"
+  },
+  {
+    "key": "errors.password_login_disabled",
+    "en": "Password login is disabled. Sign in with SSO, or use a bearer key for API access."
+  },
+  {
+    "key": "errors.failedToSearchServers",
+    "en": "Search failed"
+  },
+  {
+    "key": "errors.permissionDenied",
+    "en": "Permission denied"
+  },
+  {
+    "key": "common.ok",
+    "en": "OK"
+  },
+  {
+    "key": "common.entries",
+    "en": "entries"
+  },
+  {
+    "key": "common.edit",
+    "en": "Edit"
+  },
+  {
+    "key": "common.copyJson",
+    "en": "Copy JSON"
+  },
+  {
+    "key": "common.searchPlaceholder",
+    "en": "Search name or description"
+  },
+  {
+    "key": "common.started",
+    "en": "Started"
+  },
+  {
+    "key": "common.notStarted",
+    "en": "Not started"
+  },
+  {
+    "key": "common.operationFailed",
+    "en": "Operation failed"
+  },
+  {
+    "key": "common.somethingWentWrong",
+    "en": "Something went wrong"
+  },
+  {
+    "key": "common.noResults",
+    "en": "No results"
+  },
+  {
+    "key": "common.noAccess",
+    "en": "No access"
+  },
+  {
+    "key": "common.noAccessHint",
+    "en": "You do not have permission to open this page. Contact an administrator or return to the dashboard."
+  },
+  {
+    "key": "common.backToDashboard",
+    "en": "Back to dashboard"
+  },
+  {
+    "key": "common.countServer",
+    "en": "servers"
+  },
+  {
+    "key": "common.countGroup",
+    "en": "groups"
+  },
+  {
+    "key": "common.countUser",
+    "en": "users"
+  },
+  {
+    "key": "common.countTool",
+    "en": "tools"
+  },
+  {
+    "key": "common.countEntry",
+    "en": "entries"
+  },
+  {
+    "key": "nav.skills",
+    "en": "Skills"
+  },
+  {
+    "key": "nav.rag",
+    "en": "Knowledge Base"
+  },
+  {
+    "key": "nav.beta",
+    "en": "Beta"
+  },
+  {
+    "key": "nav.decision",
+    "en": "Decision Support"
+  },
+  {
+    "key": "oauthServer.resourceAdmin",
+    "en": "MCPHub administration"
+  },
+  {
+    "key": "oauthServer.resourceAdminWarning",
+    "en": "This application will be able to manage this hub's servers, groups, tools, keys and settings with your permissions."
+  },
+  {
+    "key": "tool.jsonBigNumberWarning",
+    "en": "Integer values above 2^53 lose precision when parsed as JSON numbers. The submitted value may differ from the text shown here."
+  },
+  {
+    "key": "tool.tags",
+    "en": "Tags"
+  },
+  {
+    "key": "tool.tagsHint",
+    "en": "Tool tags combine with server tags for search filtering. Server tags apply to every tool of the server."
+  },
+  {
+    "key": "tool.tagsPlaceholder",
+    "en": "Add a tag and press Enter"
+  },
+  {
+    "key": "activity.viewResponse",
+    "en": "View Raw Output"
+  },
+  {
+    "key": "activity.responseContent",
+    "en": "Raw Output"
+  },
+  {
+    "key": "activity.operator",
+    "en": "Operator"
+  }
+]

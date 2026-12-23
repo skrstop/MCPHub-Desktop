@@ -143,3 +143,147 @@ describe('normalizeImportedServers', () => {
     expect(r.servers).toEqual([{ name: 'b', config: { type: 'stdio', command: 'x', args: [] } }]);
   });
 });
+
+describe('normalizeImportedServers: #1733 SHARED_KEYS', () => {
+  const SHARED = [
+    'description',
+    'options',
+    'enabled',
+    'visibility',
+    'enableKeepAlive',
+    'keepAliveInterval',
+    'perSessionClient',
+    'startOnDemand',
+    'idleTimeoutMs',
+    'tools',
+    'prompts',
+    'passthroughHeaders',
+    'proxy',
+  ] as const;
+
+  it('carries all 14 shared keys through normalization (per transport rules)', () => {
+    const sharedValues = Object.fromEntries(
+      SHARED.map((k, i) => [k, i === 0 ? 'desc' : i === 1 ? { timeout: 1 } : i % 2 === 0]),
+    );
+    // sse 服务器：13 个通用键 + headers 全保留
+    const r = normalizeImportedServers(
+      wrap({
+        a: {
+          type: 'sse',
+          url: 'http://127.0.0.1:9/sse',
+          ...sharedValues,
+          headers: { 'X-Trace': '1' },
+        },
+      }),
+    );
+    expect(r.issues).toEqual([]);
+    const cfg = r.servers[0].config as Record<string, unknown>;
+    for (const k of SHARED) {
+      expect(cfg[k], k).toBeDefined();
+    }
+    expect(cfg.headers).toEqual({ 'X-Trace': '1' });
+  });
+
+  it('openapi servers carry headers via SHARED_KEYS', () => {
+    const r = normalizeImportedServers(
+      wrap({
+        o: {
+          type: 'openapi',
+          openapi: { url: 'http://x/openapi.json', version: '3.1.0' },
+          headers: { Authorization: 'Bearer t' },
+          description: 'd',
+        },
+      }),
+    );
+    expect(r.issues).toEqual([]);
+    const cfg = r.servers[0].config as Record<string, unknown>;
+    expect(cfg.headers).toEqual({ Authorization: 'Bearer t' });
+    expect(cfg.description).toBe('d');
+  });
+
+  it('stdio servers carry options/env but never headers', () => {
+    const r = normalizeImportedServers(
+      wrap({
+        s: {
+          command: 'npx',
+          args: [],
+          env: { K: 'V' },
+          options: { timeout: 5 },
+          headers: { 'X-Drop': '1' },
+          description: 'd',
+        },
+      }),
+    );
+    expect(r.issues).toEqual([]);
+    const cfg = r.servers[0].config as Record<string, unknown>;
+    expect(cfg.options).toEqual({ timeout: 5 });
+    expect(cfg.env).toEqual({ K: 'V' });
+    expect(cfg.description).toBe('d');
+    expect(cfg.headers).toBeUndefined();
+  });
+
+  it('keeps unknown-key issues and tags validation intact', () => {
+    const bad = normalizeImportedServers(wrap({ a: { command: 'x', auth: {} } }));
+    expect(bad.issues[0].message).toContain('unknown field(s)');
+    const badTags = normalizeImportedServers(wrap({ b: { command: 'x', tags: 'nope' } }));
+    expect(badTags.issues[0].message).toContain('"tags" must be an array');
+  });
+});
+
+describe('normalizeImportedServers: graphql (T8.3)', () => {
+  it('auto-detects graphql from the graphql block before the url→sse branch (fixture a)', () => {
+    const r = normalizeImportedServers(
+      wrap({
+        a: {
+          url: 'https://api.example.com/graphql',
+          graphql: {
+            schema: 'type Query { a: String }',
+            operations: [{ document: 'query A { a }' }],
+          },
+        },
+      }),
+    );
+    expect(r.issues).toEqual([]);
+    expect(r.servers[0].config.type).toBe('graphql');
+    expect(r.servers[0].config.url).toBe('https://api.example.com/graphql');
+    expect(r.servers[0].config.graphql).toEqual({
+      schema: 'type Query { a: String }',
+      operations: [{ document: 'query A { a }' }],
+    });
+  });
+
+  it('parses an explicit "type": "graphql" through parseServerType (fixture b)', () => {
+    const r = normalizeImportedServers(
+      wrap({ b: { type: 'graphql', url: 'https://api.example.com/graphql' } }),
+    );
+    expect(r.issues).toEqual([]);
+    expect(r.servers[0].config.type).toBe('graphql');
+  });
+
+  it('flags a graphql server without a url and skips it', () => {
+    const r = normalizeImportedServers(
+      wrap({
+        c: {
+          type: 'graphql',
+          graphql: { schema: 'type Query { a: String }', operations: [{ document: 'query A { a }' }] },
+        },
+      }),
+    );
+    expect(r.servers).toEqual([]);
+    expect(r.issues[0].name).toBe('c');
+    expect(r.issues[0].message).toBe('"graphql" servers require a "url" field for the endpoint.');
+  });
+
+  it('does not report "graphql" as an unknown top-level key', () => {
+    const r = normalizeImportedServers(
+      wrap({
+        d: {
+          type: 'graphql',
+          url: 'https://api.example.com/graphql',
+          graphql: { schema: 'type Query { a: String }', operations: [{ document: 'query A { a }' }] },
+        },
+      }),
+    );
+    expect(r.issues).toEqual([]);
+  });
+});

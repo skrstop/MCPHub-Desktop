@@ -52,10 +52,19 @@ pub fn stable_hash_serialize(value: &Value) -> String {
 ///   change MUST invalidate the cache so the new text gets re-embedded") —
 ///   `description_overridden` is set by apply_tool_filters;
 /// - scrypt(N=2048, r=8, p=1, 32 bytes) → hex.
-pub fn build_toolset_hash(tools: &[Tool]) -> String {
+/// toolSetHash 变体（#1720 L2）：归一化形状加 "tags"（工具级标签，排序后），
+/// 工具标签变化 -> hash 变化 -> skip-check 失配 -> 重嵌。
+/// "tags" 恒参与序列化（无标签 = []），hash 值较旧版一次性变化、无害
+/// （历史行下次刷新自愈）。
+pub fn build_toolset_hash_with_tags(
+    tools: &[Tool],
+    tool_tags: &std::collections::HashMap<String, Vec<String>>,
+) -> String {
     let mut normalized: Vec<Value> = tools
         .iter()
         .map(|t| {
+            let mut tags = tool_tags.get(&t.name).cloned().unwrap_or_default();
+            tags.sort(); // 顺序稳定（标签无序存储，必须排序后再进 hash）
             json!({
                 "name": t.name,
                 "inputSchema": t.input_schema,
@@ -64,6 +73,7 @@ pub fn build_toolset_hash(tools: &[Tool]) -> String {
                 } else {
                     Value::Null
                 },
+                "tags": tags, // 恒参与序列化（无标签 = []）
             })
         })
         .collect();
@@ -77,10 +87,17 @@ pub fn build_toolset_hash(tools: &[Tool]) -> String {
     scrypt_hex(&stable_hash_serialize(&Value::Array(normalized)))
 }
 
+/// 旧签名保留为委托（无标签语义），既有调用/测试不动。
+pub fn build_toolset_hash(tools: &[Tool]) -> String {
+    build_toolset_hash_with_tags(tools, &std::collections::HashMap::new())
+}
+
 fn scrypt_hex(input: &str) -> String {
     // N=2048 → log_n = 11. Params tuned down (~2ms) like origin: this runs on
     // every tool-set refresh only.
-    let params = scrypt::Params::new(11, 8, 1, 32).expect("static scrypt params are valid");
+    // 0.12: Params::new 无 output_len 参；低层 scrypt() 按输出切片长度（32B）取长，
+    // 与旧 `Params::new(11, 8, 1, 32)` 逐字节等价。
+    let params = scrypt::Params::new(11, 8, 1).expect("static scrypt params are valid");
     let mut out = [0u8; 32];
     scrypt::scrypt(input.as_bytes(), TOOLSET_HASH_KEY, &params, &mut out)
         .expect("scrypt with valid params cannot fail");
@@ -90,7 +107,7 @@ fn scrypt_hex(input: &str) -> String {
 /// The text embedded for one tool (origin `searchableText` composition):
 /// name + description + schema top-level keys (except type/properties) +
 /// property names.
-pub fn tool_searchable_text(tool: &Tool) -> String {
+pub fn tool_searchable_text(tool: &Tool, tool_tags: &[String]) -> String {
     let mut parts: Vec<String> = vec![tool.name.clone()];
     if let Some(d) = &tool.description {
         if !d.trim().is_empty() {
@@ -109,17 +126,23 @@ pub fn tool_searchable_text(tool: &Tool) -> String {
             }
         }
     }
+    // #1720 L2：工具级标签并入嵌入文本（改标签 → 文本漂移 → 重嵌）
+    parts.extend(tool_tags.iter().cloned());
     parts.join(" ")
 }
 
 /// Server-level searchable text (origin `buildServerSearchableText`).
-pub fn server_searchable_text(server_name: &str, description: Option<&str>) -> String {
-    [Some(server_name.to_string()), description.map(str::to_string)]
-        .into_iter()
-        .flatten()
-        .filter(|s| !s.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
+/// #1720：服务器标签并入 —— 改标签 → server_text 漂移 → skip-check `server_ok`
+/// 失配 → 重嵌。
+pub fn server_searchable_text(server_name: &str, description: Option<&str>, tags: &[String]) -> String {
+    let mut parts: Vec<String> = vec![server_name.to_string()];
+    if let Some(d) = description {
+        if !d.trim().is_empty() {
+            parts.push(d.to_string());
+        }
+    }
+    parts.extend(tags.iter().filter(|t| !t.trim().is_empty()).cloned());
+    parts.join(" ")
 }
 
 /// True when the Smart Routing consumer wants indexing (its own enable flag).
@@ -179,8 +202,81 @@ pub async fn remove_server_embeddings(server_name: &str) -> Result<()> {
     store.delete_server_rows(server_name).await
 }
 
-/// Index one server: skip-check → embed tools + server row → replace rows.
-/// Called from background hooks only (embedding a big tool list takes
+/// 上游 #1753 partial re-embedding：仅重嵌单个工具（标签/描述变更后调用）。
+/// 维度锁死保护照抄上游：表需全量重建（模型维度变更）时丢弃 partial 同步
+/// 并 warn，禁清空共享工具索引。调用方 fire-and-forget（spawn）。
+pub async fn sync_tool_embedding(server_name: &str, tool_name: &str) -> Result<()> {
+    let _g = EMBED_WRITE_LOCK.lock().await;
+    if !smart_enabled().await {
+        return Ok(());
+    }
+    if !crate::mv::is_running() {
+        return Err(anyhow!("mv runtime not running (smart routing enabled but model not loaded)"));
+    }
+    let embed_dim = crate::mv::embed_dim().unwrap_or(0);
+    let store = open_store(embed_dim).await?;
+    if store.needs_full_reindex() {
+        log::warn!(
+            "[smart] [{}] discarding partial tool sync for '{}' on dimension change — next full sync rebuilds the index",
+            server_name,
+            tool_name
+        );
+        return Ok(());
+    }
+    // 该工具当前生效配置（enabled/描述覆盖/隐藏参数 + 标签）。
+    let all = crate::mcp::pool::list_tools_for(server_name).await?;
+    let Some(tool) = all.into_iter().find(|t| t.name == tool_name) else {
+        // 工具已消失：partial 无目标，交由下次全量 save 收敛。
+        return Ok(());
+    };
+    let filtered = crate::services::server_tool_config_service::apply_tool_filters(
+        server_name,
+        vec![tool],
+    )
+    .await?;
+    let Some(tool) = filtered.into_iter().find(|t| t.enabled) else {
+        return Ok(()); // disabled → 不索引
+    };
+    let tags_map = crate::services::server_tool_config_service::tool_tags_for_server(server_name)
+        .await
+        .unwrap_or_default();
+    let tags = tags_map.get(tool_name).cloned().unwrap_or_default();
+    let model = crate::mv::active_model()
+        .await
+        .ok_or_else(|| anyhow!("mv model not loaded"))?;
+    let text = tool_searchable_text(&tool, &tags);
+    let expected_hash = build_toolset_hash_with_tags(
+        std::slice::from_ref(&tool),
+        &tags_map,
+    );
+    let embedding = crate::mv::with_model({
+        let text = text.clone();
+        move |model| model.embed(&text)
+    })
+    .await
+    .map_err(|e| anyhow!("embed tool '{}:{}': {}", server_name, tool_name, e))?;
+    let metadata = json!({
+        "serverName": server_name,
+        "toolName": tool.name,
+        "description": tool.description,
+        "inputSchema": tool.input_schema,
+    });
+    let content_id = format!("{}:{}", server_name, tool.name);
+    let row = SmartRow {
+        content_type: "tool",
+        content_id: &content_id,
+        server_name,
+        tool_name: &tool.name,
+        text_content: &text,
+        model: &model,
+        tool_set_hash: &expected_hash,
+        metadata: &metadata,
+        embedding: &embedding,
+    };
+    store.upsert_rows(std::slice::from_ref(&row)).await
+}
+
+/// Index one server: skip-check → embed tools + server row → replace rows./// Called from background hooks only (embedding a big tool list takes
 /// seconds; never on a request path). `progress` (done, total) fires after
 /// each tool embed — used by reindex_all to stream per-tool progress to the
 /// reload dialog; lifecycle hooks pass None.
@@ -214,8 +310,29 @@ pub async fn save_server_embeddings(
         .filter(|t| t.enabled)
         .collect::<Vec<_>>();
 
-    let expected_hash = build_toolset_hash(&tools);
-    let server_text = server_searchable_text(server_name, description);
+    // #1720 L2：工具级标签一次取全（hash 与嵌入文本共用，禁二次查库）
+    let tags_map = crate::services::server_tool_config_service::tool_tags_for_server(server_name)
+        .await
+        .unwrap_or_default();
+    let expected_hash = build_toolset_hash_with_tags(&tools, &tags_map);
+    // #1720：服务器标签并入索引文本（改标签 → server_text 漂移 → 重嵌）。
+    let server_tags: Vec<String> = match crate::services::server_service::get_by_name(server_name).await {
+        Ok(Some(cfg)) => match crate::models::server::normalize_tags(cfg.tags.as_deref().unwrap_or(&[])) {
+            Ok(Some(v)) => v,
+            Ok(None) => Vec::new(), // 未打标签
+            Err(msg) => {
+                // 单标签 >64 字符：记 warn 按无标签处理，不得让索引失败
+                log::warn!("[smart] server '{server_name}' has invalid tags, indexing without tags: {msg}");
+                Vec::new()
+            }
+        },
+        Ok(None) => Vec::new(), // 虚拟服务器（如 builtin）无 DB 行
+        Err(e) => {
+            log::warn!("[smart] server '{server_name}' config lookup failed, indexing without tags: {e}");
+            Vec::new()
+        }
+    };
+    let server_text = server_searchable_text(server_name, description, &server_tags);
     let model = crate::mv::active_model()
         .await
         .ok_or_else(|| anyhow!("mv model not loaded"))?;
@@ -278,7 +395,10 @@ pub async fn save_server_embeddings(
     );
 
     // ── Phase 1: embed everything under one mv lock hold (sync closure).
-    let texts: Vec<String> = tools.iter().map(tool_searchable_text).collect();
+    let texts: Vec<String> = tools
+        .iter()
+        .map(|t| tool_searchable_text(t, tags_map.get(&t.name).map(Vec::as_slice).unwrap_or(&[])))
+        .collect();
     let texts_for_embed = texts.clone();
     let tool_total = tools.len();
     let embeddings = crate::mv::with_model(move |model| -> Result<Vec<Vec<f32>>> {
@@ -612,4 +732,29 @@ pub async fn purge_stale_model_rows(model: &str) {
 async fn open_store(embed_dim: usize) -> Result<SmartToolStore> {
     let conn = crate::mv::connection_async().await?;
     SmartToolStore::open_with_conn(conn, embed_dim).await
+}
+
+#[cfg(test)]
+mod server_text_tests {
+    use super::*;
+
+    /// #1720：服务器标签并入 searchable text（改标签 → server_text 漂移 → 重嵌）。
+    #[test]
+    fn server_searchable_text_includes_tags() {
+        assert_eq!(server_searchable_text("db", None, &[]), "db");
+        assert_eq!(server_searchable_text("db", Some("Postgres"), &[]), "db Postgres");
+        assert_eq!(
+            server_searchable_text("db", Some("Postgres"), &["sql".to_string(), "etl".to_string()]),
+            "db Postgres sql etl"
+        );
+        // 空白标签被过滤
+        assert_eq!(
+            server_searchable_text("db", None, &["  ".to_string(), "sql".to_string()]),
+            "db sql"
+        );
+        // tags 变化 → 文本漂移（skip-check 失配 → 重嵌）
+        let a = server_searchable_text("db", Some("d"), &["sql".to_string()]);
+        let b = server_searchable_text("db", Some("d"), &["sql".to_string(), "olap".to_string()]);
+        assert_ne!(a, b);
+    }
 }

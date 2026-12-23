@@ -80,7 +80,6 @@ export interface FrontendExtensionI18n {
 export const RESERVED_EXTENSION_PATH_SEGMENTS: ReadonlySet<string> = new Set([
   '',
   'activity',
-  'cloud',
   'decision',
   'groups',
   'login',

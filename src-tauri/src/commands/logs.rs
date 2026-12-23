@@ -6,6 +6,21 @@ use crate::{
     services::log_service,
 };
 
+const DAYS_OLD_DEFAULT: i64 = 30;
+const DAYS_OLD_MIN: i64 = 1;
+const DAYS_OLD_MAX: i64 = 3650;
+
+/// #1734: 显式给定必须 1..=3650，否则拒绝；None 才用默认 30。
+pub(crate) fn validate_days_old(days_old: Option<i64>) -> Result<i64, String> {
+    match days_old {
+        None => Ok(DAYS_OLD_DEFAULT),
+        Some(d) if (DAYS_OLD_MIN..=DAYS_OLD_MAX).contains(&d) => Ok(d),
+        Some(d) => Err(format!(
+            "daysOld must be an integer between {DAYS_OLD_MIN} and {DAYS_OLD_MAX}, got {d}"
+        )),
+    }
+}
+
 /// Activity logs carry tool-call arguments verbatim (API keys/tokens appear
 /// in inputs); reads and clears are admin-gated (skipAuth short-circuits).
 
@@ -15,9 +30,7 @@ pub async fn get_logs(
     query: LogQuery,
 ) -> Result<Vec<LogEntry>, String> {
     crate::commands::config::require_access(&session, "logs.view").await?;
-    log_service::query_logs(&query)
-        .await
-        .map_err(|e| e.to_string())
+    log_service::get_logs_service(&query).await
 }
 
 #[tauri::command]
@@ -267,7 +280,7 @@ pub async fn cleanup_activity_logs(
     days_old: Option<i64>,
 ) -> Result<serde_json::Value, String> {
     crate::commands::config::require_access(&session, "activity.manage").await?;
-    let days = days_old.unwrap_or(30);
+    let days = validate_days_old(days_old)?;
     let (deleted, cutoff_date) = log_service::cleanup_by_days(days)
         .await
         .map_err(|e| e.to_string())?;

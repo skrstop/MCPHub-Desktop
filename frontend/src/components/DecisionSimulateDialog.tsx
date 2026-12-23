@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Select } from '@/components/ui/Select';
 import { X, Loader2, Play, Plus, Trash2 } from 'lucide-react';
 import { decideDecision } from '@/services/decisionService';
 import { decisionTypeLabelKey, formatProbability, formatScore } from '@/utils/decisionFormat';
@@ -114,17 +115,15 @@ export const DecisionSimulateDialog: React.FC<{
             <label className="block text-[12px] font-medium mb-1" style={{ color: 'var(--hub-ink-2)' }}>
               {t('pages.decision.fieldType')}
             </label>
-            <select
-              className="hub-input w-full"
+            <Select
+              className="w-full"
               value={decisionType}
-              onChange={(e) => setDecisionType(e.target.value)}
-            >
-              {['choice', 'score', 'noul'].map((ty) => (
-                <option key={ty} value={ty}>
-                  {t(decisionTypeLabelKey(ty))}
-                </option>
-              ))}
-            </select>
+              onChange={setDecisionType}
+              options={['choice', 'score', 'noul'].map((ty) => ({
+                value: ty,
+                label: t(decisionTypeLabelKey(ty)),
+              }))}
+            />
           </div>
           <div>
             <label className="block text-[12px] font-medium mb-1" style={{ color: 'var(--hub-ink-2)' }}>

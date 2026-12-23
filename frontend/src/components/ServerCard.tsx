@@ -28,6 +28,7 @@ import { Server, ServerCost } from '@/types';
 import { formatTokens } from '@/utils/contextCost';
 import { ServerStatusDot } from '@/components/ui/StatusDot';
 import ToolCard from '@/components/ui/ToolCard';
+import { getAdminToolsDocs, type AdminToolDoc } from '@/services/adminService';
 import PromptCard from '@/components/ui/PromptCard';
 import ResourceCard from '@/components/ui/ResourceCard';
 import DeleteDialog from '@/components/ui/DeleteDialog';
@@ -135,6 +136,7 @@ const transportLabel = (t: any, type?: string) => {
   if (type === 'sse') return t('server.typeSse') || 'sse';
   if (type === 'streamable-http') return t('server.typeStreamableHttp') || 'http';
   if (type === 'openapi') return t('server.typeOpenapi') || 'openapi';
+  if (type === 'graphql') return t('server.typeGraphql') || 'graphql';
   if (type === 'builtin') return t('server.typeBuiltin') || 'builtin';
   return type;
 };
@@ -703,6 +705,17 @@ const ServerCard = ({
   const smartRoutingEnabled = server.name === 'mcphub-desktop'
     && (server.tools ?? []).some((t) => SMART_META_TOOLS.includes(t.name) || CODE_MODE_TOOLS.includes(t.name));
 
+  // T5.3：内置卡 tools tab 的 admin MCP 工具段（文档性展示，不进数据面）。
+  const [adminToolDocs, setAdminToolDocs] = useState<AdminToolDoc[]>([]);
+  useEffect(() => {
+    if (!isBuiltin || server.name !== 'mcphub-desktop') return;
+    let alive = true;
+    void getAdminToolsDocs()
+      .then((docs) => { if (alive) setAdminToolDocs(docs.tools); })
+      .catch(() => { /* 文档性展示：失败静默不报错 */ });
+    return () => { alive = false; };
+  }, [isBuiltin, server.name]);
+
   const copyEndpoint = async (value: string) => {
     const ok = await copyText(value);
     showToast(
@@ -710,7 +723,8 @@ const ServerCard = ({
       ok ? 'success' : 'error',
     );
   };
-  const translateVisibility = (key: string, options?: { defaultValue?: string }) => t(key, options);
+  const translateVisibility = (key: string, options?: { defaultValue?: string }) =>
+    options ? t(key, options) : t(key);
   const visibility = getServerVisibilityDisplay(
     translateVisibility,
     server.visibility ?? server.config?.visibility,
@@ -995,7 +1009,7 @@ const ServerCard = ({
             ) : (
               <span style={{ color: 'var(--hub-ink-3)', fontSize: 12 }}>—</span>
             )}
-            {server.config?.type !== 'openapi' && (
+            {server.config?.type !== 'openapi' && server.config?.type !== 'graphql' && (
               <span className="hub-server-card-protocol" title={t('server.protocolVersion')}>
                 MCP{' '}
                 {enabled && server.status === 'connected' && server.protocolVersion ? (
@@ -1112,7 +1126,7 @@ const ServerCard = ({
                   e.stopPropagation();
                   setShowMenu((v) => !v);
                 }}
-                aria-label="More"
+                aria-label={t('common.moreActions')}
                 aria-busy={isDuplicating}
               >
                 {isDuplicating ? (
@@ -1529,6 +1543,15 @@ const ServerCard = ({
                     onPinToggle={canManageServerActions ? handleToolPinToggle : undefined}
                     cost={cost?.items.find((i) => i.kind === 'tool' && i.name === tool.name)?.cost}
                   />
+                ))}
+                {isBuiltin && server.name === 'mcphub-desktop' && adminToolDocs.map((doc) => (
+                  <div key={doc.name} className="flex flex-wrap items-center gap-2 px-3 py-2">
+                    <span className="hub-mono text-xs">{doc.name}</span>
+                    <span className="hub-tag text-[11px]">{t('settings.adminMcp.title')}</span>
+                    {doc.readOnlyHint && <span className="hub-tag text-[11px]">{t('pages.dashboard.adminToolBadgeReadOnly')}</span>}
+                    {doc.write && <span className="hub-tag text-[11px]">{t('pages.dashboard.adminToolBadgeWrite')}</span>}
+                    {doc.confirm !== 'never' && <span className="hub-tag text-[11px]">{t('pages.dashboard.adminToolBadgeConfirm')}</span>}
+                  </div>
                 ))}
               </div>
             )}

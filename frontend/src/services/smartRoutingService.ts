@@ -121,17 +121,31 @@ export interface SmartSearchResult {
 
 /** Relevance search over the Smart Routing tool index. `scope` is "all",
  *  a group name/id, or a server name. */
+/** #1720 L1：搜索响应 envelope（items + total + 过滤引导字段）。 */
+export interface SmartSearchResponse {
+  items: SmartSearchResult[];
+  total: number;
+  unmatchedTags: string[];
+  unmatchedServers: string[];
+  availableTags: string[];
+}
+
 export const searchSmartRouting = async (
   query: string,
   scope: string,
   limit = 20,
-): Promise<SmartSearchResult[]> => {
-  const response = await apiPost<SmartRoutingApiResponse<SmartSearchResult[]>>(
+  filters?: { tags?: string[]; servers?: string[] },
+): Promise<SmartSearchResponse> => {
+  const body: Record<string, unknown> = { query, scope, limit };
+  if (filters?.tags?.length) body.tags = filters.tags;
+  if (filters?.servers?.length) body.servers = filters.servers;
+  const response = await apiPost<SmartRoutingApiResponse<SmartSearchResponse>>(
     '/smart-routing/search',
-    { query, scope, limit },
+    body,
   );
   if (!response.success) {
     throw new Error(response.error || response.message || 'Smart routing search failed');
   }
-  return Array.isArray(response.data) ? response.data : [];
+  const d = response.data;
+  return d ?? { items: [], total: 0, unmatchedTags: [], unmatchedServers: [], availableTags: [] };
 };

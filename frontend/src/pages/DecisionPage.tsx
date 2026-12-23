@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Eye, Loader2, Play, RefreshCw, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
 import { Switch } from '@/components/ui/ToggleGroup';
+import { Select } from '@/components/ui/Select';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import DecisionSimulateDialog from '@/components/DecisionSimulateDialog';
 import Pagination from '@/components/ui/Pagination';
@@ -398,19 +399,20 @@ const DecisionPage: React.FC = () => {
               </div>
               <div className="flex-[2] flex items-center justify-end gap-2 flex-shrink-0">
                 <label htmlFor="decisionPerPage">{t('common.itemsPerPage')}:</label>
-                <select
+                <Select
                   id="decisionPerPage"
-                  value={pageSize}
-                  onChange={(e) => void loadPage(1, Number(e.target.value))}
+                  value={String(pageSize)}
+                  onChange={(nextValue) => void loadPage(1, Number(nextValue))}
                   disabled={pageLoading}
-                  className="hub-input"
-                  style={{ height: 26, width: 70, padding: '0 6px', fontSize: 12 }}
-                >
-                  <option value={10}>10</option>
-                  <option value={20}>20</option>
-                  <option value={50}>50</option>
-                  <option value={100}>100</option>
-                </select>
+                  size="sm"
+                  style={{ width: 70 }}
+                  options={[
+                    { value: '10', label: '10' },
+                    { value: '20', label: '20' },
+                    { value: '50', label: '50' },
+                    { value: '100', label: '100' },
+                  ]}
+                />
               </div>
             </div>
           )}

@@ -13,6 +13,7 @@ fn decode_server_type(s: &str) -> ServerType {
         "sse" => ServerType::Sse,
         "streamable-http" => ServerType::StreamableHttp,
         "openapi" => ServerType::Openapi,
+        "graphql" => ServerType::Graphql,
         _ => ServerType::Stdio,
     }
 }
@@ -23,6 +24,7 @@ fn encode_server_type(t: &ServerType) -> &'static str {
         ServerType::Sse => "sse",
         ServerType::StreamableHttp => "streamable-http",
         ServerType::Openapi => "openapi",
+        ServerType::Graphql => "graphql",
         // Builtin servers are virtual (never persisted), so this is never
         // written to the DB - but the match must be exhaustive.
         ServerType::Builtin => "builtin",
@@ -31,7 +33,7 @@ fn encode_server_type(t: &ServerType) -> &'static str {
 
 pub async fn list_all_enabled() -> Result<Vec<ServerConfig>> {
     let rows = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, graphql, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, proxy_skills, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template
          FROM servers WHERE enabled = 1",
     )
     .fetch_all(db::pool())
@@ -41,7 +43,7 @@ pub async fn list_all_enabled() -> Result<Vec<ServerConfig>> {
 
 pub async fn list_all() -> Result<Vec<ServerConfig>> {
     let rows = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, graphql, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, proxy_skills, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template
          FROM servers ORDER BY name",
     )
     .fetch_all(db::pool())
@@ -57,7 +59,7 @@ pub async fn search_configs(search_key: &str) -> Result<Vec<ServerConfig>> {
     let key = search_key.trim();
     if key.is_empty() {
         let rows = sqlx::query(
-            "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template \
+            "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, graphql, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, proxy_skills, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template \
              FROM servers ORDER BY name",
         )
         .fetch_all(db::pool())
@@ -79,7 +81,7 @@ pub async fn search_configs(search_key: &str) -> Result<Vec<ServerConfig>> {
             let counts: std::collections::HashMap<String, i64> =
                 weighted.into_iter().collect();
             let all = sqlx::query(
-                "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template \
+                "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, graphql, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, proxy_skills, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template \
                  FROM servers ORDER BY name",
             )
             .fetch_all(db::pool())
@@ -112,7 +114,7 @@ async fn like_search(key: &str) -> Result<Vec<ServerConfig>> {
             .replace('_', "\\_")
     );
     let rows = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template \
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, graphql, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, proxy_skills, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template \
          FROM servers \
          WHERE LOWER(name) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(description, '')) LIKE ? ESCAPE '\\' \
          OR LOWER(COALESCE(tags, '[]')) LIKE ? ESCAPE '\\' \
@@ -128,7 +130,7 @@ async fn like_search(key: &str) -> Result<Vec<ServerConfig>> {
 
 pub async fn get_by_name(name: &str) -> Result<Option<ServerConfig>> {
     let row = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, graphql, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, proxy_skills, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template
          FROM servers WHERE name = ?",
     )
     .bind(name)
@@ -181,6 +183,203 @@ fn validate_combination(cfg: &ServerConfig) -> Result<()> {
     Ok(())
 }
 
+/// #1767: slot prefix must be visible ASCII, max 64 chars, no leading
+/// space. Mirrors frontend serverFormUi regex `^[\x21-\x7e][\x20-\x7e]{0,63}$`.
+/// 改规则必须前后端同步。
+pub(crate) fn is_valid_slot_prefix(p: &str) -> bool {
+    const SLOT_PREFIX_MAX_LEN: usize = 64;
+    let b = p.as_bytes();
+    !b.is_empty()
+        && b.len() <= SLOT_PREFIX_MAX_LEN
+        && (0x21..=0x7e).contains(&b[0])
+        && b[1..].iter().all(|c| (0x20..=0x7e).contains(c))
+}
+
+fn validate_credential_slot_prefixes(cfg: &ServerConfig) -> Result<()> {
+    if let Some(slots) = &cfg.credential_template {
+        for slot in slots {
+            if let Some(p) = &slot.prefix {
+                if !is_valid_slot_prefix(p) {
+                    return Err(anyhow!(
+                        "credential slot '{}' prefix must be visible ASCII text of at most 64 characters and must not start with a space",
+                        slot.name
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 上游 #1896 credentialTemplate URL authority 校验（保存期，validateUrlSlots
+/// 语义）：userinfo 段（最后一个 `@` 之前）整体隔离不参与槽位校验；authority
+/// 拒反斜杠；`{{url.NAME}}` 必须为完整 host 标签或 path 段（独立段），且引用
+/// 的槽必须在 credentialTemplate 中声明、allowed 值匹配 host/path 段格式。
+/// 仅当 url 携带 `{{url.` 引用或声明了 url 槽时启用。
+fn validate_credential_url_template(cfg: &ServerConfig) -> Result<()> {
+    fn is_host_label(value: &str) -> bool {
+        let b = value.as_bytes();
+        !b.is_empty()
+            && b.len() <= 63
+            && b[0].is_ascii_alphanumeric()
+            && b[b.len() - 1].is_ascii_alphanumeric()
+            && b[1..b.len() - 1]
+                .iter()
+                .all(|c| c.is_ascii_alphanumeric() || *c == b'-')
+    }
+
+    fn is_path_segment(value: &str) -> bool {
+        value != "." && value != ".." && !value.is_empty()
+            && value
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'~' | b'-'))
+    }
+
+    fn slot_reference(part: &str) -> Option<&str> {
+        let inner = part.strip_prefix("{{url.")?.strip_suffix("}}")?;
+        let mut chars = inner.chars();
+        match chars.next() {
+            Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
+            _ => return None,
+        }
+        if chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            Some(inner)
+        } else {
+            None
+        }
+    }
+
+    let url = cfg.url.as_deref().unwrap_or("");
+    let slots = cfg.credential_template.as_deref().unwrap_or(&[]);
+    let has_url_slot = slots.iter().any(|s| s.target == "url");
+    if !has_url_slot && !url.contains("{{url.") {
+        return Ok(());
+    }
+
+    fn invalid() -> anyhow::Error {
+        anyhow!("URL credential template: slots must fill one host label or path segment of an http(s) URL")
+    }
+    let Some(rest) = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+    else {
+        return Err(invalid());
+    };
+    let (authority, tail) = match rest.find(['/', '?', '#']) {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, ""),
+    };
+    if authority.contains('\\') {
+        return Err(anyhow!(
+            "URL credential template: slots cannot appear in userinfo or after a backslash"
+        ));
+    }
+
+    fn check_component(
+        slots: &[crate::models::server::CredentialSlot],
+        part: &str,
+        host: bool,
+        referenced: &mut Vec<String>,
+    ) -> Result<String> {
+        let Some(name) = slot_reference(part) else {
+            return Ok(part.to_string());
+        };
+        let slot = slots
+            .iter()
+            .find(|s| s.target == "url" && s.name == name)
+            .ok_or_else(|| invalid())?;
+        let allowed = slot.allowed.as_deref().unwrap_or(&[]);
+        let ok = !allowed.is_empty()
+            && allowed
+                .iter()
+                .all(|v| if host { is_host_label(v) } else { is_path_segment(v) });
+        if !ok {
+            return Err(anyhow!(
+                "URL credential template: slot '{}' values must fill one host label or path segment",
+                name
+            ));
+        }
+        referenced.push(name.to_string());
+        Ok("slot".to_string())
+    }
+
+    // userinfo（最后一个 `@` 之前）整体隔离：不拆分、不校验、原样保留。
+    let (userinfo, host_port) = match authority.rfind('@') {
+        Some(i) => (&authority[..=i], &authority[i + 1..]),
+        None => ("", authority),
+    };
+    let (host, port) = match host_port.rfind(':') {
+        Some(i) if host_port[i + 1..].bytes().all(|c| c.is_ascii_digit()) && i + 1 < host_port.len() => {
+            (&host_port[..i], Some(&host_port[i..]))
+        }
+        _ => (host_port, None),
+    };
+
+    let mut referenced: Vec<String> = Vec::new();
+    // host 按 `.` 分段，但 `{{...}}` 内部的 `.` 不分段。
+    let mut host_parts: Vec<&str> = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (i, c) in host.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            '.' if depth == 0 => {
+                host_parts.push(&host[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    host_parts.push(&host[start..]);
+    let mut host_out: Vec<String> = Vec::with_capacity(host_parts.len());
+    for part in host_parts {
+        host_out.push(check_component(slots, part, true, &mut referenced)?);
+    }
+
+    let mut path_out: Vec<String> = Vec::new();
+    let (path, query_fragment) = match tail.find(['?', '#']) {
+        Some(i) => (&tail[..i], &tail[i..]),
+        None => (tail, ""),
+    };
+    if path.starts_with('/') {
+        for part in path.split('/').skip(1) {
+            path_out.push(check_component(slots, part, false, &mut referenced)?);
+        }
+    }
+
+    let replaced_path = if path.starts_with('/') {
+        format!("/{}", path_out.join("/"))
+    } else {
+        String::new()
+    };
+
+    let replaced = format!(
+        "{}{}{}{}{}{}",
+        &url[..url.len() - rest.len()],
+        userinfo,
+        host_out.join("."),
+        port.unwrap_or(""),
+        replaced_path,
+        query_fragment
+    );
+    if replaced.contains("{{url.") {
+        return Err(anyhow!(
+            "URL credential template: slots cannot appear in userinfo or outside host/path segments"
+        ));
+    }
+    if slots
+        .iter()
+        .any(|s| s.target == "url" && !referenced.iter().any(|r| r == &s.name))
+    {
+        return Err(anyhow!(
+            "URL credential template: every url slot must be referenced as a complete host label or path segment"
+        ));
+    }
+    url::Url::parse(&replaced).map_err(|_| invalid())?;
+    Ok(())
+}
+
 /// Upstream protocol negotiation mode (origin #1382 `resolveUpstreamProtocolMode`):
 /// `auto` probes `server/discover` (2026 modern) before legacy initialize and is
 /// only valid for streamable-http; `legacy` skips the modern probe. Returns the
@@ -203,6 +402,14 @@ pub(crate) fn resolve_protocol_mode(cfg: &ServerConfig) -> Result<&'static str> 
 
 fn validate_protocol_negotiation(cfg: &ServerConfig) -> Result<()> {
     resolve_protocol_mode(cfg).map(|_| ())
+}
+
+/// 上游 #1787 serverConfigPersistence 语义：仅 streamable-http 携带
+/// proxySkills boolean，其他 type 丢弃（归一化为 None）。
+fn normalize_proxy_skills(cfg: &mut ServerConfig) {
+    if cfg.server_type != crate::models::server::ServerType::StreamableHttp {
+        cfg.proxy_skills = None;
+    }
 }
 
 /// servers 的 FTS 可搜索文本（P3：多字段单空格拼接）：name + description
@@ -246,6 +453,41 @@ fn validate_metadata_links(cfg: &ServerConfig) -> Result<()> {
     )
     .map_err(anyhow::Error::msg)?;
     Ok(())
+}
+
+
+/// 上游 #1663 `serverConfigPersistence.ts` graphql 归一化（桌面端口）：
+/// - graphql 分支：trim 各字符串、operations 丢空条目（document|path 皆空→
+///   丢弃；恰好其一由 graphql 读取侧报错，normalize 只裁空）、保留
+///   url/headers/graphql、清 command/args/env/oauth/keep-alive/openapi、
+///   顶层 passthrough_headers 置 None（graphql 用 graphql.passthroughHeaders）；
+/// - 其他 type：graphql = None。
+pub(crate) fn normalize_graphql(cfg: &mut ServerConfig) {
+    if cfg.server_type == ServerType::Graphql {
+        if let Some(g) = &mut cfg.graphql {
+            g.schema = g.schema.as_ref().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            g.schema_path = g.schema_path.as_ref().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            g.root = g.root.as_ref().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+            if let Some(ops) = &mut g.operations {
+                ops.retain_mut(|op| {
+                    op.document = op.document.as_ref().map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
+                    op.path = op.path.as_ref().map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+                    op.description = op.description.as_ref().map(|d| d.trim().to_string()).filter(|d| !d.is_empty());
+                    op.document.is_some() || op.path.is_some()
+                });
+            }
+        }
+        cfg.command = None;
+        cfg.args = None;
+        cfg.env = None;
+        cfg.oauth = None;
+        cfg.enable_keep_alive = None;
+        cfg.keep_alive_interval = None;
+        cfg.openapi = None;
+        cfg.passthrough_headers = None;
+    } else {
+        cfg.graphql = None;
+    }
 }
 
 /// 上游 #1628：stdio 形配置判定（显式 stdio 类型、command/args、或无远程目标）。
@@ -299,7 +541,10 @@ pub async fn stdio_runtime_eligible(cfg: &ServerConfig) -> Result<()> {
     }
 }
 
-pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {    // The name "RAG" is reserved for the builtin RAG server (see
+pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {
+    let mut cfg = cfg.clone();
+    normalize_graphql(&mut cfg);
+    // The name "RAG" is reserved for the builtin RAG server (see
     // rag::service::BUILTIN_SERVER_NAME). Reject custom servers using it so a
     // group referencing "RAG" always means the builtin, never a custom server.
     if cfg.name.eq_ignore_ascii_case(crate::rag::service::BUILTIN_SERVER_NAME) {
@@ -320,15 +565,19 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {    // The name
             ));
         }
     }
-    validate_combination(cfg)?;
-    validate_protocol_negotiation(cfg)?;
-    validate_metadata_links(cfg)?;
+    validate_combination(&cfg)?;
+    validate_credential_slot_prefixes(&cfg)?;
+    validate_credential_url_template(&cfg)?;
+    validate_protocol_negotiation(&cfg)?;
+    normalize_proxy_skills(&mut cfg);
+    validate_metadata_links(&cfg)?;
     let id = Uuid::new_v4().to_string();
     let args = cfg.args.as_ref().map(serde_json::to_string).transpose()?;
     let env = cfg.env.as_ref().map(serde_json::to_string).transpose()?;
     let headers = cfg.headers.as_ref().map(serde_json::to_string).transpose()?;
     let options = cfg.options.as_ref().map(serde_json::to_string).transpose()?;
     let openapi = cfg.openapi.as_ref().map(serde_json::to_string).transpose()?;
+    let graphql = cfg.graphql.as_ref().map(serde_json::to_string).transpose()?;
     let proxy = cfg.proxy.as_ref().map(serde_json::to_string).transpose()?;
     let enable_keep_alive = cfg.enable_keep_alive.map(|b| b as i64);
     let keep_alive_interval = cfg.keep_alive_interval.map(|v| v as i64);
@@ -342,7 +591,7 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {    // The name
         .as_ref()
         .map(serde_json::to_string)
         .transpose()?;
-    let tags = tags_normalized_json(cfg)?;
+    let tags = tags_normalized_json(&cfg)?;
     let tags_json = tags.as_ref().map(|t| serde_json::to_string(t)).transpose()?;
     let server_type = encode_server_type(&cfg.server_type);
     let enabled = cfg.enabled as i64;
@@ -360,8 +609,8 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {    // The name
 
     let mut tx = db::pool().begin().await?;
     sqlx::query(
-        "INSERT INTO servers (id, name, server_type, description, command, args, env, url, headers, options, openapi, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO servers (id, name, server_type, description, command, args, env, url, headers, options, openapi, graphql, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, proxy_skills, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&cfg.name)
@@ -374,6 +623,7 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {    // The name
     .bind(&headers)
     .bind(&options)
     .bind(&openapi)
+    .bind(&graphql)
     .bind(per_session_client)
     .bind(start_on_demand)
     .bind(idle_timeout_ms)
@@ -381,6 +631,7 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {    // The name
     .bind(enable_keep_alive)
     .bind(keep_alive_interval)
     .bind(&cfg.protocol_negotiation)
+    .bind(cfg.proxy_skills.map(|b| b as i64))
     .bind(&passthrough_headers)
     .bind(&oauth)
     .bind(&tags_json)
@@ -425,6 +676,8 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {    // The name
 }
 
 pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
+    let mut cfg = cfg.clone();
+    normalize_graphql(&mut cfg);
     // Reject renaming TO the reserved builtin name (renaming FROM it is moot -
     // the builtin has no DB row to update).
     if cfg.name.eq_ignore_ascii_case(crate::rag::service::BUILTIN_SERVER_NAME) {
@@ -443,14 +696,18 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
             ));
         }
     }
-    validate_combination(cfg)?;
-    validate_protocol_negotiation(cfg)?;
-    validate_metadata_links(cfg)?;
+    validate_combination(&cfg)?;
+    validate_credential_slot_prefixes(&cfg)?;
+    validate_credential_url_template(&cfg)?;
+    validate_protocol_negotiation(&cfg)?;
+    normalize_proxy_skills(&mut cfg);
+    validate_metadata_links(&cfg)?;
     let args = cfg.args.as_ref().map(serde_json::to_string).transpose()?;
     let env = cfg.env.as_ref().map(serde_json::to_string).transpose()?;
     let headers = cfg.headers.as_ref().map(serde_json::to_string).transpose()?;
     let options = cfg.options.as_ref().map(serde_json::to_string).transpose()?;
     let openapi = cfg.openapi.as_ref().map(serde_json::to_string).transpose()?;
+    let graphql = cfg.graphql.as_ref().map(serde_json::to_string).transpose()?;
     let proxy = cfg.proxy.as_ref().map(serde_json::to_string).transpose()?;
     let enable_keep_alive = cfg.enable_keep_alive.map(|b| b as i64);
     let keep_alive_interval = cfg.keep_alive_interval.map(|v| v as i64);
@@ -464,7 +721,7 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
         .as_ref()
         .map(serde_json::to_string)
         .transpose()?;
-    let tags = tags_normalized_json(cfg)?;
+    let tags = tags_normalized_json(&cfg)?;
     let tags_json = tags.as_ref().map(|t| serde_json::to_string(t)).transpose()?;
     let server_type = encode_server_type(&cfg.server_type);
     let enabled = cfg.enabled as i64;
@@ -480,7 +737,7 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
     let mut tx = db::pool().begin().await?;
     let result = sqlx::query(
         "UPDATE servers SET name=?, server_type=?, description=?, command=?, args=?, env=?, url=?,
-         headers=?, options=?, openapi=?, per_session_client=?, start_on_demand=?, idle_timeout_ms=?, proxy=?, enable_keep_alive=?, keep_alive_interval=?, protocol_negotiation=?, passthrough_headers=?, oauth=?, tags=?, repositoryUrl=?, documentationUrl=?, enabled=?, owner=?, visibility=?, shared_with_users=?, shared_with_user_groups=?, requires_stdio_owner_grant=?, visible_values=?, credential_template=?, updated_at=datetime('now') WHERE name=?",
+         headers=?, options=?, openapi=?, graphql=?, per_session_client=?, start_on_demand=?, idle_timeout_ms=?, proxy=?, enable_keep_alive=?, keep_alive_interval=?, protocol_negotiation=?, proxy_skills=?, passthrough_headers=?, oauth=?, tags=?, repositoryUrl=?, documentationUrl=?, enabled=?, owner=?, visibility=?, shared_with_users=?, shared_with_user_groups=?, requires_stdio_owner_grant=?, visible_values=?, credential_template=?, updated_at=datetime('now') WHERE name=?",
     )
     .bind(&cfg.name)
     .bind(server_type)
@@ -492,6 +749,7 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
     .bind(&headers)
     .bind(&options)
     .bind(&openapi)
+    .bind(&graphql)
     .bind(per_session_client)
     .bind(start_on_demand)
     .bind(idle_timeout_ms)
@@ -499,6 +757,7 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
     .bind(enable_keep_alive)
     .bind(keep_alive_interval)
     .bind(&cfg.protocol_negotiation)
+    .bind(cfg.proxy_skills.map(|b| b as i64))
     .bind(&passthrough_headers)
     .bind(&oauth)
     .bind(&tags_json)
@@ -922,6 +1181,7 @@ fn map_row(r: sqlx::sqlite::SqliteRow) -> Result<ServerConfig> {
     let headers: Option<HashMap<String, String>> = lenient_json_col(&r, "headers");
     let options: Option<ServerOptions> = lenient_json_col(&r, "options");
     let openapi: Option<OpenApiConfig> = lenient_json_col(&r, "openapi");
+    let graphql: Option<crate::models::server::GraphqlConfig> = lenient_json_col(&r, "graphql");
     let proxy: Option<ProxychainsConfig> = lenient_json_col(&r, "proxy");
     let enable_keep_alive = r
         .try_get::<Option<i64>, _>("enable_keep_alive")?
@@ -930,6 +1190,7 @@ fn map_row(r: sqlx::sqlite::SqliteRow) -> Result<ServerConfig> {
         .try_get::<Option<i64>, _>("keep_alive_interval")?
         .map(|v| v as u64);
     let protocol_negotiation = r.try_get::<Option<String>, _>("protocol_negotiation")?;
+    let proxy_skills = r.try_get::<Option<i64>, _>("proxy_skills")?.map(|v| v != 0);
     let passthrough_headers: Option<Vec<String>> = lenient_json_col(&r, "passthrough_headers");
     let oauth: Option<crate::models::server::ServerOauthConfig> = lenient_json_col(&r, "oauth");
     // Defensive read (origin readStoredServerTags parity): one row of bad
@@ -976,10 +1237,12 @@ fn map_row(r: sqlx::sqlite::SqliteRow) -> Result<ServerConfig> {
         headers,
         options,
         openapi,
+        graphql,
         proxy,
         enable_keep_alive,
         keep_alive_interval,
         protocol_negotiation,
+        proxy_skills,
         passthrough_headers,
         oauth,
         tags,
@@ -1027,6 +1290,8 @@ mod protocol_negotiation_tests {
 
     fn cfg(server_type: ServerType, mode: Option<&str>) -> ServerConfig {
         ServerConfig {
+            graphql: None,
+            proxy_skills: None,
             id: String::new(),
             name: "t".into(),
             server_type,
@@ -1098,6 +1363,76 @@ mod protocol_negotiation_tests {
     fn invalid_values_rejected() {
         assert!(resolve_protocol_mode(&cfg(ServerType::StreamableHttp, Some("modern"))).is_err());
         assert!(resolve_protocol_mode(&cfg(ServerType::Stdio, Some(""))).is_err());
+    }
+
+    /// 上游 #1896：URL 槽位模板保存期校验（userinfo 隔离 + 反斜杠拒 +
+    /// 独立段要求），照上游 credentialTemplate.test.ts 5 条 it.each 向量。
+    mod credential_url_template_tests {
+        use super::*;
+
+        fn url_cfg(url: &str) -> ServerConfig {
+            let mut c = cfg(ServerType::StreamableHttp, None);
+            c.url = Some(url.to_string());
+            c.credential_template = Some(vec![crate::models::server::CredentialSlot {
+                target: "url".into(),
+                name: "region".into(),
+                label: None,
+                prefix: None,
+                allowed: Some(vec!["us".into()]),
+            }]);
+            c
+        }
+
+        #[test]
+        fn smuggled_vectors_are_rejected() {
+            for url in [
+                "https://{{url.region}}.user@example.com/mcp",
+                "https://user.{{url.region}}.pass@example.com/mcp",
+                "https://a.{{url.region}}@example.com/mcp",
+                "https://evil.com\\a.{{url.region}}.b/mcp",
+                "https://{{url.region}}.example.com\\path/mcp",
+            ] {
+                assert!(
+                    validate_credential_url_template(&url_cfg(url)).is_err(),
+                    "must reject: {url}"
+                );
+            }
+        }
+
+        #[test]
+        fn legitimate_templates_pass() {
+            for url in [
+                "https://{{url.region}}.example.com/mcp",
+                "https://example.com/{{url.region}}/mcp",
+            ] {
+                assert!(
+                    validate_credential_url_template(&url_cfg(url)).is_ok(),
+                    "must accept: {url}"
+                );
+            }
+        }
+
+        #[test]
+        fn undeclared_or_unreferenced_slots_are_rejected() {
+            // 引用了未声明的槽名。
+            assert!(validate_credential_url_template(&url_cfg("https://{{url.other}}.example.com/mcp")).is_err());
+            // 声明了槽但 url 未引用。
+            assert!(validate_credential_url_template(&url_cfg("https://example.com/mcp")).is_err());
+            // 槽不是独立段（部分替换）。
+            assert!(validate_credential_url_template(&url_cfg("https://prefix-{{url.region}}.example.com/mcp")).is_err());
+            // allowed 值不符合 host 标签格式。
+            let mut c = url_cfg("https://{{url.region}}.example.com/mcp");
+            c.credential_template.as_mut().unwrap()[0]
+                .allowed = Some(vec!["bad label".into()]);
+            assert!(validate_credential_url_template(&c).is_err());
+        }
+
+        #[test]
+        fn no_url_slots_skips_validation() {
+            let mut c = url_cfg("https://example.com/mcp");
+            c.credential_template = None;
+            assert!(validate_credential_url_template(&c).is_ok());
+        }
     }
 
     /// #1413: server rename rewrites the old name in BOTH allowed_servers
@@ -1232,6 +1567,27 @@ mod credential_template_tests {
     use super::*;
     use crate::models::server::CredentialSlot;
 
+    #[test]
+    fn slot_prefix_validation_table() {
+        // 表驱动：加规则 = 表加一行。64/65 两条用 String::repeat 现场构造
+        //（const 上下文不能调 String::repeat，故用 let 数组而非 const）。
+        let long_ok = "x".repeat(64);
+        let long_bad = "x".repeat(65);
+        let cases: [(&str, bool); 8] = [
+            ("Bearer ", true),
+            ("Bearer", true),      // 无尾空格亦合法（与首例对照）
+            ("", false),            // 空串拒
+            (" Bearer", false),     // 前导空格拒
+            ("a\u{7f}", false),     // DEL(0x7f) 拒
+            ("a\u{80}", false),     // 0x80 拒
+            (long_ok.as_str(), true),   // 64 过
+            (long_bad.as_str(), false), // 65 拒
+        ];
+        for (input, expected) in cases {
+            assert_eq!(is_valid_slot_prefix(input), expected, "prefix {input:?}");
+        }
+    }
+
     /// 槽位声明端到端：create 带 template → get_by_name 回读 → update 改写 →
     /// 再回读。用户报告"配置后再打开就没了"——此测试验证持久化链路。
     #[tokio::test]
@@ -1239,6 +1595,8 @@ mod credential_template_tests {
         crate::db::ensure_test_pool().await;
         let name = format!("sv_tpl_{}", uuid::Uuid::new_v4().simple());
         let mut cfg = ServerConfig {
+            graphql: None,
+            proxy_skills: None,
             id: String::new(),
             name: name.clone(),
             server_type: ServerType::Stdio,
@@ -1352,5 +1710,516 @@ mod stdio_gate_tests {
             .execute(db::pool())
             .await
             .unwrap();
+    }
+}
+
+// ---- T5.2：连接相关性判定（自 commands/servers.rs 上移，命令与 admin 工具共用）----
+
+pub(crate) fn has_connection_relevant_change(prev: &ServerConfig, next: &ServerConfig) -> bool {
+    to_connection_relevant(prev) != to_connection_relevant(next)
+}
+
+/// Extract + normalize the connection-relevant subset of a `ServerConfig` as a
+/// JSON value for deep comparison. Omits all access/metadata fields.
+pub(crate) fn to_connection_relevant(cfg: &ServerConfig) -> serde_json::Value {
+    // Serialize the whole config, then drop the non-connection keys. Cheaper and
+    // less error-prone than hand-listing every field (stays in sync with model
+    // changes), at the cost of serializing a few extra fields that we then strip.
+    let mut v = match serde_json::to_value(cfg) {
+        Ok(v) => v,
+        Err(e) => {
+            // Serialization failure is impossible for ServerConfig in practice,
+            // but failing closed (force reconnect) is safer than failing open
+            // (Null == Null would silently swallow the change).
+            log::warn!("[update_server] failed to serialize config for comparison: {}", e);
+            return serde_json::Value::String("__serialization_failed__".to_string());
+        }
+    };
+    let obj = match v.as_object_mut() {
+        Some(o) => o,
+        None => return v,
+    };
+    for key in [
+        "id",
+        "name",
+        "description",
+        // Tags (origin #1507) are purely organizational: editing them must NOT
+        // force a reconnect (matches origin's comparable() which strips tags).
+        "tags",
+        // visibility/owner/sharedWithUsers are access metadata (desktop keeps
+        // them off the Rust model anyway); a change must NOT force a reconnect.
+    ] {
+        obj.remove(key);
+    }
+    // NOTE: `enabled` is intentionally KEPT in the comparison: toggling enabled
+    // via update_server must connect/disconnect the runtime, same as before.
+    // Treat the default request timeout (60000, the dashboard form default) as
+    // equivalent to "not set": an explicit 60000 stored via API/file import and
+    // an absent timeout resolve to the same effective connect timeout.
+    // Normalize boolean flags: the DB stores NOT NULL DEFAULT 0, so map_row
+    // always emits `Some(false)` → serde `"perSessionClient": false`, while
+    // the frontend payload omits the key entirely when false → `None` →
+    // serde `null` → stripped by strip_empty. Without this normalization the
+    // `false != absent` mismatch made has_connection_relevant_change return
+    // true for EVERY server created via the UI (description-only edits
+    // forced reconnects, defeating #1055). Same shape as the timeout rule:
+    // `false` and "not set" are semantically identical (changing to `true`
+    // still compares unequal and triggers a reconnect).
+    for flag in ["perSessionClient", "startOnDemand"] {
+        if obj.get(flag).and_then(|f| f.as_bool()) == Some(false) {
+            obj.remove(flag);
+        }
+    }
+    if let Some(options) = obj.get_mut("options").and_then(|o| o.as_object_mut()) {
+        // Accept both numeric 60000 and string "60000" (JSON file import / API
+        // writes may store it as a string) — either form is equivalent to
+        // "not set" for comparison purposes.
+        let timeout_eq_default = match options.get("timeout") {
+            Some(serde_json::Value::Number(n)) => n.as_u64() == Some(60_000),
+            Some(serde_json::Value::String(s)) => s.trim().parse::<u64>() == Ok(60_000),
+            _ => false,
+        };
+        if timeout_eq_default {
+            options.remove("timeout");
+            if options.is_empty() {
+                obj.remove("options");
+            }
+        }
+    }
+    // Drop nulls AND empty containers so "unset/None" and "empty map/vec" compare
+    // equal. Without this, a stdio server stored with `env IS NULL` (DB NULL →
+    // Rust `None` → serde `null` → dropped) would mismatch the incoming edit's
+    // `env = {}` (frontend always sends a map, even when empty → Rust `Some({})`
+    // → serde `{}` → kept), causing a spurious reconnect on a description-only
+    // edit. Mirrors upstream #1055's `normalizeServerConfigForPersistence`, which
+    // normalizes empty records/arrays/options to `undefined` before comparison.
+    strip_empty(&mut v);
+    v
+}
+
+/// Recursively drop `null` values and empty objects/arrays, bottom-up. After
+/// stripping a child's own children, an emptied container is itself dropped by
+/// its parent, so an `{a: null}` collapses all the way to "absent".
+pub(crate) fn strip_empty(v: &mut serde_json::Value) {
+    match v {
+        serde_json::Value::Object(map) => {
+            map.values_mut().for_each(strip_empty);
+            map.retain(|_, child| !is_empty_or_null(child));
+        }
+        serde_json::Value::Array(items) => {
+            // Recurse so nested emptiness inside array elements (e.g. an array of
+            // objects each reduced to `{}`) collapses too. The array itself is
+            // kept here; its parent drops it if it ends up empty.
+            items.iter_mut().for_each(strip_empty);
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn is_empty_or_null(v: &serde_json::Value) -> bool {
+    v.is_null()
+        || matches!(v, serde_json::Value::Object(m) if m.is_empty())
+        || matches!(v, serde_json::Value::Array(a) if a.is_empty())
+}
+
+
+// ---- T5.2 共享服务层（Tauri 命令与 admin MCP 工具同源；命令壳只留权限门+转发）----
+
+use crate::models::server::{ServerInfo, ServerStatus};
+use crate::services::data_scope::DataPrincipal;
+
+fn egress(info: ServerInfo) -> ServerInfo {
+    let (cfg, hidden) =
+        crate::services::server_value_visibility::present_server_values(&info.config);
+    ServerInfo { config: cfg, hidden_values: hidden, ..info }
+}
+
+async fn ensure_can_edit_server(principal: &DataPrincipal, name: &str) -> Result<(), String> {
+    match get_by_name(name).await.map_err(|e| e.to_string())? {
+        Some(cfg) => {
+            if !crate::services::data_scope::can_edit_server(principal, &cfg) {
+                return Err(crate::services::data_scope::edit_denial_message(
+                    crate::services::data_scope::server_visible(principal, &cfg),
+                    &format!("server '{name}' not found"),
+                ));
+            }
+            Ok(())
+        }
+        // fail-closed：服务器不存在直接报错，不留 TOCTOU 放行窗口。
+        None => Err(format!("server '{name}' not found")),
+    }
+}
+
+/// stdio/特权配置门控（上游 #1628；命令与 admin 工具共用）。
+async fn apply_stdio_gating(config: &mut ServerConfig, principal: &DataPrincipal) -> Result<(), String> {
+    if principal.is_admin {
+        if crate::services::server_service::is_stdio_shaped(config) {
+            config.requires_stdio_owner_grant = Some(false);
+        }
+        return Ok(());
+    }
+    if has_admin_only_options(config) {
+        return Err("Only admins can manage servers with caller header forwarding or HTTP OAuth token exceptions".to_string());
+    }
+    if is_stdio_shaped(config) {
+        let granted = crate::services::user_service::allow_stdio_install_of(&principal.username)
+            .await
+            .unwrap_or(false);
+        if !granted {
+            return Err("Only admins can create or modify stdio-based servers (ask an administrator for stdio install permission)".to_string());
+        }
+        config.requires_stdio_owner_grant = Some(true);
+    }
+    Ok(())
+}
+
+pub async fn add_server_service(
+    mut config: ServerConfig,
+    principal: &DataPrincipal,
+) -> Result<ServerInfo, String> {
+    // 归属注入：owner=创建者（admin/免登录创建的归 admin）。
+    if principal.is_admin {
+        if config.owner.is_none() {
+            config.owner = Some(principal.username.clone());
+        }
+    } else {
+        config.owner = Some(principal.username.clone());
+    }
+    apply_stdio_gating(&mut config, principal).await?;
+    let saved = create(&config).await.map_err(|e| e.to_string())?;
+    if saved.enabled {
+        // Connect in background so the API returns immediately
+        let saved_clone = saved.clone();
+        tauri::async_runtime::spawn(async move {
+            crate::mcp::pool::connect_server(&saved_clone).await;
+        });
+    }
+    let status = ServerStatus {
+        name: saved.name.clone(),
+        connected: false,
+        starting: saved.enabled,
+        start_on_demand: saved.start_on_demand.unwrap_or(false),
+        tool_count: 0,
+        error: None,
+        last_connected: None,
+        server_version: None,
+        protocol_version: None,
+    };
+    let recovery_info = crate::mcp::recovery::get(&status.name).await;
+    Ok(egress(ServerInfo { config: saved, status, tools: vec![], prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None }))
+}
+
+pub async fn update_server_service(
+    name: &str,
+    config: ServerConfig,
+    new_name: Option<&str>,
+    principal: &DataPrincipal,
+) -> Result<ServerInfo, String> {
+    // 写路径串行锁：读-改-写整体持锁（rename 锁 old+new 两个名字）。
+    let new_name = new_name.filter(|n| !n.is_empty());
+    let lock_names: Vec<&str> = match new_name {
+        Some(n) => vec![name, n],
+        None => vec![name],
+    };
+    let name = name.to_string();
+    let principal = principal.clone();
+    super::admin_mcp::lock::with_server_config_lock(&lock_names, || async move {
+        update_server_locked(&name, config, new_name, &principal).await
+    })
+    .await
+}
+
+async fn update_server_locked(
+    name: &str,
+    mut config: ServerConfig,
+    new_name: Option<&str>,
+    principal: &DataPrincipal,
+) -> Result<ServerInfo, String> {
+    let existing = get_by_name(name).await.map_err(|e| e.to_string())?;
+
+    // 归属守卫：仅 owner 或 admin 可改；普通用户不能改归属。
+    if let Some(prev) = &existing {
+        if !crate::services::data_scope::can_edit_server(principal, prev) {
+            return Err(crate::services::data_scope::edit_denial_message(
+                crate::services::data_scope::server_visible(principal, prev),
+                &format!("server '{name}' not found"),
+            ));
+        }
+        if !principal.is_admin {
+            config.owner = prev.owner.clone();
+        }
+    }
+    if let Some(new_name) = new_name {
+        config.name = new_name.to_string();
+    }
+
+    // 上游 #1646：值可见性合并——调用方对已保存且不可见的值不回传明文，改传
+    // retain/remove/expected/echoed 键列表；这里与存量配置合并出完整明文。
+    if let Some(prev) = &existing {
+        crate::services::server_value_visibility::apply_server_value_updates(&mut config, prev)?;
+    }
+
+    // 上游 #1628：特权配置门控。
+    apply_stdio_gating(&mut config, principal).await?;
+
+    // A rename changes the pool key, so it ALWAYS needs a reconnect even if
+    // no connection-relevant field changed (upstream #1055).
+    let is_renaming = existing.as_ref().map(|e| e.name != config.name).unwrap_or(false);
+    let connection_relevant_changed = match &existing {
+        Some(prev) => has_connection_relevant_change(prev, &config),
+        None => true,
+    };
+    let needs_reconnect = connection_relevant_changed || is_renaming;
+
+    // Persist first - this must not be blocked by the connect attempt.
+    let saved = update(name, &config).await.map_err(|e| e.to_string())?;
+
+    // GHSA-697w parity (origin serverController.updateServerConfig): a
+    // destination change (url / openapi.url / type / credentialTemplate) on a
+    // server that declares credential slots must not let old personal
+    // bindings inject into the NEW destination — drop them. Desktop deletes
+    // AFTER a successful persist (SQLite transactional store; a failed write
+    // leaves bindings intact, strictly safer than upstream's delete-first +
+    // file-mode suspend/restore). a0ec9a72 parity: upstream OAuth tokens are
+    // destination-bound too — a changed destination invalidates them in the
+    // same sweep (refresh grants must never cross destinations).
+    let invalidate_bindings = match &existing {
+        Some(prev) => {
+            !is_renaming
+                && prev.credential_template.as_ref().is_some_and(|t| !t.is_empty())
+                && (prev.url != config.url
+                    || prev.openapi.as_ref().and_then(|o| o.url.as_deref())
+                        != config.openapi.as_ref().and_then(|o| o.url.as_deref())
+                    || prev.server_type != config.server_type
+                    || serde_json::to_value(prev.credential_template.as_ref())
+                        .ok()
+                        != serde_json::to_value(config.credential_template.as_ref()).ok())
+        }
+        None => false,
+    };
+    if invalidate_bindings {
+        let n = sqlx::query("DELETE FROM credential_bindings WHERE server_name = ?")
+            .bind(&name)
+            .execute(db::pool())
+            .await
+            .map(|r| r.rows_affected())
+            .unwrap_or(0);
+        if n > 0 {
+            log::info!(
+                "[update_server] destination changed for '{name}' — invalidated {n} personal credential binding(s)"
+            );
+        }
+        sqlx::query("DELETE FROM oauth_upstream_tokens WHERE server_name = ?")
+            .bind(&name)
+            .execute(db::pool())
+            .await
+            .ok();
+    }
+
+    // Smart Routing index (Phase 3): rename orphans old rows; updates change
+    // searchable text. Background best-effort.
+    if is_renaming {
+        let old = name.to_string();
+        tauri::async_runtime::spawn(async move {
+            if let Err(e) = crate::smart_routing::index::remove_server_embeddings(&old).await {
+                log::warn!("[smart] remove embeddings for renamed server '{}': {}", old, e);
+            }
+        });
+    }
+    {
+        let saved_for_index = saved.clone();
+        let reconnecting = needs_reconnect;
+        tauri::async_runtime::spawn(async move {
+            let n = saved_for_index.name.clone();
+            let desc = saved_for_index.description.clone();
+            if !saved_for_index.enabled || reconnecting {
+                let _ = crate::smart_routing::index::remove_server_embeddings(&n).await;
+                return;
+            }
+            if let Some((_, tools)) = crate::mcp::pool::get_entry_info(&n).await {
+                if tools.is_empty() {
+                    let _ = crate::smart_routing::index::remove_server_embeddings(&n).await;
+                } else {
+                    let _ = crate::smart_routing::index::save_server_embeddings(&n, desc.as_deref(), &tools, None).await;
+                }
+            } else {
+                let _ = crate::smart_routing::index::remove_server_embeddings(&n).await;
+            }
+        });
+    }
+
+    if needs_reconnect && saved.enabled {
+        crate::mcp::pool::disconnect_server(name).await.ok();
+        let saved_clone = saved.clone();
+        tauri::async_runtime::spawn(async move {
+            crate::mcp::pool::connect_server(&saved_clone).await;
+        });
+        let status = ServerStatus {
+            name: saved.name.clone(),
+            connected: false,
+            starting: saved.enabled,
+            start_on_demand: saved.start_on_demand.unwrap_or(false),
+            tool_count: 0,
+            error: None,
+            last_connected: None,
+            server_version: None,
+            protocol_version: None,
+        };
+        let recovery_info = crate::mcp::recovery::get(&status.name).await;
+        return Ok(egress(ServerInfo { config: saved, status, tools: vec![], prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None }));
+    }
+
+    if needs_reconnect {
+        crate::mcp::pool::disconnect_server(name).await.ok();
+    }
+
+    log::info!("[{}] update_server: no connection-relevant change, kept live runtime", name);
+    let (live_status, live_tools) = crate::mcp::pool::get_entry_info(&saved.name)
+        .await
+        .unwrap_or_else(|| (
+            ServerStatus {
+                name: saved.name.clone(),
+                connected: false,
+                starting: false,
+                start_on_demand: saved.start_on_demand.unwrap_or(false),
+                tool_count: 0,
+                error: None,
+                last_connected: None,
+                server_version: None,
+                protocol_version: None,
+            },
+            vec![],
+        ));
+    let tools = crate::services::server_tool_config_service::apply_tool_filters(&saved.name, live_tools)
+        .await
+        .unwrap_or_default();
+    let recovery_info = crate::mcp::recovery::get(&saved.name).await;
+    Ok(egress(ServerInfo { config: saved, status: live_status, tools, prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None }))
+}
+
+pub async fn delete_server_service(name: &str, principal: &DataPrincipal) -> Result<(), String> {
+    ensure_can_edit_server(principal, name).await?;
+    crate::mcp::pool::disconnect_server(name).await.ok();
+    delete(name).await.map_err(|e| e.to_string())?;
+    // Closing TOCTOU guard: no live connection may outlive a deleted row.
+    crate::mcp::pool::disconnect_server(name).await.ok();
+    if let Err(e) = crate::smart_routing::index::remove_server_embeddings(name).await {
+        log::warn!("[smart] remove embeddings for deleted '{}': {}", name, e);
+    }
+    Ok(())
+}
+
+pub async fn toggle_server_service(
+    name: &str,
+    enabled: bool,
+    principal: &DataPrincipal,
+) -> Result<(), String> {
+    ensure_can_edit_server(principal, name).await?;
+    let current = get_by_name(name).await.map_err(|e| e.to_string())?;
+    let current_enabled = current.map(|c| c.enabled).unwrap_or(false);
+    if current_enabled == enabled {
+        return Ok(());
+    }
+    crate::services::mcp_manager::toggle_server(name)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub async fn reload_server_service(
+    name: &str,
+    principal: &DataPrincipal,
+) -> Result<ServerStatus, String> {
+    ensure_can_edit_server(principal, name).await?;
+    crate::services::mcp_manager::reload_server(name)
+        .await
+        .map_err(|e| e.to_string())?;
+    // reload_server connects in the background; fall back to a synthesized
+    // starting status if get_status races ahead of the spawned task.
+    Ok(crate::mcp::pool::get_status(name).await.unwrap_or(ServerStatus {
+        name: name.to_string(),
+        connected: false,
+        starting: true,
+        start_on_demand: false,
+        tool_count: 0,
+        error: None,
+        last_connected: None,
+        server_version: None,
+        protocol_version: None,
+    }))
+}
+
+#[cfg(test)]
+mod t174_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn principal() -> crate::services::data_scope::DataPrincipal {
+        crate::services::data_scope::DataPrincipal::admin()
+    }
+
+    fn http_cfg(name: &str, url: &str) -> ServerConfig {
+        serde_json::from_value(json!({
+            "name": name,
+            "type": "streamable-http",
+            "url": url,
+            "enabled": false,
+            "credentialTemplate": [
+                {"target": "headers", "name": "Authorization"}
+            ]
+        }))
+        .unwrap()
+    }
+
+    /// T17.4 (GHSA-697w + a0ec9a72 parity): a destination change on a server
+    /// with declared credential slots drops personal bindings AND upstream
+    /// oauth tokens; an unrelated edit keeps them.
+    #[tokio::test]
+    async fn destination_change_invalidates_bindings_and_oauth_tokens() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let name = format!("srv-t174-{suffix}");
+        let user = format!("u-t174-{suffix}");
+
+        add_server_service(http_cfg(&name, "https://old.example.com/mcp"), &principal())
+            .await
+            .unwrap();
+        crate::services::user_prefs::set_credential(&user, &name, "Authorization", "secret-1")
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO oauth_upstream_tokens (server_name, credentials_json) VALUES (?, ?)",
+        )
+        .bind(&name)
+        .bind(r#"{"accessToken":"at-1"}"#)
+        .execute(db::pool())
+        .await
+        .unwrap();
+
+        // ① Unrelated edit (description only): bindings + tokens survive.
+        let mut cfg = http_cfg(&name, "https://old.example.com/mcp");
+        cfg.description = Some("edited".to_string());
+        update_server_service(&name, cfg, None, &principal()).await.unwrap();
+        let kept = crate::services::user_prefs::credentials_for_connection(&user, &name).await;
+        assert_eq!(kept.len(), 1, "unrelated edit must keep bindings: {kept:?}");
+
+        // ② Destination change (url): bindings + oauth tokens invalidated.
+        update_server_service(&name, http_cfg(&name, "https://new.example.com/mcp"), None, &principal())
+            .await
+            .unwrap();
+        let kept = crate::services::user_prefs::credentials_for_connection(&user, &name).await;
+        assert!(kept.is_empty(), "destination change must drop bindings: {kept:?}");
+        let tokens: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM oauth_upstream_tokens WHERE server_name = ?")
+            .bind(&name)
+            .fetch_one(db::pool())
+            .await
+            .unwrap();
+        assert_eq!(tokens, 0, "destination change must drop oauth tokens");
+
+        // Cleanup
+        let _ = sqlx::query("DELETE FROM servers WHERE name = ?")
+            .bind(&name)
+            .execute(db::pool())
+            .await;
     }
 }

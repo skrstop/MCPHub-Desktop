@@ -290,3 +290,59 @@ export const resetToolDescription = async (
     };
   }
 };
+
+/**
+ * Get a tool's tool-level tags (#1720 L2).
+ */
+export const getToolTags = async (serverName: string, toolName: string): Promise<string[]> => {
+  try {
+    const response = await apiGet<any>(
+      `/servers/${encodeURIComponent(serverName)}/tools/${encodeURIComponent(toolName)}/tags`,
+      {
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem('mcphub_token')}`, // Add bearer auth for MCP routing
+        },
+      },
+    );
+    // get_server_tool_tags 返回 Vec<String> → transformTauriResponse 走「List commands」分支
+    // → { success, data: string[], total, page, pageSize }
+    return Array.isArray(response?.data) ? response.data : [];
+  } catch (error) {
+    console.error('Error loading tool tags', { serverName, toolName, error });
+    return [];
+  }
+};
+
+/**
+ * Update a tool's tool-level tags (#1720 L2). Full replacement.
+ */
+export const updateToolTags = async (
+  serverName: string,
+  toolName: string,
+  tags: string[],
+): Promise<{ success: boolean; error?: string; tags?: string[] }> => {
+  try {
+    const response = await apiPut<any>(
+      `/servers/${encodeURIComponent(serverName)}/tools/${encodeURIComponent(toolName)}/tags`,
+      { tags },
+      {
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem('mcphub_token')}`, // Add bearer auth for MCP routing
+        },
+      },
+    );
+
+    return {
+      success: response.success,
+      error: response.success ? undefined : response.message,
+      // 必须读 response.data?.tags（命令回显包在通用兜底的 data 里），不能读 response.tags。
+      tags: response.data?.tags,
+    };
+  } catch (error) {
+    console.error('Error updating tool tags', { serverName, toolName, error });
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error occurred',
+    };
+  }
+};

@@ -2,6 +2,7 @@ use crate::{
     auth,
     db,
     models::user::{User, UserInfo, UserPayload, UserRole},
+    services::user_group_service,
 };
 use anyhow::Result;
 use chrono::Local;
@@ -18,7 +19,7 @@ pub const DEFAULT_USER_PRESET: &[&str] = &[
     "servers.view", "servers.call", "servers.manage", "servers.tools",
     "groups.view", "groups.manage",
     "prompts.manage", "resources.manage",
-    "market.view", "market.cloud",
+    "market.view",
 ];
 
 /// Check if a username is reserved for system use.
@@ -33,6 +34,8 @@ fn check_reserved_username(username: &str) -> Option<String> {
 }
 
 /// 密码强度策略（上游 parity）：≥8 位，且同时含字母、数字、特殊字符。
+/// 特殊字符 = ASCII 标点（char::is_ascii_punctuation），与前端 `isAsciiPunctuation`
+/// 同定义（#1693 前后端统一；改定义必须两处同步）。
 /// 返回 Err(原因) 表示不合格。
 pub fn validate_password_strength(password: &str) -> Result<()> {
     if password.chars().count() < 8 {
@@ -40,7 +43,7 @@ pub fn validate_password_strength(password: &str) -> Result<()> {
     }
     let has_letter = password.chars().any(|c| c.is_ascii_alphabetic() || c.is_alphabetic());
     let has_digit = password.chars().any(|c| c.is_ascii_digit());
-    let has_special = password.chars().any(|c| !c.is_alphanumeric());
+    let has_special = password.chars().any(|c| c.is_ascii_punctuation());
     if !has_letter || !has_digit || !has_special {
         return Err(anyhow::anyhow!(
             "Password must contain letters, digits, and special characters"
@@ -158,7 +161,7 @@ pub async fn find_by_username(username: &str) -> Result<Option<User>> {
 
     match row {
         None => Ok(None),
-        Some(mut r_user) => {
+        Some(r_user) => {
             let mut user = User {
                 id: r_user.try_get("id")?,
                 username: r_user.try_get("username")?,
@@ -454,13 +457,12 @@ pub async fn update_by_username(
         .await?;
     }
     if let Some(groups) = user_groups {
-        let groups_json = if groups.is_empty() {
-            "[]".to_string()
-        } else {
-            serde_json::to_string(groups).unwrap_or_else(|_| "[]".to_string())
-        };
-        sqlx::query("UPDATE users SET user_groups=?, updated_at=? WHERE username=?")
-            .bind(&groups_json)
+        user_group_service::reconcile_manual_user_groups_by_names_conn(&mut *tx, &target, groups)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        // 既有块同时写 updated_at；reconcile 不碰该列，必须在此补回，
+        // 复用同一 `now` 绑定，否则「改了组但 updated_at 不动」。
+        sqlx::query("UPDATE users SET updated_at=? WHERE username=?")
             .bind(&now)
             .bind(&target)
             .execute(&mut *tx)
@@ -514,6 +516,19 @@ pub async fn delete_by_username(username: &str) -> Result<()> {
         if admins <= 1 {
             return Err(anyhow::anyhow!("cannot delete the last admin account"));
         }
+    }
+    // #1777：删用户同事务清 user_group_memberships（用户不存在则跳过，
+    // 保持既有「静默成功」语义不变）。
+    if let Some(uid) = sqlx::query_scalar::<_, String>(
+        "SELECT id FROM users WHERE username = ?",
+    )
+    .bind(username)
+    .fetch_optional(&mut *tx)
+    .await?
+    {
+        user_group_service::clear_memberships_for_user_conn(&mut *tx, &uid)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
     }
     sqlx::query("DELETE FROM users WHERE username=?")
         .bind(username)
@@ -811,5 +826,114 @@ mod update_perm_tests {
             .unwrap();
         assert_eq!(updated2.permissions.as_ref(), Some(&grants2));
         delete_by_username(&name).await.unwrap();
+    }
+}
+
+/// #1693：特殊字符 = 全 ASCII 标点（char::is_ascii_punctuation），与前端 isAsciiPunctuation 同定义。
+#[test]
+fn validate_password_strength_ascii_punctuation_table() {
+    // 过：含 ASCII 标点（字母+数字+标点三要素齐）——必须 ≥8 字符（长度规则不动）
+    for ok in ["Abcd123!", "Abcd123`", "Abcd123~", "Abcd123\\", "Abcd123@"] {
+        assert!(validate_password_strength(ok).is_ok(), "must accept {ok:?}");
+    }
+    // 拒：无 ASCII 标点（同样 ≥8 字符，确保失败原因只有 has_special）
+    for bad in ["Abcd1234", "密码abc123"] {
+        assert!(validate_password_strength(bad).is_err(), "must reject {bad:?}");
+    }
+    // 拒：非 ASCII 标点（旧实现 `!c.is_alphanumeric()` 会误放行）
+    for bad in ["Abcd123¥", "Abcd123€", "Abcd123　"] {
+        assert!(validate_password_strength(bad).is_err(), "must reject non-ASCII-punctuation {bad:?}");
+    }
+
+    fn ug_payload(name: &str) -> UserPayload {
+        UserPayload {
+            username: name.to_string(),
+            password: "Correct-Horse!1".to_string(),
+            role: Some(UserRole::User),
+            permissions: None,
+            user_groups: None,
+            allow_user_skill_import: false,
+            allow_stdio_install: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn delete_user_clears_group_memberships() {
+        crate::db::ensure_test_pool().await;
+        let name = format!("del_ug_{}", uuid::Uuid::new_v4().simple());
+        create(&ug_payload(&name)).await.unwrap();
+        let groups = vec!["dg_1".to_string()];
+        update_by_username(&name, None, None, None, None, Some(&groups), None, None)
+            .await
+            .unwrap();
+        let uid: String =
+            sqlx::query_scalar("SELECT id FROM users WHERE username = ?")
+                .bind(&name)
+                .fetch_one(crate::db::pool())
+                .await
+                .unwrap();
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM user_group_memberships WHERE user_id = ?",
+        )
+        .bind(&uid)
+        .fetch_one(crate::db::pool())
+        .await
+        .unwrap();
+        assert_eq!(count, 1, "reconcile must create membership");
+        delete_by_username(&name).await.unwrap();
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM user_group_memberships WHERE user_id = ?",
+        )
+        .bind(&uid)
+        .fetch_one(crate::db::pool())
+        .await
+        .unwrap();
+        assert_eq!(count, 0, "delete must clear memberships");
+    }
+
+    #[tokio::test]
+    async fn update_user_user_groups_goes_through_reconcile() {
+        crate::db::ensure_test_pool().await;
+        let name = format!("rec_ug_{}", uuid::Uuid::new_v4().simple());
+        create(&ug_payload(&name)).await.unwrap();
+        let g1 = format!("rg1_{}", uuid::Uuid::new_v4().simple());
+        let groups = vec![g1.clone()];
+        update_by_username(&name, None, None, None, None, Some(&groups), None, None)
+            .await
+            .unwrap();
+        let uid: String =
+            sqlx::query_scalar("SELECT id FROM users WHERE username = ?")
+                .bind(&name)
+                .fetch_one(crate::db::pool())
+                .await
+                .unwrap();
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM user_group_memberships WHERE user_id = ? AND group_name = ?",
+        )
+        .bind(&uid)
+        .bind(&g1)
+        .fetch_one(crate::db::pool())
+        .await
+        .unwrap();
+        assert_eq!(count, 1);
+        let projection: String =
+            sqlx::query_scalar("SELECT user_groups FROM users WHERE username = ?")
+                .bind(&name)
+                .fetch_one(crate::db::pool())
+                .await
+                .unwrap();
+        assert_eq!(projection, format!("[\"{g1}\"]"));
+        // 传空数组 → 全清
+        update_by_username(&name, None, None, None, None, Some(&Vec::new()), None, None)
+            .await
+            .unwrap();
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM user_group_memberships WHERE user_id = ?",
+        )
+        .bind(&uid)
+        .fetch_one(crate::db::pool())
+        .await
+        .unwrap();
+        assert_eq!(count, 0, "empty list clears all manual memberships");
     }
 }

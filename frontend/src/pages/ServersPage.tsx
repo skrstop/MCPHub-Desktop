@@ -1,6 +1,6 @@
 import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router';
 import { Plus, RefreshCw, Search, Upload, FileCode, AlertCircle, X, Loader2, Sparkles, SlidersHorizontal, Download } from 'lucide-react';
 import { Server } from '@/types';
 import ServerCard from '@/components/ServerCard';
@@ -9,6 +9,7 @@ import EditServerForm from '@/components/EditServerForm';
 import McpbUploadForm from '@/components/McpbUploadForm';
 import JSONImportForm from '@/components/JSONImportForm';
 import Pagination from '@/components/ui/Pagination';
+import { Select } from '@/components/ui/Select';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { useToast } from '@/contexts/ToastContext';
 import { useServerInstallProgress } from '@/contexts/ServerInstallProgressContext';
@@ -429,7 +430,7 @@ const ServersPage: React.FC = () => {
   return (
     <div>
       {/* Header */}
-      <div className="flex items-end justify-between gap-4 mb-6">
+      <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
           <div className="flex items-center gap-2">
             <h1 className="hub-h1">{t('pages.servers.title')}</h1>
@@ -445,7 +446,7 @@ const ServersPage: React.FC = () => {
             )}
           </div>
           <p className="hub-sub">
-            <span className="hub-num">{counts.all}</span> {t('nav.servers').toLowerCase()} ·{' '}
+            <span className="hub-num">{counts.all}</span> {t('common.countServer', { count: counts.all })} ·{' '}
             <span className="hub-num">{counts.online}</span> {t('status.online')} ·{' '}
             <span className="hub-num">{counts.issues}</span>{' '}
             {t('common.inactive') || 'issues'}
@@ -589,7 +590,7 @@ const ServersPage: React.FC = () => {
       <div className="flex items-center gap-2 mb-4 flex-wrap">
         {/* Server-type filter (default: custom - hides builtin servers) */}
         <div
-          className="hub-card flex items-center"
+          className="hub-card flex flex-wrap items-center"
           style={{ padding: 2, borderRadius: 7, background: 'var(--hub-surface)' }}
         >
           {(
@@ -649,25 +650,21 @@ const ServersPage: React.FC = () => {
         </div>
 
         {allTagOptions.length > 0 && (
-          <select
+          <Select
             value={tagFilter}
-            onChange={(e) => setTagFilter(e.target.value)}
+            onChange={(nextValue) => setTagFilter(nextValue)}
             aria-label={t('server.tagFilter')}
-            className="hub-card px-2 text-[12px] outline-none"
-            style={{
-              height: 30,
-              maxWidth: 200,
-              background: 'var(--hub-surface)',
-              color: tagFilter ? 'var(--hub-ink)' : 'var(--hub-ink-3)',
-            }}
-          >
-            <option value="">{t('server.allTags')}</option>
-            {tagOptions.map(({ value, label, count }) => (
-              <option key={value} value={value}>
-                {label} ({count})
-              </option>
-            ))}
-          </select>
+            size="sm"
+            mutedWhenEmpty
+            style={{ maxWidth: 200 }}
+            options={[
+              { value: '', label: t('server.allTags') },
+              ...tagOptions.map(({ value, label, count }) => ({
+                value,
+                label: `${label} (${count})`,
+              })),
+            ]}
+          />
         )}
 
         <div
@@ -708,7 +705,7 @@ const ServersPage: React.FC = () => {
         </div>
       ) : (
         <>
-          <div className="flex flex-col">
+          <div className="@container flex flex-col">
             {visibleServers.map((server) => (
               <ServerCard
                 key={server.name}
@@ -727,7 +724,7 @@ const ServersPage: React.FC = () => {
             ))}
           </div>
 
-          <div className="flex items-center mt-4 text-[12px]" style={{ color: 'var(--hub-ink-3)' }}>
+          <div className="flex flex-col items-center gap-2 mt-4 text-[12px] sm:flex-row" style={{ color: 'var(--hub-ink-3)' }}>
             <div className="flex-[2]">
               {t('common.showing', {
                 start: (pagination.page - 1) * pagination.limit + 1,
@@ -747,19 +744,20 @@ const ServersPage: React.FC = () => {
             </div>
             <div className="flex-[2] flex items-center justify-end gap-2">
               <label htmlFor="perPage">{t('common.itemsPerPage')}:</label>
-              <select
+              <Select
                 id="perPage"
-                value={serversPerPage}
-                onChange={(e) => setServersPerPage(Number(e.target.value))}
+                value={String(serversPerPage)}
+                onChange={(nextValue) => setServersPerPage(Number(nextValue))}
                 disabled={isLoading}
-                className="hub-input"
-                style={{ height: 26, width: 70, padding: '0 6px', fontSize: 12 }}
-              >
-                <option value={5}>5</option>
-                <option value={10}>10</option>
-                <option value={20}>20</option>
-                <option value={50}>50</option>
-              </select>
+                size="sm"
+                style={{ width: 70 }}
+                options={[
+                  { value: '5', label: '5' },
+                  { value: '10', label: '10' },
+                  { value: '20', label: '20' },
+                  { value: '50', label: '50' },
+                ]}
+              />
             </div>
           </div>
         </>

@@ -81,7 +81,8 @@ const rows: Row[] = [
     data: { vectorWeight: 1 }, expected: { vectorWeight: 1 },
     fallback: {
       vectorWeight: 0.9, keywordWeight: 0.1, maxResults: 20, scoreThreshold: 0.65,
-      chunkSize: 0, chunkOverlap: 0, autoUpdateEnabled: true, autoUpdateIntervalSecs: 300,
+      chunkSize: 0, chunkOverlap: 0, chunkStrategy: 'auto', autoUpdateEnabled: true,
+      autoUpdateIntervalSecs: 300,
       docLoadChunkKb: 200, sourceSyncAddEnabled: false, sourceSyncRemoveEnabled: true,
       historyRetention: 3,
     },

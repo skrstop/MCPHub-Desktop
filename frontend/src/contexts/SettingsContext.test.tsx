@@ -53,7 +53,6 @@ const Probe: React.FC = () => {
       <span data-testid="install">{JSON.stringify(s.installConfig)}</span>
       <span data-testid="smart">{JSON.stringify(s.smartRoutingConfig)}</span>
       <span data-testid="compression">{JSON.stringify(s.toolResultCompressionConfig)}</span>
-      <span data-testid="router">{JSON.stringify(s.mcpRouterConfig)}</span>
       <span data-testid="oauth">{JSON.stringify(s.oauthServerConfig)}</span>
       <span data-testid="sep">{s.nameSeparator}</span>
       <span data-testid="rebuild">{String(s.enableSessionRebuild)}</span>
@@ -151,7 +150,6 @@ const fullSettings = {
       envOverriddenFields: [{ field: 'f', envVar: 'E' }],
     },
     toolResultCompression: { enabled: true, minTokens: 100, maxOutputTokens: 200, strategy: 'json' },
-    mcpRouter: { apiKey: 'ak', referer: 'r', title: 't', baseUrl: 'u' },
     oauthServer: {
       enabled: true,
       accessTokenLifetime: 1,
@@ -221,8 +219,9 @@ describe('SettingsContext', () => {
       minTokens: 100,
       maxOutputTokens: 200,
       strategy: 'json',
+      binaryPayloadMaxTokens: 25000,
+      excludedServers: [],
     });
-    expect(JSON.parse(screen.getByTestId('router').textContent!)).toMatchObject({ apiKey: 'ak' });
     const oauth = JSON.parse(screen.getByTestId('oauth').textContent!);
     expect(oauth.enabled).toBe(true);
     expect(oauth.allowedScopes).toEqual(['s']);
@@ -349,8 +348,6 @@ describe('SettingsContext', () => {
     ['updateSmartRoutingConfigBatch', (c) => c.updateSmartRoutingConfigBatch({ enabled: true }), { smartRouting: { enabled: true } }],
     ['updateToolResultCompressionConfig', (c) => c.updateToolResultCompressionConfig('enabled', true), { toolResultCompression: { enabled: true } }],
     ['updateToolResultCompressionConfigBatch', (c) => c.updateToolResultCompressionConfigBatch({ enabled: true }), { toolResultCompression: { enabled: true } }],
-    ['updateMCPRouterConfig', (c) => c.updateMCPRouterConfig('apiKey', 'a'), { mcpRouter: { apiKey: 'a' } }],
-    ['updateMCPRouterConfigBatch', (c) => c.updateMCPRouterConfigBatch({ apiKey: 'a' }), { mcpRouter: { apiKey: 'a' } }],
     ['updateOAuthServerConfig', (c) => c.updateOAuthServerConfig('enabled', true), { oauthServer: { enabled: true } }],
     ['updateOAuthServerConfigBatch', (c) => c.updateOAuthServerConfigBatch({ enabled: true }), { oauthServer: { enabled: true } }],
     ['updateNameSeparator', (c) => c.updateNameSeparator('::'), { nameSeparator: '::' }],
@@ -762,7 +759,6 @@ describe('SettingsContext', () => {
           install: {},
           smartRouting: {},
           toolResultCompression: { minTokens: 0, maxOutputTokens: 0, strategy: 'bogus' },
-          mcpRouter: {},
           oauthServer: {},
         },
       }),
@@ -781,12 +777,6 @@ describe('SettingsContext', () => {
     const comp = JSON.parse(screen.getByTestId('compression').textContent!);
     expect(comp.enabled).toBe(false);
     expect(comp.minTokens).toBe(2000);
-    expect(JSON.parse(screen.getByTestId('router').textContent!)).toEqual({
-      apiKey: '',
-      referer: 'https://www.mcphub.app',
-      title: 'MCPHub',
-      baseUrl: 'https://api.mcprouter.to/v1',
-    });
     expect(JSON.parse(screen.getByTestId('oauth').textContent!).enabled).toBe(false);
   });
 

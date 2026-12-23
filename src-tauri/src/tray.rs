@@ -25,7 +25,7 @@ use tauri::{
 use tauri_plugin_autostart::ManagerExt;
 
 /// Supported UI languages (subset of locales/ the frontend ships).
-const LANGS: [&str; 4] = ["en", "zh", "fr", "tr"];
+const LANGS: [&str; 9] = ["en", "zh", "fr", "tr", "es", "vi", "ru", "uk", "ar"];
 
 /// Explicit language override set via `set_menu_language` (takes precedence
 /// over the localStorage probe, which only runs at init before the webview
@@ -97,6 +97,11 @@ fn tray_strings(lang: &str) -> Option<TrayStrings> {
         "zh" => include_str!("../../locales/zh.json"),
         "fr" => include_str!("../../locales/fr.json"),
         "tr" => include_str!("../../locales/tr.json"),
+        "es" => include_str!("../../locales/es.json"),
+        "vi" => include_str!("../../locales/vi.json"),
+        "ru" => include_str!("../../locales/ru.json"),
+        "uk" => include_str!("../../locales/uk.json"),
+        "ar" => include_str!("../../locales/ar.json"),
         _ => include_str!("../../locales/en.json"),
     };
     let v: serde_json::Value = serde_json::from_str(raw).ok()?;

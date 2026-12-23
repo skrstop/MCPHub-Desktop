@@ -849,6 +849,22 @@ pub async fn delete_rag_doc_history(
     service::delete_doc_history(&app, &doc_id, &versions).await.map_err(|e| e.to_string())
 }
 
+/// B13/T14.3「设为主版本」：当前内容入史 + 所选历史上台 + 重嵌。
+/// 返回 (归档出的新版本号, 上台后的主版本号)。
+#[tauri::command]
+pub async fn restore_rag_doc_history(
+    session: State<'_, SessionState>,
+    app: AppHandle,
+    doc_id: String,
+    version: u32,
+) -> Result<(u32, u32), String> {
+    // 内容写操作：manage 门（同 delete_rag_doc_history）。
+    crate::commands::config::require_access(&session, "rag.manage").await?;
+    service::restore_doc_history(&app, &doc_id, version)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Diff two versions of a doc (to_version omitted = current content).
 #[tauri::command]
 pub async fn diff_rag_doc_history(

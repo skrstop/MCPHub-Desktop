@@ -19,6 +19,21 @@ import type { BearerKey } from '@/types';
 
 
 
+// #1704：key 名称行内校验（与后端 bearer_key_service::validate_key_name 同规则；
+// 改规则必须两处同步）。返回 i18n 键名或 null。
+const KEY_NAME_MAX_LEN = 64;
+type KeyNameError = 'settings.bearerKeyNameRequired' | 'settings.bearerKeyNameInvalid';
+const validateBearerKeyName = (value: string): KeyNameError | null => {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return 'settings.bearerKeyNameRequired';
+  // 控制字符 = Unicode Cc（与 Rust char::is_control 同定义：U+0000-001F / U+007F-009F）
+  // 长度按码点计（与 Rust chars().count() 一致，非 UTF-16 单元）
+  if (/[\u0000-\u001F\u007F-\u009F]/.test(trimmed) || [...trimmed].length > KEY_NAME_MAX_LEN) {
+    return 'settings.bearerKeyNameInvalid';
+  }
+  return null;
+};
+
 interface BearerKeyRowProps {
   keyData: BearerKey;
   loading: boolean;
@@ -111,9 +126,14 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
   }, [keyData, isEditing]);
 
   const { showToast } = useToast();
+  const nameError = validateBearerKeyName(name);
   const isSystemKey = (keyData.kind ?? 'system') === 'system';
 
   const handleSave = async () => {
+    if (nameError) {
+      showToast(t(nameError), 'error');
+      return;
+    }
     if (isSystemKey && accessType === 'groups' && selectedGroups.length === 0) {
       showToast(t('settings.selectAtLeastOneGroup') || 'Please select at least one group', 'error');
       return;
@@ -246,6 +266,9 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
                   onChange={(e) => setName(e.target.value)}
                   disabled={loading}
                 />
+                {nameError && (
+                  <p className="mt-1 text-xs text-[var(--hub-err)]">{t(nameError)}</p>
+                )}
               </div>
               <div className="md:col-span-9">
                 <label className="block text-sm font-medium text-[var(--hub-ink-2)] mb-1">
@@ -438,7 +461,7 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
                 <button
                   type="button"
                   onClick={handleSave}
-                  disabled={loading || saving}
+                  disabled={loading || saving || !!nameError}
                   className="hub-btn primary"
                 >
                   {saving ? t('common.saving') || 'Saving...' : t('common.save') || 'Save'}
@@ -533,8 +556,9 @@ const BearerKeyRow: React.FC<BearerKeyRowProps> = ({
         <button
           onClick={() => setConfirmDelete(true)}
           disabled={loading || saving || deleting}
-          className="text-red-600 hover:text-red-900 inline-flex items-center"
+          className="hub-icon-btn sm danger"
           title={t('common.delete') || 'Delete'}
+          aria-label={t('common.delete') || 'Delete'}
         >
           <Trash2 className="h-4 w-4" />
         </button>

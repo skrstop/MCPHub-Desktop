@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 import '@/test/settingsTestSetup';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
 import { render, screen, within, waitFor, cleanup } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ToolPolicyPanel from './ToolPolicyPanel';
 import type { ToolPolicyRule, BearerKey, Group, Server, User } from '@/types';
+
+beforeAll(() => {
+  Element.prototype.scrollIntoView = vi.fn();
+});
 
 afterEach(cleanup);
 
@@ -149,9 +153,10 @@ describe('ToolPolicyPanel', () => {
     const user = userEvent.setup();
     renderComp();
     await openPanel();
-    const select = screen.getAllByRole('combobox')[0] as HTMLSelectElement;
-    await user.selectOptions(select, 'allow');
-    expect(select.value).toBe('allow');
+    const combobox = screen.getAllByRole('combobox')[0];
+    await user.click(combobox);
+    await user.click(screen.getByRole('option', { name: 'settings.toolPolicies.allow' }));
+    expect(combobox.textContent).toContain('settings.toolPolicies.allow');
   });
 
   it('新增规则与删除规则', async () => {

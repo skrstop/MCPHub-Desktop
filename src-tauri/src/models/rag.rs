@@ -43,6 +43,11 @@ pub struct RagSettings {
     /// to [60, 86400] at read time so a bad persisted value can't busy-loop.
     #[serde(default = "default_auto_update_interval_secs")]
     pub auto_update_interval_secs: u64,
+    /// 分块策略（策略模式，用户直接指令 2026-12-21）：`auto` = 现行语义分派
+    /// （按扩展名/抽取产物路由 text/markdown/code）；后续模型分块等新策略
+    /// 注册进 chunker 注册表后即可选。未知值读取时归一为 "auto"。
+    #[serde(default)]
+    pub chunk_strategy: String,
     /// Doc-detail page size in KiB: how much content `get_rag_doc_paged`
     /// returns per call (the View dialog loads this much up front, then the
     /// "load more" button fetches the next page). Default 200. Clamped to
@@ -169,6 +174,7 @@ impl Default for RagSettings {
             chunk_overlap: 0,
             auto_update_enabled: true,
             auto_update_interval_secs: 300,
+            chunk_strategy: "auto".to_string(),
             doc_load_chunk_kb: 200,
             source_sync_add_enabled: false,
             source_sync_remove_enabled: true,

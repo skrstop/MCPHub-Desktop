@@ -89,10 +89,6 @@ pub fn present_server_values(config: &ServerConfig) -> (ServerConfig, Option<Ser
     (out, if any_hidden { Some(hidden) } else { None })
 }
 
-fn read_key_list(value: &Option<Vec<String>>) -> Vec<String> {
-    value.clone().unwrap_or_default()
-}
-
 fn read_keys(keys: &Option<ServerValueKeys>) -> (Vec<String>, Vec<String>) {
     (keys_of("env", keys), keys_of("headers", keys))
 }

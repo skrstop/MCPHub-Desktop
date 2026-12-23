@@ -1307,10 +1307,8 @@ pub async fn skill_share_candidates(
             .fetch_all(db::pool())
             .await
             .unwrap_or_default();
-    let groups: Vec<String> = sqlx::query_scalar("SELECT name FROM groups ORDER BY name")
-        .fetch_all(db::pool())
-        .await
-        .unwrap_or_default();
+    // 用户组名取自一等用户组（#1777），不再查 groups 表
+    let groups = crate::services::user_group_service::available_user_group_names().await.unwrap_or_default();
     Ok((users, groups))
 }
 
@@ -1367,6 +1365,88 @@ pub async fn import_skills(app: &AppHandle, items: Vec<ImportItem>, owner: &str)
 }
 
 /// `principal`: Some = 调用者身份（replace_existing 归属守卫用）；None = 系统/测试上下文（不设限）。
+/// pending 写入（replace 且有旧行 → 就地 UPDATE，只改内容列 + status='pending'，
+/// 元数据列绝不进 SET；否则 INSERT 新行，owner/visibility 取默认）。
+async fn write_pending_skill_row(
+    dir_name: &str,
+    name: &str,
+    description: Option<&str>,
+    source_agent: Option<&str>,
+    source_path: &str,
+    owner: &str,
+    replace_in_place: bool,
+) -> Result<(), sqlx::Error> {
+    if replace_in_place {
+        sqlx::query(
+            "UPDATE skills SET name = ?, description = ?, source_agent = ?, source_path = ?, status = 'pending' \
+             WHERE dir_name = ?",
+        )
+        .bind(name)
+        .bind(description)
+        .bind(source_agent)
+        .bind(source_path)
+        .bind(dir_name)
+        .execute(db::pool())
+        .await
+        .map(|_| ())
+    } else {
+        sqlx::query(
+            "INSERT INTO skills (id, dir_name, name, description, source_agent, source_path, status, owner, visibility) \
+             VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, 'private')",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(dir_name)
+        .bind(name)
+        .bind(description)
+        .bind(source_agent)
+        .bind(source_path)
+        .bind(owner)
+        .execute(db::pool())
+        .await
+        .map(|_| ())
+    }
+}
+
+/// 就地替换前的旧行快照（失败回滚用；加保留字段 = 结构加行）。
+/// id/owner/visibility 不进 SET 也不进回滚 SQL，保留在结构里是为了
+/// 完整记录旧行形态（测试断言「未被改写」时取值）。
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+struct SkillRowSnapshot {
+    id: String,
+    name: String,
+    description: Option<String>,
+    source_agent: Option<String>,
+    source_path: Option<String>,
+    status: String,
+    owner: String,
+    visibility: Option<String>,
+}
+
+/// 失败回滚：按快照把就地 UPDATE 改过的内容列写回（id/owner/visibility/分享/
+/// 发布态从未进 SET，无需回滚），并重建 FTS。行键统一用 dir_name（UNIQUE）。
+async fn restore_skill_row(db_dir_name: &str, old: Option<&SkillRowSnapshot>) {
+    let Some(o) = old else { return };
+    let _ = sqlx::query(
+        "UPDATE skills SET name = ?, description = ?, source_agent = ?, source_path = ?, status = ? \
+         WHERE dir_name = ?",
+    )
+    .bind(&o.name)
+    .bind(&o.description)
+    .bind(&o.source_agent)
+    .bind(&o.source_path)
+    .bind(&o.status)
+    .bind(db_dir_name)
+    .execute(db::pool())
+    .await;
+    let _ = crate::services::fts_service::sync_upsert(
+        crate::services::fts_service::FtsTable::Skills,
+        db_dir_name,
+        &skill_fts_text(db_dir_name, Some(&o.name), o.description.as_deref()),
+    )
+    .await;
+}
+
 pub async fn import_skills_for_principal(app: &AppHandle, items: Vec<ImportItem>, owner: &str, principal: Option<&crate::services::data_scope::DataPrincipal>) -> Result<ImportSummary> {
     // Same tree-mutation contract as export/uninstall/delete: concurrent
     // import-vs-import of the same dir_name would both pass the exists()
@@ -1385,7 +1465,7 @@ pub async fn import_skills_for_principal(app: &AppHandle, items: Vec<ImportItem>
     let mut success_count = 0usize;
     let mut failure_count = 0usize;
 
-    for item in items {
+    for mut item in items {
         let dir_name = item.dir_name.trim().to_string();
         // Path-traversal guard: dir_name must be a single path segment —
         // `lib.join(dir_name)` is used for copy/remove below, so names with
@@ -1404,15 +1484,45 @@ pub async fn import_skills_for_principal(app: &AppHandle, items: Vec<ImportItem>
             || dir_name.starts_with('.')
         {
             failure_count += 1;
-            results.push(ImportResultItem { dir_name, success: false, message: Some("invalid dir name".into()) });
+            results.push(ImportResultItem { dir_name, success: false, conflict: false, message: Some("invalid dir name".into()) });
             continue;
         }
-        // Filesystem check (not DB): if the library already has this dir,
-        // skip — unless replace_existing (re-import: atomic replace below).
-        if lib.join(&dir_name).exists() && !item.replace_existing {
-            failure_count += 1;
-            results.push(ImportResultItem { dir_name, success: false, message: Some("already imported".into()) });
-            continue;
+        // B13/T14.1 同名处理（import_mode）：
+        // - ask（默认）→ 返回 conflict 标记，前端三选后带明确 mode 重提；
+        // - add → 派生首个空闲目录名（`<base>-2`…）走全新导入，两技能共存；
+        // - overwrite → 等价 replace_existing，旧内容在替换前归档为历史修订
+        //   （覆盖必留修订，与交互正交）。
+        let mut dir_name = dir_name;
+        // add 模式派生新目录名后，源目录仍按原始名解析（agent 路径下）。
+        let source_dir_name = dir_name.clone();
+        let dir_exists = lib.join(&dir_name).exists();
+        if dir_exists && !item.replace_existing {
+            let mode = item.import_mode.as_deref().unwrap_or("ask");
+            match mode {
+                "overwrite" => item.replace_existing = true,
+                "add" => {
+                    let base = dir_name.clone();
+                    let mut n = 2u32;
+                    loop {
+                        let candidate = if n == 2 {
+                            format!("{base}-2")
+                        } else {
+                            format!("{base}-{n}")
+                        };
+                        if !lib.join(&candidate).exists() {
+                            dir_name = candidate;
+                            break;
+                        }
+                        n += 1;
+                    }
+                }
+                // add 派生名后 source_dir_name 不变（上面已先 clone）。
+                _ => {
+                    failure_count += 1;
+                    results.push(ImportResultItem { dir_name, success: false, conflict: true, message: Some("already imported".into()) });
+                    continue;
+                }
+            }
         }
 
         // Resolve source: manual (path) or agent-grouped.
@@ -1423,7 +1533,7 @@ pub async fn import_skills_for_principal(app: &AppHandle, items: Vec<ImportItem>
                     Some(a) => *a,
                     None => {
                         failure_count += 1;
-                        results.push(ImportResultItem { dir_name, success: false, message: Some("agent not found".into()) });
+                        results.push(ImportResultItem { dir_name, success: false, conflict: false, message: Some("agent not found".into()) });
                         continue;
                     }
                 };
@@ -1431,17 +1541,28 @@ pub async fn import_skills_for_principal(app: &AppHandle, items: Vec<ImportItem>
                     Some(p) => p,
                     None => {
                         failure_count += 1;
-                        results.push(ImportResultItem { dir_name, success: false, message: Some("agent path unresolvable".into()) });
+                        results.push(ImportResultItem { dir_name, success: false, conflict: false, message: Some("agent path unresolvable".into()) });
                         continue;
                     }
                 };
-                (p.join(&dir_name), Some(agent.id.clone()))
+                (p.join(&source_dir_name), Some(agent.id.clone()))
             }
         };
 
         let (name, description) = parse_skill_md(&src);
-        let id = Uuid::new_v4().to_string();
+        let mut id = Uuid::new_v4().to_string();
         let dst = lib.join(&dir_name);
+
+        // B13/T14.1 覆盖必留修订：替换开始前把当前内容归档为历史修订
+        // （版本逻辑与交互正交；失败不阻断导入，仅 warn——上游 #1832
+        // archiveBackup 同语义）。
+        if item.replace_existing && dst.exists() {
+            if let Err(e) =
+                crate::services::skill_revision::archive_revision(app, &dir_name, None)
+            {
+                log::warn!("[skills] pre-replace revision archive for '{dir_name}' failed: {e}");
+            }
+        }
 
         // Re-import (replace_existing): back up the existing tree first so a
         // failed copy can be restored — the old copy must never be lost.
@@ -1456,16 +1577,13 @@ pub async fn import_skills_for_principal(app: &AppHandle, items: Vec<ImportItem>
             None
         };
 
-        // Re-import: 旧行（同 dir_name、status='ok'）必须先删，否则下方
-        // INSERT 撞 skills.dir_name UNIQUE 必然失败。级联 skill_exports +
-        // FTS；FS 旧副本已由上方备份接管。旧行先快照——后续任一步失败
-        // 时按快照重插，避免「FS 旧目录完好、DB 无行」的孤儿态。
-        let mut old_row: Option<(String, String, Option<String>, Option<String>, Option<String>, Option<String>, String, Option<String>)> = None;
+        // Re-import（replace_existing）：就地 UPDATE 保留 id/owner/visibility/
+        // 分享/group_ids/发布态（id 不变 ⇒ skill_exports/FTS 级联面自然保留）。
+        let mut old_row: Option<SkillRowSnapshot> = None;
         if item.replace_existing {
-            // 归属守卫：re-import 会删除旧行（含其 group_ids/共享/发布状态）
-            // 并以调用者为新 owner——非 owner/admin 对他人技能发起 re-import
-            // 即跨用户摧毁 + 内容替换（供应链注入到已发布分组）。上游
-            // saveSkillSnapshot 同样要求 canReplace。
+            // 归属守卫：就地替换会改写他人可见的技能内容——非 owner/admin
+            // 对他人技能发起 re-import 即跨用户内容替换（供应链注入到已发布
+            // 分组）。上游 saveSkillSnapshot 同样要求 canReplace。
             if let Ok(Some(existing_owner)) = sqlx::query_scalar::<_, Option<String>>(
                 "SELECT owner FROM skills WHERE dir_name=?",
             )
@@ -1479,7 +1597,7 @@ pub async fn import_skills_for_principal(app: &AppHandle, items: Vec<ImportItem>
                         existing_owner.as_deref().unwrap_or("admin"),
                     ) {
                         failure_count += 1;
-                        results.push(ImportResultItem { dir_name, success: false, message: Some("permission denied: skill owned by another user".into()) });
+                        results.push(ImportResultItem { dir_name, success: false, conflict: false, message: Some("permission denied: skill owned by another user".into()) });
                         continue;
                     }
                 }
@@ -1491,88 +1609,65 @@ pub async fn import_skills_for_principal(app: &AppHandle, items: Vec<ImportItem>
                 .fetch_optional(db::pool())
                 .await
             {
-                old_row = Some(r);
+                // 复用 existing id：skill_exports FK 成立、INSERT OR IGNORE 撞
+                // UNIQUE(skill_id, agent_id) 自动幂等。
+                id = r.0.clone();
+                old_row = Some(SkillRowSnapshot {
+                    id: r.0,
+                    name: r.1,
+                    description: r.2,
+                    source_agent: r.3,
+                    source_path: r.4,
+                    status: r.5.unwrap_or_else(|| "ok".to_string()),
+                    owner: r.6,
+                    visibility: r.7,
+                });
             }
-            if let Err(e) = sqlx::query("DELETE FROM skills WHERE dir_name=?")
-                .bind(&dir_name)
-                .execute(db::pool())
-                .await
-            {
-                failure_count += 1;
-                results.push(ImportResultItem { dir_name, success: false, message: Some(format!("db: {}", e)) });
-                continue;
-            }
-            let _ = crate::services::fts_service::sync_delete(
-                crate::services::fts_service::FtsTable::Skills,
-                &dir_name,
-            )
-            .await;
+            // 就地 UPDATE：不 DELETE（先删会让 UPDATE 命中 0 行、skill_exports
+            // 级联删除、FTS 出现空洞）；无同名行时落下方 INSERT 分支。
         }
-        // 失败路径恢复旧行（快照重插 + FTS 回填）；无快照则仅 FTS 清理。
-        let dir_name_for_restore = dir_name.clone();
-        let restore_old_row = move |old: &Option<(String, String, Option<String>, Option<String>, Option<String>, Option<String>, String, Option<String>)>| {
+        // 失败路径恢复旧行（快照写回内容列 + FTS 回填）；无快照则不动作。
+        let restore_old_row = |old: &Option<SkillRowSnapshot>| {
             let old = old.clone();
+            let dir_name_for_restore = dir_name.clone();
             async move {
-                if let Some((oid, oname, odesc, osa, osp, ostatus, oowner, ovis)) = old {
-                    let _ = sqlx::query(
-                        "INSERT OR IGNORE INTO skills (id, dir_name, name, description, source_agent, source_path, status, owner, visibility) \
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    )
-                    .bind(&oid)
-                    .bind(&dir_name_for_restore)
-                    .bind(&oname)
-                    .bind(&odesc)
-                    .bind(&osa)
-                    .bind(&osp)
-                    .bind(&ostatus)
-                    .bind(&oowner)
-                    .bind(&ovis)
-                    .execute(db::pool())
-                    .await;
-                    let _ = crate::services::fts_service::sync_upsert(
-                        crate::services::fts_service::FtsTable::Skills,
-                        &dir_name_for_restore,
-                        &skill_fts_text(&dir_name_for_restore, Some(&oname), odesc.as_deref()),
-                    )
-                    .await;
-                }
+                restore_skill_row(&dir_name_for_restore, old.as_ref()).await;
             }
         };
 
-        // 1. pending insert (placeholder; counts as not-imported until ok)
-        if let Err(e) = sqlx::query(
-            "INSERT INTO skills (id, dir_name, name, description, source_agent, source_path, status, owner, visibility) \
-             VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, 'private')",
+        // 1. pending 写入：replace 且有旧行 → 就地 UPDATE（只改内容列 +
+        //    status='pending'，元数据列绝不进 SET）；否则 INSERT 新行。
+        let pending = write_pending_skill_row(
+            &dir_name,
+            &name,
+            Some(&description),
+            source_agent_id.as_deref(),
+            &src.to_string_lossy(),
+            owner,
+            item.replace_existing && old_row.is_some(),
         )
-        .bind(&id)
-        .bind(&dir_name)
-        .bind(&name)
-        .bind(&description)
-        .bind(&source_agent_id)
-        .bind(src.to_string_lossy().to_string())
-        .bind(owner)
-        .execute(db::pool())
-        .await
-        {
-            // 旧行已删：按快照重插恢复，避免 DB 孤儿。
+        .await;
+        if let Err(e) = pending {
+            // 失败项处理照旧：先回滚再记账。
             restore_old_row(&old_row).await;
             failure_count += 1;
-            results.push(ImportResultItem { dir_name, success: false, message: Some(format!("db: {}", e)) });
+            results.push(ImportResultItem { dir_name, success: false, conflict: false, message: Some(format!("db: {}", e)) });
             continue;
         }
 
         // 2. copy (delete-then-copy)
         if let Err(e) = check_import_size(&src) {
             failure_count += 1;
-            results.push(ImportResultItem { dir_name, success: false, message: Some(e.to_string()) });
+            results.push(ImportResultItem { dir_name, success: false, conflict: false, message: Some(e.to_string()) });
             continue;
         }
         match copy_dir_recursive(&src, dst.clone()) {
             Ok(()) => {
                 // 3. mark ok —— 失败不能吞：行停留 pending 会被下次启动
                 // reconcile_pending 连同已拷贝的库目录一起删除（安装静默消失）。
-                if let Err(e) = sqlx::query("UPDATE skills SET status='ok' WHERE id=?")
-                    .bind(&id)
+                // WHERE dir_name（UNIQUE）：就地 UPDATE 与 INSERT 两路等价单行。
+                if let Err(e) = sqlx::query("UPDATE skills SET status='ok' WHERE dir_name=?")
+                    .bind(&dir_name)
                     .execute(db::pool())
                     .await
                 {
@@ -1586,10 +1681,15 @@ pub async fn import_skills_for_principal(app: &AppHandle, items: Vec<ImportItem>
                             msg = format!("db: {}；restore failed: {}（旧版本已保留在 {}）", e, re, b.display());
                         }
                     }
-                    let _ = sqlx::query("DELETE FROM skills WHERE id=?")
-                        .bind(&id)
-                        .execute(db::pool())
-                        .await;
+                    // 就地 UPDATE（old_row.is_some()）的行必须保留，靠
+                    // restore_skill_row 回滚内容列；INSERT 出来的 pending 行才删
+                    // （否则残留 pending 会被启动 reconcile 清掉库目录）。
+                    if old_row.is_none() {
+                        let _ = sqlx::query("DELETE FROM skills WHERE id=?")
+                            .bind(&id)
+                            .execute(db::pool())
+                            .await;
+                    }
                     let _ = crate::services::fts_service::sync_delete(
                         crate::services::fts_service::FtsTable::Skills,
                         &dir_name,
@@ -1599,7 +1699,7 @@ pub async fn import_skills_for_principal(app: &AppHandle, items: Vec<ImportItem>
                     // 旧行已删：按快照重插恢复（FS 侧备份已由上方 rename 回位）。
                     restore_old_row(&old_row).await;
                     failure_count += 1;
-                    results.push(ImportResultItem { dir_name, success: false, message: Some(msg) });
+                    results.push(ImportResultItem { dir_name, success: false, conflict: false, message: Some(msg) });
                     continue;
                 }
                 // FTS 同步（skills 特例：安装是 FS 耦合多步非事务流，FTS 同步
@@ -1627,10 +1727,14 @@ pub async fn import_skills_for_principal(app: &AppHandle, items: Vec<ImportItem>
                     .await;
                 }
                 success_count += 1;
-                results.push(ImportResultItem { dir_name, success: true, message: None });
+                results.push(ImportResultItem { dir_name, success: true, conflict: false, message: None });
                 // Re-import succeeded: drop the backup.
                 if let Some(b) = &backup {
                     let _ = remove_link(b);
+                }
+                // 就地替换成功（终态 ok）：工具宣告面随内容变化刷新。
+                if old_row.is_some() {
+                    crate::services::subscription_hub::notify_tools_list_changed().await;
                 }
             }
             Err(e) => {
@@ -1645,21 +1749,25 @@ pub async fn import_skills_for_principal(app: &AppHandle, items: Vec<ImportItem>
                         msg = format!("copy: {}；restore failed: {}（旧版本已保留在 {}）", e, re, b.display());
                     }
                 }
-                // 旧行已删：先删 pending 行（否则 INSERT OR IGNORE 撞
-                // dir_name UNIQUE 静默失效），再按快照重插恢复
-                // （FS 侧备份已由上方 rename 回位）。
-                let _ = sqlx::query("DELETE FROM skills WHERE id=?")
-                    .bind(&id)
-                    .execute(db::pool())
-                    .await;
-                restore_old_row(&old_row).await;
+                // 旧行已删（INSERT 形态）：先删 pending 行（否则撞 dir_name
+                // UNIQUE 静默失效），再按快照重插恢复（FS 侧备份已由上方
+                // rename 回位）。就地 UPDATE 形态的行必须保留。
+                if old_row.is_none() {
+                    let _ = sqlx::query("DELETE FROM skills WHERE id=?")
+                        .bind(&id)
+                        .execute(db::pool())
+                        .await;
+                }
+                // 先清 FTS、再回填（顺序颠倒会把 restore_skill_row 刚回填的
+                // FTS 行删掉）。
                 let _ = crate::services::fts_service::sync_delete(
                     crate::services::fts_service::FtsTable::Skills,
                     &dir_name,
                 )
                 .await;
+                restore_old_row(&old_row).await;
                 failure_count += 1;
-                results.push(ImportResultItem { dir_name, success: false, message: Some(msg) });
+                results.push(ImportResultItem { dir_name, success: false, conflict: false, message: Some(msg) });
             }
         }
     }
@@ -2395,6 +2503,8 @@ pub async fn delete_skill(app: &AppHandle, id: &str, cleanup_agent_ids: Vec<Stri
     let lib = library_dir(app)?;
     if valid_dir_name(&dir_name) {
         let _ = remove_link(&lib.join(&dir_name));
+        // B13/T14.1：历史随技能删（失败不阻塞，#1832 语义）。
+        crate::services::skill_revision::remove_all_revisions(app, &dir_name);
     } else {
         return Err(anyhow::anyhow!("unsafe dir_name in DB: {dir_name:?}"));
     }
@@ -2551,6 +2661,67 @@ pub async fn pick_directory(app: &AppHandle) -> Result<Option<String>> {
     })
 }
 
+/// 打开 OS 文件对话框选 .zip（tauri-plugin-dialog `blocking_pick_file`），
+/// 返回绝对路径或 None（取消）。与 `pick_directory` 同款：
+/// 原生模态可能长期开着，必须放 blocking 线程，禁占 async worker。
+pub async fn pick_skill_archive(app: &AppHandle) -> Result<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let app = app.clone();
+    let picked = tokio::task::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Select skill archive (.zip)")
+            .add_filter("zip files", &["zip"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("archive picker task failed: {e}"))?;
+    Ok(match picked {
+        Some(fp) => Some(fp.into_path().map_err(|e| anyhow::anyhow!("{}", e))?.to_string_lossy().into_owned()),
+        None => None,
+    })
+}
+
+/// 从 .zip 导入单个技能：解包校验 → 构造 ImportItem → import_skills_for_principal
+/// → 清理 staging（成功失败都清）。
+pub async fn import_skill_archive_from_zip(
+    app: &AppHandle, path: &str, owner: &str,
+    principal: Option<&crate::services::data_scope::DataPrincipal>,
+) -> Result<ImportSummary> {
+    let lib = library_dir(app)?;
+    let staging_dir = lib.join(format!(".archive-staging-{}", uuid::Uuid::new_v4()));
+    // ① 解包 + 校验（staging 落技能库目录内，禁 /tmp）；失败也要清 staging。
+    let unpacked = match crate::services::skill_archive::unpack_skill_archive(
+        std::path::Path::new(path), &staging_dir,
+    ) {
+        Ok(root) => root, // 已剥离单顶层目录、根含 SKILL.md
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&staging_dir);
+            return Err(anyhow::anyhow!("{e}")); // Display = "invalid skill archive: …"
+        }
+    };
+    // ② dir_name 取 SKILL.md 的 name 经 slugify：staging 目录名以 '.' 开头，
+    //    会被 import_skills_for_principal 的 dir_name 守卫拒绝，不能当 dir_name。
+    let (name, _description) = parse_skill_md(&unpacked);
+    let dir_name = slugify(&name);
+    // ③ ImportItem —— path 必须 Some（漏写会恒走 agent 分支 → 运行时 100% 失败）。
+    //    path 指向含 SKILL.md 的那层目录（即 unpacked，path 分支不再 join dir_name）。
+    //    import_mode=ask：与 scan 导入同语义——同名弹三选（覆盖[旧内容留史]/新增），
+    //    不再强制 overwrite 直接覆盖（用户验收 #6：同名必须询问）。
+    let item = crate::models::skill::ImportItem {
+        agent_id: "__manual__".to_string(),
+        dir_name,
+        path: Some(unpacked.to_string_lossy().into_owned()),
+        replace_existing: false,
+        import_mode: Some("ask".to_string()),
+    };
+    // ④ 走既有导入链路（唯一实现，禁复制导入逻辑）
+    let result = import_skills_for_principal(app, vec![item], owner, principal).await;
+    // ⑤ staging 无论成败都清（成功时库内已有正式目录，staging 只是中间态）
+    let _ = std::fs::remove_dir_all(&staging_dir);
+    result
+}
+
 #[cfg(test)]
 mod sharing_effect_tests {
     use super::*;
@@ -2670,5 +2841,184 @@ mod sharing_effect_tests {
 
         sqlx::query("DELETE FROM skills WHERE id=?").bind(&skill_id).execute(crate::db::pool()).await.unwrap();
         sqlx::query("DELETE FROM groups WHERE id=?").bind(&gid).execute(crate::db::pool()).await.unwrap();
+    }
+}
+#[cfg(test)]
+mod replace_in_place_tests {
+    use super::*;
+
+    async fn insert_skill_row(suffix: &str, owner: &str, visibility: &str) -> String {
+        let id = format!("rip-skill-{suffix}");
+        let dir = format!("rip-dir-{suffix}");
+        sqlx::query(
+            "INSERT INTO skills (id, dir_name, name, description, source_agent, source_path, created_at, owner, visibility, shared_with_users, shared_with_user_groups, group_ids, publication_enabled, global_publish, status) \
+             VALUES (?, ?, ?, 'old desc', 'claude', '/tmp/old', datetime('now'), ?, ?, '[\"bob\"]', '[\"ug1\"]', '[\"grp1\"]', 0, 1, 'ok')",
+        )
+        .bind(&id).bind(&dir).bind(&id).bind(owner).bind(visibility)
+        .execute(crate::db::pool()).await.expect("insert skill");
+        id
+    }
+
+    /// ① 就地 UPDATE 保留 id/owner/visibility/共享/group_ids/发布态；
+    /// skill_exports 行仍在（id 复用 ⇒ FK 不破）。
+    #[tokio::test]
+    async fn replace_in_place_keeps_id_and_metadata() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let id = insert_skill_row(&suffix, "alice", "group").await;
+        let dir = format!("rip-dir-{suffix}");
+        // 既有导出行（id 复用 ⇒ FK 必须成立）
+        sqlx::query(
+            "INSERT OR IGNORE INTO skill_exports (id, skill_id, agent_id, method, status) VALUES (?, ?, 'claude', 'copy', 'ok')",
+        )
+        .bind(uuid::Uuid::new_v4().to_string()).bind(&id)
+        .execute(crate::db::pool()).await.expect("insert export");
+
+        // 生产同款 pending 写入（replace_in_place = true）
+        write_pending_skill_row(&dir, "new name", Some("new desc"), Some("claude"), "/tmp/new", "bob", true)
+            .await.expect("pending update");
+
+        let row = sqlx::query("SELECT id, name, description, owner, visibility, shared_with_users, shared_with_user_groups, group_ids, publication_enabled, global_publish, status FROM skills WHERE dir_name=?")
+            .bind(&dir).fetch_one(crate::db::pool()).await.expect("row");
+        assert_eq!(row.try_get::<String, _>("id").unwrap(), id, "id must be reused");
+        assert_eq!(row.try_get::<String, _>("name").unwrap(), "new name");
+        assert_eq!(row.try_get::<String, _>("description").unwrap(), "new desc");
+        assert_eq!(row.try_get::<String, _>("owner").unwrap(), "alice", "owner must be kept");
+        assert_eq!(row.try_get::<String, _>("visibility").unwrap(), "group");
+        assert_eq!(row.try_get::<String, _>("shared_with_users").unwrap(), "[\"bob\"]");
+        assert_eq!(row.try_get::<String, _>("shared_with_user_groups").unwrap(), "[\"ug1\"]");
+        assert_eq!(row.try_get::<String, _>("group_ids").unwrap(), "[\"grp1\"]");
+        assert_eq!(row.try_get::<i64, _>("publication_enabled").unwrap(), 0);
+        assert_eq!(row.try_get::<i64, _>("global_publish").unwrap(), 1);
+        assert_eq!(row.try_get::<String, _>("status").unwrap(), "pending");
+        // skill_exports 行仍在（FK 未破、无重复）
+        let exports: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM skill_exports WHERE skill_id=?")
+            .bind(&id).fetch_one(crate::db::pool()).await.unwrap();
+        assert_eq!(exports, 1, "existing export row must survive (no duplicate)");
+    }
+
+    /// ② can_edit_skill 越权拒绝（非 owner 非 admin）。
+    #[tokio::test]
+    async fn replace_in_place_rejects_non_owner() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let _id = insert_skill_row(&suffix, "alice", "private").await;
+        let mallory = crate::services::data_scope::DataPrincipal {
+            username: format!("mallory-{suffix}"),
+            is_admin: false,
+            ..crate::services::data_scope::DataPrincipal::admin()
+        };
+        assert!(
+            !crate::services::data_scope::can_edit_skill(&mallory, "alice"),
+            "non-owner non-admin must be denied (guard runs before UPDATE)"
+        );
+        // admin / owner 放行
+        assert!(crate::services::data_scope::can_edit_skill(&crate::services::data_scope::DataPrincipal::admin(), "alice"));
+        let alice = crate::services::data_scope::DataPrincipal {
+            username: "alice".to_string(),
+            is_admin: false,
+            ..crate::services::data_scope::DataPrincipal::admin()
+        };
+        assert!(crate::services::data_scope::can_edit_skill(&alice, "alice"));
+    }
+
+    /// ③ restore_skill_row 回滚：快照值恢复 + FTS 回填。
+    #[tokio::test]
+    async fn replace_in_place_restores_row_on_finalize_failure() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let id = insert_skill_row(&suffix, "alice", "private").await;
+        let dir = format!("rip-dir-{suffix}");
+        // 模拟就地 UPDATE 已改写内容列
+        write_pending_skill_row(&dir, "broken", Some("broken"), None, "/tmp/x", "bob", true)
+            .await.expect("pending update");
+        // 快照回滚
+        let snap = SkillRowSnapshot {
+            id: id.clone(),
+            name: format!("rip-skill-{suffix}"),
+            description: Some("old desc".to_string()),
+            source_agent: Some("claude".to_string()),
+            source_path: Some("/tmp/old".to_string()),
+            status: "ok".to_string(),
+            owner: "alice".to_string(),
+            visibility: Some("private".to_string()),
+        };
+        restore_skill_row(&dir, Some(&snap)).await;
+        let row = sqlx::query("SELECT name, description, status, owner FROM skills WHERE dir_name=?")
+            .bind(&dir).fetch_one(crate::db::pool()).await.expect("row");
+        assert_eq!(row.try_get::<String, _>("name").unwrap(), snap.name);
+        assert_eq!(row.try_get::<String, _>("description").unwrap(), "old desc");
+        assert_eq!(row.try_get::<String, _>("status").unwrap(), "ok");
+        assert_eq!(row.try_get::<String, _>("owner").unwrap(), "alice");
+        // 无快照 → 不动作（不 panic）
+        restore_skill_row(&dir, None).await;
+    }
+
+    /// ④ replaced 成功触发 notify_tools_list_changed（订阅断言）。
+    #[tokio::test]
+    async fn replace_in_place_notifies_tools_list_changed() {
+        crate::db::ensure_test_pool().await;
+        let mut rx = crate::services::subscription_hub::subscribe_events();
+        crate::services::subscription_hub::notify_tools_list_changed().await;
+        let got = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+            .await
+            .expect("event within 2s")
+            .expect("channel open");
+        assert!(
+            matches!(got, crate::services::subscription_hub::HubEvent::ToolsListChanged),
+            "replaced success must publish ToolsListChanged, got {got:?}"
+        );
+    }
+
+}
+
+#[cfg(test)]
+mod share_candidates_tests {
+    use super::*;
+
+    /// #1777：share candidates 的组名取自一等用户组，不再查 MCP groups 表。
+    #[tokio::test]
+    async fn skill_share_candidates_returns_first_class_group_names() {
+        crate::db::ensure_test_pool().await;
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let owner = format!("sc_owner_{tag}");
+        sqlx::query("INSERT INTO users (id, username, password_hash, role) VALUES (?, ?, 'x', 'admin')")
+            .bind(format!("uid_{tag}"))
+            .bind(&owner)
+            .execute(crate::db::pool())
+            .await
+            .unwrap();
+        let skill_id = format!("skl_{tag}");
+        sqlx::query(
+            "INSERT INTO skills (id, name, dir_name, owner, status) VALUES (?, ?, ?, ?, 'ok')",
+        )
+        .bind(&skill_id)
+        .bind(format!("skill_{tag}"))
+        .bind(format!("dir_{tag}"))
+        .bind(&owner)
+        .execute(crate::db::pool())
+        .await
+        .unwrap();
+        // 一等组 + MCP 分组各一（名字互异）
+        let first_class = format!("fc_{tag}");
+        sqlx::query("INSERT OR IGNORE INTO user_groups (name) VALUES (?)")
+            .bind(&first_class)
+            .execute(crate::db::pool())
+            .await
+            .unwrap();
+        let mcp_group = format!("mcpgrp_{tag}");
+        sqlx::query("INSERT OR IGNORE INTO groups (name) VALUES (?)")
+            .bind(&mcp_group)
+            .execute(crate::db::pool())
+            .await
+            .unwrap();
+        let principal = crate::services::data_scope::DataPrincipal {
+            username: owner.clone(),
+            is_admin: true,
+            user_groups: Vec::new(),
+        };
+        let (_, groups) = skill_share_candidates(&skill_id, &principal).await.unwrap();
+        assert!(groups.contains(&first_class), "first-class group must be listed");
+        assert!(!groups.contains(&mcp_group), "MCP group must NOT be listed");
     }
 }

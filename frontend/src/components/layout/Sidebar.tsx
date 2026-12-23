@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { NavLink } from 'react-router-dom';
+import { NavLink } from 'react-router';
 import {
   LayoutGrid,
   Server as ServerIcon,
@@ -16,8 +16,10 @@ import {
   Library,
   BrainCircuit,
   Puzzle,
+  Gauge,
   X,
 } from 'lucide-react';
+import SystemResourceDialog from '@/components/ui/SystemResourceDialog';
 import { useAuth } from '@/contexts/AuthContext';
 import { useSettingsData } from '@/hooks/useSettingsData';
 import { useBranding } from '@/contexts/BrandingContext';
@@ -32,6 +34,7 @@ import { useDomainAccess } from '@/utils/domainAccess';
 import { usePermissionCheck } from '../PermissionChecker';
 import { PERMISSIONS } from '@/constants/permissions';
 import UserProfileMenu from '@/components/ui/UserProfileMenu';
+import BrandLogo from '@/components/ui/BrandLogo';
 import { checkActivityAvailable } from '@/services/activityService';
 import {
   getFrontendExtensionNavItems,
@@ -51,6 +54,8 @@ interface MenuItem {
   badge?: string | number;
   beta?: boolean;
   end?: boolean;
+  /** 弹框类菜单项（无路由）：提供 onClick 时渲染 button 而非 NavLink。 */
+  onClick?: () => void;
 }
 
 /** 上游 #1658：扩展注册的侧栏项（labelKey 翻译 + 可选自定义图标/可见性检查）。 */
@@ -80,6 +85,7 @@ const extensionMenuItems = (t: (key: string) => string): MenuItem[] =>
 
 const Sidebar: React.FC<SidebarProps> = ({ collapsed, mobileOpen = false, onCloseMobile }) => {
   const { t } = useTranslation();
+  const [showResource, setShowResource] = useState(false);
   const { dashboardTitle } = useBranding();
   const { auth } = useAuth();
   const { allServers } = useServerContext();
@@ -192,6 +198,13 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed, mobileOpen = false, onClos
     ...(logsAccess.canRead
       ? [{ path: '/logs', label: t('nav.logs'), icon: <ScrollText className="h-4 w-4" /> }]
       : []),
+    // 系统资源占用（弹框，位于设置菜单上面）。
+    {
+      path: '__system_resource__',
+      label: t('nav.systemResource'),
+      icon: <Gauge className="h-4 w-4" />,
+      onClick: () => setShowResource(true),
+    },
     ...(settingsAccess.canRead
       ? [{ path: '/settings', label: t('nav.settings'), icon: <SettingsIcon className="h-4 w-4" /> }]
       : []),
@@ -204,6 +217,31 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed, mobileOpen = false, onClos
     const label = item.label;
     const badge = item.badge;
     const tooltip = badge != null ? `${label} (${badge})` : label;
+
+    // 弹框类菜单项（如系统资源占用）：button 代替 NavLink，样式与导航项一致。
+    if (item.onClick) {
+      return (
+        <button
+          key={item.path}
+          type="button"
+          onClick={() => {
+            item.onClick?.();
+            onCloseMobile?.();
+          }}
+          title={isCompact ? tooltip : undefined}
+          aria-label={isCompact ? tooltip : undefined}
+          className={
+            'group flex items-center gap-2.5 rounded-md text-[13.5px] transition-colors text-[var(--hub-ink-2)] hover:bg-[var(--hub-surface-hover)] hover:text-[var(--hub-ink)] ' +
+            (isCompact ? 'justify-center px-2 py-2' : 'px-2.5 py-1.5')
+          }
+        >
+          <span className="text-[var(--hub-ink-3)] group-hover:text-[var(--hub-ink-2)] flex-shrink-0">
+            {item.icon}
+          </span>
+          {!isCompact && <span className="truncate">{label}</span>}
+        </button>
+      );
+    }
 
     return (
       <NavLink
@@ -269,9 +307,11 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed, mobileOpen = false, onClos
         aria-label={t('nav.workspace')}
         className={[
           'flex flex-col h-full shrink-0 transition-[width,translate] duration-200 ease-out',
-          'bg-[var(--hub-bg-2)] border-r border-[var(--hub-line)]',
-          'fixed inset-y-0 left-0 z-40 w-[248px] shadow-xl md:static md:z-auto md:shadow-none',
-          mobileOpen ? 'max-md:translate-x-0' : 'max-md:-translate-x-full',
+          'bg-[var(--hub-bg-2)] border-e border-[var(--hub-line)]',
+          'fixed inset-y-0 start-0 z-40 w-[248px] shadow-xl md:static md:z-auto md:shadow-none',
+          mobileOpen
+            ? 'max-md:translate-x-0'
+            : 'max-md:-translate-x-full rtl:max-md:translate-x-full',
           collapsed ? 'md:w-14' : 'md:w-[232px]',
         ].join(' ')}
       >
@@ -283,9 +323,8 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed, mobileOpen = false, onClos
           }
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <img
-              src="/assets/logo.png"
-              alt="MCPHub Desktop"
+            <BrandLogo
+              kind="logo"
               className="relative grid shrink-0 h-7 w-7 rounded-md"
             />
             {!isCompact && (
@@ -320,6 +359,8 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed, mobileOpen = false, onClos
             {systemItems.map(renderItem)}
           </nav>
         </div>
+
+        {showResource && <SystemResourceDialog onClose={() => setShowResource(false)} />}
 
         <div className="p-2.5 border-t border-[var(--hub-line)]">
           <UserProfileMenu collapsed={isCompact} version={appVersion} onNavigate={onCloseMobile} />

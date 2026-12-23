@@ -4,10 +4,16 @@ import { Boxes, BrainCircuit, Check, ChevronDown, Database, Languages, Loader2, 
 import { listen } from '@tauri-apps/api/event';
 import ModelSelector, { type ModelDownloadProgress } from '@/components/ui/ModelSelector';
 import { SimpleSelect } from '@/components/ui/SimpleSelect';
+import { Switch } from '@/components/ui/ToggleGroup';
 import ReindexDialog from '@/components/ReindexDialog';
 import { reindexSmartRouting } from '@/services/smartRoutingService';
 import { useSettings } from '@/contexts/SettingsContext';
 import { useToast } from '@/contexts/ToastContext';
+import {
+  getMvMasterStatus,
+  setVectorMaster as setVectorMasterApi,
+  setDecisionMaster as setDecisionMasterApi,
+} from '@/services/modelMasterService';
 import {
   ragStatus,
   listRagModels,
@@ -47,6 +53,7 @@ const MCP_TOOL_LANGUAGES: { value: string; label: string }[] = [
   { value: 'tr', label: 'Türkçe' },
   { value: 'vi', label: 'Tiếng Việt' },
   { value: 'es', label: 'Español' },
+  { value: 'ru', label: 'Русский' },
 ];
 
 /** 设置页【本地模型】分区（桌面端专属），按 part 拆成三张卡：
@@ -101,6 +108,10 @@ const ModelVectorSettings: React.FC<ModelVectorSettingsProps> = ({ part, expande
   const [decisionModels, setDecisionModels] = useState<RagModelInfo[]>([]);
   const [decisionDownload, setDecisionDownload] = useState<ModelDownloadProgress | null>(null);
   const [decisionSelecting, setDecisionSelecting] = useState(false);
+  // ── 模型总开关（用户直接指令 2026-12-21）──
+  const [vectorMaster, setVectorMaster] = useState(false);
+  const [decisionMaster, setDecisionMaster] = useState(false);
+  const [masterBusy, setMasterBusy] = useState<'vector' | 'decision' | null>(null);
   const deviceWrapRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
   // Generation for decision status fetches: a successful select bumps it so
@@ -232,15 +243,20 @@ const ModelVectorSettings: React.FC<ModelVectorSettingsProps> = ({ part, expande
 
   const fetchAll = async () => {
     try {
-      const [m, cur, st] = await Promise.all([
+      const [m, cur, st, master] = await Promise.all([
         listRagModels(),
         currentRagModel(),
         ragStatus(),
+        getMvMasterStatus(),
       ]);
       if (!mounted.current) return;
       setModels(m);
       setCurrentModel(cur);
       setStatus(st);
+      if (master) {
+        setVectorMaster(master.vectorMaster);
+        setDecisionMaster(master.decisionMaster);
+      }
       // 恢复后台下载进度（下载在后台进行，设置页可被切走；进度缓存在
       // 后端内存中，切回来时查询恢复）。
       if (cur) {
@@ -260,8 +276,7 @@ const ModelVectorSettings: React.FC<ModelVectorSettingsProps> = ({ part, expande
   useEffect(() => {
     mounted.current = true;
     void fetchAll();
-    void fetchDecision();
-    // 运行设备：读共享配置 mv.device（deep-merge 持久化）。
+    void fetchDecision();    // 运行设备：读共享配置 mv.device（deep-merge 持久化）。
     apiGet<Record<string, any>>('config')
       .then((res) => {
         if (!mounted.current) return;
@@ -336,6 +351,48 @@ const ModelVectorSettings: React.FC<ModelVectorSettingsProps> = ({ part, expande
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // ── 模型总开关切换（用户直接指令 2026-12-21）──
+  // 向量 ON：仅加载模型（manual 消费者），依赖功能开关不动；
+  // 向量 OFF：后端先关 RAG + Smart Routing 再卸载模型；
+  // 决策 ON：仅预热模型；OFF：关 decision.enabled + 清缓存。
+  // 依赖功能开启会自动置位总开关（后端持久化），此处完成后回读刷新。
+  const handleVectorMaster = async (on: boolean) => {
+    setMasterBusy('vector');
+    try {
+      const ok = await setVectorMasterApi(on);
+      if (ok) {
+        setVectorMaster(on);
+        showToast(on ? t('settings.mvVectorMasterOn') : t('settings.mvVectorMasterOff'), 'success');
+        // OFF 会连带关闭 RAG/Smart Routing——回读全部状态刷新徽章。
+        await Promise.all([fetchAll(), fetchDecision()]);
+      } else {
+        showToast(t('settings.mvMasterFailed'), 'error');
+      }
+    } catch (e) {
+      showToast(String(e), 'error');
+    } finally {
+      if (mounted.current) setMasterBusy(null);
+    }
+  };
+
+  const handleDecisionMaster = async (on: boolean) => {
+    setMasterBusy('decision');
+    try {
+      const ok = await setDecisionMasterApi(on);
+      if (ok) {
+        setDecisionMaster(on);
+        showToast(on ? t('settings.mvDecisionMasterOn') : t('settings.mvDecisionMasterOff'), 'success');
+        await Promise.all([fetchAll(), fetchDecision()]);
+      } else {
+        showToast(t('settings.mvMasterFailed'), 'error');
+      }
+    } catch (e) {
+      showToast(String(e), 'error');
+    } finally {
+      if (mounted.current) setMasterBusy(null);
+    }
+  };
 
   const handleSelectModel = async (size: string) => {
     if (size === currentModel) return;
@@ -518,6 +575,31 @@ const ModelVectorSettings: React.FC<ModelVectorSettingsProps> = ({ part, expande
                 : { opacity: 0.45 }}
             >
               {decisionEnabled ? t('settings.decisionActive') : t('settings.decisionInactive')}
+            </span>
+          )}
+          {/* 模型总开关（标题尾部）：向量=加载/卸载共享 embedding 运行时
+              （OFF 连带关闭 RAG + Smart Routing）；决策=预热/清缓存
+              （OFF 连带关闭决策支持）。依赖功能开启会自动置位总开关。 */}
+          {part === 'vector' && (
+            <span title={t('settings.mvVectorMasterHint')}>
+              <Switch
+                checked={vectorMaster}
+                disabled={masterBusy === 'vector'}
+                size="compact"
+                aria-label={t('settings.mvVectorMaster')}
+                onCheckedChange={(on) => void handleVectorMaster(on)}
+              />
+            </span>
+          )}
+          {part === 'decision' && (
+            <span title={t('settings.mvDecisionMasterHint')}>
+              <Switch
+                checked={decisionMaster}
+                disabled={masterBusy === 'decision'}
+                size="compact"
+                aria-label={t('settings.mvDecisionMaster')}
+                onCheckedChange={(on) => void handleDecisionMaster(on)}
+              />
             </span>
           )}
         </div>

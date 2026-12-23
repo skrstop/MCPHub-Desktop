@@ -1,6 +1,6 @@
 import type { BearerKey, User } from '@/types';
 
-type ScopeFilterTranslator = (key: string, options?: { defaultValue?: string }) => string;
+type ScopeFilterTranslator = import('i18next').TFunction;
 
 export type BearerKeyScopeFilterValue = 'all' | 'system' | `user:${string}`;
 

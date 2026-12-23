@@ -107,6 +107,16 @@ pub fn group_visible(p: &DataPrincipal, g: &crate::models::group::Group) -> bool
 
 /// 写路径归属守卫：owner 或 admin 可改。权限点（servers.manage 等）之外的
 /// 第二道门。
+/// #1670 防枚举：写操作被拒时的统一语义——资源对主体不可见时必须与
+/// 不存在同文案，防止通过报错差异枚举不可见资源。
+pub fn edit_denial_message(visible: bool, not_found: &str) -> String {
+    if visible {
+        "Permission denied".to_string()
+    } else {
+        not_found.to_string()
+    }
+}
+
 pub fn can_edit_server(p: &DataPrincipal, cfg: &crate::models::server::ServerConfig) -> bool {
     p.is_admin || cfg.owner.as_deref() == Some(&p.username)
 }

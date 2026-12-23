@@ -24,7 +24,7 @@ pub async fn list_groups(session: State<'_, SessionState>) -> Result<Vec<Group>,
 /// MCP scope paths: empty/whitespace-only, names containing `/` (scope
 /// separator — `/mcp/{group}` would truncate and silently yield an empty
 /// tools/list), and leading `$` (`$smart` is the reserved meta scope).
-fn validate_group_name(name: &str) -> Result<(), String> {
+pub(crate) fn validate_group_name(name: &str) -> Result<(), String> {
     if name.trim().is_empty() {
         return Err("group name cannot be empty".to_string());
     }
@@ -43,66 +43,48 @@ pub async fn add_group(
     payload: GroupPayload,
 ) -> Result<Group, String> {
     crate::commands::config::require_access(&session, "groups.manage").await?;
-    validate_group_name(&payload.name)?;
-    // 归属注入：owner=创建者（admin/免登录创建的归 admin）；普通用户强制本人
-    let mut payload = payload;
     let principal = crate::services::data_scope::principal_from_session(&session)
         .await
         .map_err(|e| e.to_string())?
         .ok_or("Not authenticated")?;
-    if principal.is_admin {
-        if payload.owner.is_none() {
-            payload.owner = Some(principal.username.clone());
-        }
-    } else {
-        payload.owner = Some(principal.username.clone());
-    }
-    // Origin parity: member visibility + duplicate-exposed-name validation
-    // under the acting principal (non-admin owner cannot reference invisible
-    // servers to smuggle access via the group scope).
-    payload.servers = group_service::merge_servers_for_principal(
-        &payload.servers,
-        &[],
-        &principal,
-    )
-    .await
-    .map_err(|e| e.to_string())?;
-    group_service::create(&payload).await.map_err(|e| e.to_string())
+    group_service::add_group_service(payload, &principal).await
 }
 
 #[tauri::command]
 pub async fn update_group(
     session: State<'_, SessionState>,
     id: String,
-    mut payload: GroupPayload,
+    payload: GroupPayload,
 ) -> Result<Group, String> {
     crate::commands::config::require_access(&session, "groups.manage").await?;
-    validate_group_name(&payload.name)?;
-    // 归属守卫：仅 owner 或 admin 可改；普通用户不能改归属
-    {
-        let principal = crate::services::data_scope::principal_from_session(&session)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or("Not authenticated")?;
-        if let Some(prev) = group_service::find_by_name_or_id(&id).await.map_err(|e| e.to_string())? {
-            if !crate::services::data_scope::can_edit_group(&principal, &prev) {
-                return Err("Permission denied".to_string());
-            }
-            // 归属一律保留：payload.owner 前端从不传，admin 编辑成员/配置
-            // 不应把用户持有的分组改成 admin（ownership steal）。
-            payload.owner = prev.owner.clone();
-            // Preserve members the acting (non-admin) owner cannot see so a
-            // plain save does not silently drop admin-attached members.
-            payload.servers = group_service::merge_servers_for_principal(
-                &payload.servers,
-                &prev.servers,
-                &principal,
-            )
+    let principal = crate::services::data_scope::principal_from_session(&session)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("Not authenticated")?;
+    // T16.3（上游 #1883）：pluginName 变更仅 admin，且派生名不得与他组冲突。
+    if payload.plugin_name.is_some() {
+        let current = group_service::find_by_name_or_id(&id)
             .await
             .map_err(|e| e.to_string())?;
+        if current
+            .as_ref()
+            .map(|g| g.plugin_name != payload.plugin_name)
+            .unwrap_or(true)
+        {
+            crate::commands::config::require_admin(&session).await?;
+            if let Some(name) = payload.plugin_name.as_deref() {
+                if !name.is_empty()
+                    && crate::services::plugin_marketplace::valid_plugin_name(name)
+                {
+                    let groups = group_service::list_all().await.map_err(|e| e.to_string())?;
+                    if crate::commands::git_marketplace::plugin_name_conflict(&groups, &id, name) {
+                        return Err("plugin name already in use".to_string());
+                    }
+                }
+            }
         }
     }
-    group_service::update(&id, &payload).await.map_err(|e| e.to_string())
+    group_service::update_group_service(&id, payload, &principal).await
 }
 
 #[tauri::command]
@@ -111,19 +93,15 @@ pub async fn delete_group(
     id: String,
 ) -> Result<(), String> {
     crate::commands::config::require_access(&session, "groups.manage").await?;
-    // 归属守卫：仅 owner 或 admin 可删
-    {
-        let principal = crate::services::data_scope::principal_from_session(&session)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or("Not authenticated")?;
-        if let Some(prev) = group_service::find_by_name_or_id(&id).await.map_err(|e| e.to_string())? {
-            if !crate::services::data_scope::can_edit_group(&principal, &prev) {
-                return Err("Permission denied".to_string());
-            }
-        }
+    let principal = crate::services::data_scope::principal_from_session(&session)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("Not authenticated")?;
+    // T16.3：删组同时清理 Git 市场目标文件（上游 groupService.deleteGroup removeTarget）。
+    if let Some(app) = crate::mcp::progress::get_app_handle() {
+        crate::services::git_marketplace::remove_target(app, &id);
     }
-    group_service::delete(&id).await.map_err(|e| e.to_string())
+    group_service::delete_group_service(&id, &principal).await
 }
 
 /// Paginated group search (name/description substring, empty = all).
@@ -253,6 +231,7 @@ pub async fn group_tools(
         &group_name,
         crate::services::skill_mcp_tools::SkillSurface::Http,
         principal.as_ref().map(|p| p.username.as_str()),
+        None, // #1688②：Tauri 会话无 bearer key
     )
     .await
     {
@@ -261,4 +240,32 @@ pub async fn group_tools(
         }
     }
     Ok(tools)
+}
+
+#[cfg(test)]
+mod edit_denial_tests {
+    #[test]
+    fn group_edit_denial_invisible_is_not_found() {
+        assert_eq!(
+            crate::services::data_scope::edit_denial_message(false, "Group not found"),
+            "Group not found"
+        );
+    }
+
+    #[test]
+    fn group_edit_denial_visible_is_permission_denied() {
+        assert_eq!(
+            crate::services::data_scope::edit_denial_message(true, "Group not found"),
+            "Permission denied"
+        );
+    }
+
+    #[test]
+    fn server_edit_denial_invisible_matches_none_branch() {
+        // servers.rs 五处守卫复用同一谓词，not-found 措辞取各函数 None 分支的原文
+        assert_eq!(
+            crate::services::data_scope::edit_denial_message(false, "server 'x' not found"),
+            "server 'x' not found"
+        );
+    }
 }

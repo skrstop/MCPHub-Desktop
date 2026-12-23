@@ -177,7 +177,17 @@ async fn resolve_credential_slots(
     };
     if let Some(a) = args.as_deref_mut() {
         for arg in a.iter_mut() {
+            // GHSA-52c5 parity（上游 credentialTemplate.ts）：位置凭据——
+            // 原文以 {{args.*}} 占位符开头的参数——解析后不得变成命令行
+            // 选项（绑定值以 '-' 开头 = 注入 stdio flag），拒绝启动。
+            let positional = arg.starts_with("{{args.");
             replace_all(arg);
+            if positional && arg.starts_with('-') {
+                return Err(anyhow!(
+                    "Server '{}': personal credentials cannot introduce command options",
+                    cfg.name
+                ));
+            }
         }
     }
     if let Some(u) = url.as_deref_mut() {
@@ -274,8 +284,10 @@ pub(crate) async fn build_client_for(cfg: &ServerConfig, username: &str) -> Resu
             // native MRTR, native tasks/get polling, custom headers.
             // #1382: `protocolNegotiation: 'legacy'` skips the modern probe.
             let legacy_only = cfg.protocol_negotiation.as_deref() == Some("legacy");
-            let transport =
-                RmcpHttpTransport::with_protocol_mode(&name, url, headers, legacy_only);
+            // 上游 #1787：proxySkills !== false 且 auto 协商时广告 skills 扩展。
+            let advertise_skills = !legacy_only && cfg.proxy_skills != Some(false);
+            let transport = RmcpHttpTransport::with_protocol_mode(&name, url, headers, legacy_only)
+                .with_skills_advertisement(advertise_skills);
             Ok(McpClient::new(name, Box::new(transport)))
         }
         ServerType::Openapi => {
@@ -400,6 +412,32 @@ pub(crate) async fn build_client_for(cfg: &ServerConfig, username: &str) -> Resu
             };
 
             let transport = OpenapiTransport::new(&name, transport_config);
+            Ok(McpClient::new(name, Box::new(transport)))
+        }
+        ServerType::Graphql => {
+            let graphql_cfg = cfg.graphql.as_ref()
+                .ok_or_else(|| anyhow!("GraphQL server '{}' missing graphql config", name))?;
+            let endpoint = cfg.url.as_deref()
+                .filter(|u| !u.trim().is_empty())
+                .ok_or_else(|| anyhow!("GraphQL server '{}' requires an endpoint url", name))?;
+
+            // Owner admin check gates local file reads (schemaPath / operation
+            // path) — same policy as the OpenAPI $ref file resolver.
+            let owner_is_admin = match cfg.owner.as_deref() {
+                Some(owner) if !owner.is_empty() => matches!(
+                    crate::services::user_service::find_by_username(owner).await,
+                    Ok(Some(user)) if user.role == crate::models::user::UserRole::Admin
+                ),
+                _ => false,
+            };
+
+            let mut executor = crate::services::graphql::executor::GraphqlExecutor::new(&name);
+            executor
+                .initialize(graphql_cfg, endpoint, owner_is_admin)
+                .await
+                .map_err(|e| anyhow!("GraphQL server '{}' initialize failed: {}", name, e))?;
+
+            let transport = crate::mcp::graphql_transport::GraphqlTransport::new(&name, executor);
             Ok(McpClient::new(name, Box::new(transport)))
         }
         // Builtin servers (RAG) are virtual - they have no transport and are
@@ -981,10 +1019,51 @@ pub async fn disconnected_remote_servers() -> Vec<String> {
         .collect()
 }
 
+/// #1764 parity: always-on stdio servers (not on-demand) that lost an
+/// ESTABLISHED connection (`last_connected` present — a server that never
+/// connected must not loop-retry on startup failures). These join the
+/// background recovery scheduler alongside remote servers.
+pub async fn disconnected_always_on_stdio_servers() -> Vec<String> {
+    let map = pool().read().await;
+    map.values()
+        .filter(|e| {
+            is_recoverable_always_on_stdio(
+                e.is_remote,
+                e.status.connected,
+                e.status.starting,
+                e.status.start_on_demand,
+                e.status.last_connected.is_some(),
+            )
+        })
+        .map(|e| e.status.name.clone())
+        .collect()
+}
+
+/// Pure seed predicate for #1764 always-on stdio recovery: stdio only,
+/// disconnected, not starting, not on-demand, and previously connected
+/// (startup failures — never connected — are excluded).
+fn is_recoverable_always_on_stdio(
+    is_remote: bool,
+    connected: bool,
+    starting: bool,
+    start_on_demand: bool,
+    last_connected: bool,
+) -> bool {
+    !is_remote && !connected && !starting && !start_on_demand && last_connected
+}
+
 /// Get status for a single server
 pub async fn get_status(name: &str) -> Option<ServerStatus> {
     let map = pool().read().await;
     map.get(name).map(|e| e.status.clone())
+}
+
+/// 上游 #1787：池内共享客户端句柄出口（upstream_skills 代理专用）。
+pub(crate) async fn pooled_client_arc(
+    name: &str,
+) -> Option<std::sync::Arc<tokio::sync::Mutex<crate::mcp::client::McpClient>>> {
+    let map = pool().read().await;
+    map.get(name).and_then(|e| e.client.clone())
 }
 
 /// Whether a server is configured for per-session upstream client isolation.
@@ -1108,7 +1187,12 @@ pub async fn call_tool_with_meta(
         map.get(server_name).map(|e| e.start_on_demand).unwrap_or(false)
     };
     if on_demand {
-        return super::on_demand::call_tool_on_demand(server_name, tool_name, arguments).await;
+        // #1876 工具归属：调用期间登记 (server, tool)，stderr 行据此归属。
+        crate::services::app_logger::track_running_tool(server_name, tool_name);
+        let result =
+            super::on_demand::call_tool_on_demand(server_name, tool_name, arguments).await;
+        crate::services::app_logger::untrack_running_tool(server_name, tool_name);
+        return result;
     }
     let client_arc = {
         let map = pool().read().await;
@@ -1121,7 +1205,10 @@ pub async fn call_tool_with_meta(
             .ok_or_else(|| anyhow!("Server '{}' is still starting", server_name))?
     }; // pool read lock released before the upstream call
     let client = client_arc.lock().await;
+    // #1876 工具归属：调用期间登记 (server, tool)，stderr 行据此归属。
+    crate::services::app_logger::track_running_tool(server_name, tool_name);
     let result = client.call_tool_with_meta(tool_name, arguments, request_meta).await;
+    crate::services::app_logger::untrack_running_tool(server_name, tool_name);
     mark_pool_disconnected_if_dead(server_name, &client_arc, &client).await;
     drop(client);
     result
@@ -1257,6 +1344,7 @@ pub async fn call_tool_for_viewer(
                 "",
                 crate::services::skill_mcp_tools::SkillSurface::Internal,
                 viewer,
+                None, // #1688②：内部派发无 bearer key
             )
             .await
             .map_err(|e| anyhow!(e))?;
@@ -1446,6 +1534,24 @@ mod tests {
                 "same server name must share one connect lock");
     }
 
+    // ── #1764 always-on stdio 自愈恢复种子谓词（表驱动） ─────────────────
+
+    #[test]
+    fn always_on_stdio_recovery_seed_predicate() {
+        use super::is_recoverable_always_on_stdio as seed;
+        // 已建立连接后断连的 always-on stdio：恢复。
+        assert!(seed(false, false, false, false, true));
+        // 从未连上（启动失败）：不恢复（上游 #1764 语义）。
+        assert!(!seed(false, false, false, false, false));
+        // 远程服务器走 #1385 通道，不进 stdio 种子。
+        assert!(!seed(true, false, false, false, true));
+        // on-demand stdio 由 T9.2 exit watcher 管，互斥。
+        assert!(!seed(false, false, false, true, true));
+        // 连接中 / 启动中：不种子。
+        assert!(!seed(false, true, false, false, true));
+        assert!(!seed(false, false, true, false, true));
+    }
+
     // ── 凭据槽位与占位符解析（连接链路实际使用） ─────────────────────────
 
     fn cred_server(name: &str, mut json: serde_json::Value) -> ServerConfig {
@@ -1483,6 +1589,31 @@ mod tests {
         assert_eq!(env.get("PLAIN").unwrap(), "keep");
         assert!(!env.contains_key(""), "空 key 行应被丢弃");
         assert_eq!(env.get("CUSTOM").unwrap(), "cv", "env 槽位直接注入");
+    }
+
+    #[tokio::test]
+    async fn credential_positional_arg_cannot_introduce_option() {
+        // GHSA-52c5 parity：位置凭据（原文以 {{args.*}} 开头）解析为 '-'
+        // 开头的值 = 注入 stdio 选项，必须拒绝启动。
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let server = format!("cred-opt-{suffix}");
+        let u = format!("cred_opt_user_{suffix}");
+        crate::services::user_prefs::set_credential(&u, &server, "TOKEN", "--evil").await.unwrap();
+        crate::services::user_prefs::set_credential(&u, &server, "SAFE", "plain").await.unwrap();
+
+        let cfg = cred_server(&server, serde_json::json!({
+            "type": "stdio",
+            "command": "echo",
+            "args": ["{{args.TOKEN}}", "--k={{args.TOKEN}}", "{{args.SAFE}}"],
+            "credentialTemplate": [
+                {"target": "args", "name": "TOKEN"},
+                {"target": "args", "name": "SAFE"}
+            ]
+        }));
+        let err = super::resolve_stdio_env_args(&cfg, &u).await.unwrap_err();
+        assert!(err.to_string().contains("cannot introduce command options"), "{err}");
+        // 非位置引用（--k={{args.TOKEN}}）不触发守卫——仅位置占位符受限。
     }
 
     #[tokio::test]

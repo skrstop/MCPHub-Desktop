@@ -7,6 +7,7 @@ import CredentialsSection from './CredentialsSection';
 
 const h = vi.hoisted(() => ({
   invokeMock: vi.fn(),
+  servers: undefined as unknown[] | undefined,
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -19,7 +20,7 @@ vi.mock('@/contexts/ToastContext', () => ({
 
 // CredentialsSection 读服务器声明的槽位做 key 提示（useServerData → useServerContext）
 vi.mock('@/hooks/useServerData', () => ({
-  useServerData: () => ({ servers: [] }),
+  useServerData: () => ({ servers: h.servers ?? [] }),
 }));
 
 describe('CredentialsSection', () => {
@@ -103,5 +104,37 @@ describe('CredentialsSection 折叠（#2 伸缩）', () => {
     // 添加表单出现且卡片未折叠
     expect(screen.getByPlaceholderText('credentials.serverPlaceholder')).toBeTruthy();
     expect(document.querySelector('table')).toBeTruthy();
+  });
+});
+
+describe('CredentialsSection #1767 prefixApplied', () => {
+  afterEach(() => {
+    h.servers = undefined;
+    cleanup();
+  });
+
+  it('renders prefixApplied hint for slots that declare a prefix', async () => {
+    h.servers = [
+      {
+        name: 'srv-a',
+        config: {
+          credentialTemplate: [
+            { target: 'headers', name: 'X-Token', label: 'Token', prefix: 'Bearer ' },
+            { target: 'headers', name: 'X-Plain', label: 'Plain' },
+          ],
+        },
+      },
+    ];
+    h.invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === 'list_user_credentials') return Promise.resolve([]);
+      return Promise.resolve(null);
+    });
+    render(<CredentialsSection />);
+    // 选中声明了槽位的服务器后，key 提示区才渲染
+    fireEvent.change(screen.getByPlaceholderText(/server/i), { target: { value: 'srv-a' } });
+    // 本测试环境 t() 返回键名（全局 i18n mock），插值由 i18n 运行时负责；
+    // 此处断言条件渲染：仅声明了 prefix 的槽位出现提示 span。
+    await waitFor(() => expect(screen.getAllByText('credentials.prefixApplied')).toHaveLength(1));
+    expect(screen.queryByTitle('X-Plain')).toBeTruthy();
   });
 });

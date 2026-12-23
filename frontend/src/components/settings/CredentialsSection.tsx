@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { Fragment, useState, useEffect, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { KeyRound, Plus, Trash2, Copy, Pencil } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
@@ -258,17 +258,26 @@ const CredentialsSection: React.FC = () => {
                       {t('credentials.noServerKeys')}
                     </span>
                   )}
-                  {serverKeyHints.map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      title={k}
-                      className="hub-tag text-[11px] cursor-pointer hover:border-[var(--hub-ink-3)]"
-                      onClick={() => setCredName(k)}
-                    >
-                      {hintLabel(k)}
-                    </button>
-                  ))}
+                  {serverKeyHints.map((k) => {
+                    const prefix = slots.find((sl) => sl.name === k)?.prefix;
+                    return (
+                      <Fragment key={k}>
+                        <button
+                          type="button"
+                          title={k}
+                          className="hub-tag text-[11px] cursor-pointer hover:border-[var(--hub-ink-3)]"
+                          onClick={() => setCredName(k)}
+                        >
+                          {hintLabel(k)}
+                        </button>
+                        {prefix ? (
+                          <span className="text-[11px] text-[var(--hub-ink-3)]">
+                            {t('credentials.prefixApplied', { prefix: prefix.trimEnd() })}
+                          </span>
+                        ) : null}
+                      </Fragment>
+                    );
+                  })}
                 </div>
               }
               <div className="flex items-center gap-2">

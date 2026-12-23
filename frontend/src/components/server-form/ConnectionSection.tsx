@@ -4,6 +4,7 @@ import type { CredentialSlot, EnvVar, ServerFormData } from '@/types';
 import TagInput from '../ui/TagInput';
 import { SERVER_NAME_MAX_LENGTH, SERVER_NAME_PATTERN } from '../../utils/serverName';
 import type { ServerType } from '../../utils/serverFormUi';
+import { GraphQLConnectionFields } from './GraphQLConnectionFields';
 import {
   ArgumentListEditor,
   FieldLabel,
@@ -108,6 +109,7 @@ interface ConnectionSectionProps {
   serverType: ServerType;
   onServerTypeChange: (type: ServerType) => void;
   canInstallStdio: boolean;
+  isAdmin: boolean;
   isEdit: boolean;
   enforceNamePattern: boolean;
   tagSuggestions: string[];
@@ -132,6 +134,7 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
   serverType,
   onServerTypeChange,
   canInstallStdio,
+  isAdmin,
   isEdit,
   enforceNamePattern,
   tagSuggestions,
@@ -266,7 +269,19 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
         </div>
 
         <div className="pt-3 border-t border-[var(--hub-line-2)] space-y-4">
-          {serverType === 'openapi' ? (
+          {serverType === 'graphql' ? (
+            <GraphQLConnectionFields
+              formData={formData}
+              setFormData={setFormData}
+              canUseLocalFiles={isAdmin}
+              headerVars={headerVars}
+              onAddHeaderVar={onAddHeaderVar}
+              onHeaderVarChange={onHeaderVarChange}
+              onRevealHeaderVar={onRevealHeaderVar}
+              onRemoveHeaderVar={onRemoveHeaderVar}
+              onFieldMutated={onFieldMutated}
+            />
+          ) : serverType === 'openapi' ? (
             <>
               <div>
                 <FieldLabel>{t('server.openapi.inputMode')}</FieldLabel>

@@ -89,7 +89,9 @@ fn launch_config_bytes(cfg: &ServerConfig) -> Vec<u8> {
 }
 
 fn scrypt_digest(input: &[u8], salt: &[u8]) -> [u8; 32] {
-    let params = scrypt::Params::new(11, 8, 1, 32).expect("static scrypt params are valid");
+    // 0.12: Params::new 无 output_len 参；低层 scrypt() 按输出切片长度（32B）取长，
+    // 与旧 `Params::new(11, 8, 1, 32)` 逐字节等价。
+    let params = scrypt::Params::new(11, 8, 1).expect("static scrypt params are valid");
     let mut out = [0u8; 32];
     scrypt::scrypt(input, salt, &params, &mut out).expect("scrypt with valid params cannot fail");
     out
@@ -208,6 +210,19 @@ mod tests {
             "name": name, "serverType": "stdio", "command": "node",
         }))
         .expect("cfg")
+    }
+
+    #[test]
+    fn capability_fingerprint_excludes_tags() {
+        let mut a = test_cfg("tags-srv");
+        a.tags = Some(vec!["sql".to_string()]);
+        let mut b = a.clone();
+        b.tags = Some(vec!["perf".to_string(), "db".to_string()]);
+        // launch_fingerprint 带 per-save salt（nanos + pid）→ 两次调用必不等，只能比 launch_config_bytes
+        assert_eq!(launch_config_bytes(&a), launch_config_bytes(&b), "tags 不得进启动配置指纹");
+        // 交叉验证：任一方的指纹都能通过另一方的 verify_fingerprint
+        assert!(verify_fingerprint(&a, &launch_fingerprint(&b)));
+        assert!(verify_fingerprint(&b, &launch_fingerprint(&a)));
     }
 
     #[tokio::test]

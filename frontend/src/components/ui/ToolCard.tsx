@@ -18,7 +18,13 @@ import {
   resetToolDescription,
   updateToolHiddenParams,
   updateToolResultCompression,
+  getToolTags,
+  updateToolTags,
 } from '@/services/toolService';
+import { useServerContext } from '@/contexts/ServerContext';
+import { getServerTagList, tagKey, SERVER_TAG_MAX_LENGTH } from '@/utils/serverTags';
+import { addToolTag, removeToolTag } from '@/utils/toolTags';
+import TagInput from './TagInput';
 import { useSettingsData } from '@/hooks/useSettingsData';
 import { useToast } from '@/contexts/ToastContext';
 import { Switch } from './ToggleGroup';
@@ -71,6 +77,84 @@ const ToolCard = ({ tool, server, isNew = false, readOnly = false, onToggle, onD
   const [isRunning, setIsRunning] = useState(false);
   const [result, setResult] = useState<ToolCallResult | null>(null);
   const [isEditingDescription, setIsEditingDescription] = useState(false);
+  // #1720 L2：工具级标签（自包含：挂载拉取 + 失败回滚同描述编辑模式）
+  const [toolTags, setToolTags] = useState<string[]>([]);
+  // 最近一次「已落库」的标签值（加载成功/保存成功后更新）；失败回滚到它
+  const lastSavedTagsRef = useRef<string[]>([]);
+  const { allServers } = useServerContext();
+  const serverTags = getServerTagList(
+    allServers.find((s) => s.name === server) ?? ({ name: server } as never),
+  );
+  // 有效标签合并展示：服务器标签优先且不可删；大小写不敏感重复只显示服务器那份
+  const serverTagKeys = new Set(serverTags.map(tagKey));
+  const effectiveToolTagList = [
+    ...serverTags,
+    ...toolTags.filter((t) => !serverTagKeys.has(tagKey(t))),
+  ];
+
+  useEffect(() => {
+    let cancelled = false;
+    getToolTags(server, tool.name).then((tags) => {
+      if (!cancelled) {
+        setToolTags(tags);
+        lastSavedTagsRef.current = tags;
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [server, tool.name]);
+
+  // 上游 #1753：增删走 toolTags 纯函数（五态：empty/too_long/inherited/
+  // duplicate/added），继承/超长给 toast 反馈；删除大小写不敏感。
+  // 变更即落库（乐观 UI + 失败回滚到 lastSavedTagsRef）：此前仅 setState 不保存，
+  // 用户不点 ✓ 按钮就关卡片会丢编辑——再次打开不显示（#1720 L2 验收缺陷）。
+  const handleToolTagsChange = (next: string[]) => {
+    const added = next.filter((t) => !toolTags.some((c) => tagKey(c) === tagKey(t)));
+    const removed = toolTags.filter((t) => !next.some((c) => tagKey(c) === tagKey(t)));
+    let optimistic: string[] | null = null;
+    if (added.length > 0) {
+      const outcome = addToolTag(toolTags, serverTags, added.join(','));
+      if (outcome.status === 'too_long') {
+        showToast(t('tool.tagTooLong', { max: SERVER_TAG_MAX_LENGTH }), 'error');
+        return;
+      }
+      if (outcome.status === 'inherited') {
+        showToast(t('tool.tagAlreadyInherited', { tag: outcome.tag }), 'info');
+        return;
+      }
+      if (outcome.status === 'added') {
+        if (outcome.skippedInherited.length > 0) {
+          showToast(t('tool.tagAlreadyInherited', { tag: outcome.skippedInherited[0] }), 'info');
+        }
+        optimistic = outcome.tags;
+      }
+      return;
+    }
+    if (removed.length > 0) {
+      optimistic = removeToolTag(toolTags, removed[0]);
+    }
+    if (optimistic !== null) void persistToolTags(optimistic);
+  };
+
+  const persistToolTags = async (next: string[]) => {
+    if (readOnly) return;
+    const snapshot = lastSavedTagsRef.current;
+    setToolTags(next);
+    try {
+      const result = await updateToolTags(server, tool.name, next);
+      if (result.success) {
+        lastSavedTagsRef.current = next;
+      } else {
+        setToolTags(snapshot);
+        showToast(result.error || t('tool.tagsSaveFailed'), 'error');
+      }
+    } catch (error) {
+      setToolTags(snapshot);
+      showToast(t('tool.tagsSaveFailed'), 'error');
+      console.error('Error updating tool tags:', error);
+    }
+  };
   const [isResettingDescription, setIsResettingDescription] = useState(false);
   const [customDescription, setCustomDescription] = useState(tool.description || '');
   const descriptionInputRef = useRef<HTMLInputElement>(null);
@@ -437,6 +521,44 @@ const ToolCard = ({ tool, server, isNew = false, readOnly = false, onToggle, onD
             )}
           </span>
         </div>
+        {/* #1720 L2：工具级标签编辑区（服务器标签只读 chip + 工具标签可删 + TagInput） */}
+        {!readOnly && (
+          <div
+            className="flex flex-wrap items-center gap-1.5 px-3 pb-2"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span
+              className="text-[10px] font-medium uppercase tracking-wide"
+              style={{ color: 'var(--hub-ink-3)' }}
+              title={t('tool.tagsHelp')}
+            >
+              {t('tool.tags')}
+            </span>
+            {serverTags.map((tag) => (
+              <span
+                key={tag}
+                className="inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px]"
+                style={{
+                  color: 'var(--hub-ink-2)',
+                  borderColor: 'var(--hub-line)',
+                  borderStyle: 'dashed',
+                  background: 'var(--hub-bg-2)',
+                }}
+                title={t('tool.inheritedTagTooltip')}
+              >
+                {tag}
+                <span style={{ fontSize: 10, opacity: 0.8 }}>{t('tool.inheritedFromServer')}</span>
+              </span>
+            ))}
+            <div className="flex-1 min-w-[180px] max-w-[280px]">
+              <TagInput
+                value={toolTags}
+                onChange={handleToolTagsChange}
+                placeholder={t('tool.tagsPlaceholder')}
+              />
+            </div>
+          </div>
+        )}
         <div className="flex items-center gap-1.5 flex-shrink-0">
           {cost != null && (
             <span

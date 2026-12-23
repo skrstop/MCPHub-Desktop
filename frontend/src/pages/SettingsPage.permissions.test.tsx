@@ -43,7 +43,6 @@ const h = vi.hoisted(() => {
       installConfig: { baseUrl: 'http://localhost:23333', pythonIndexUrl: '', npmRegistry: '' },
       smartRoutingConfig: { enabled: false },
       toolResultCompressionConfig: { enabled: false, maxTokens: 2000, threshold: 500, strategy: 'truncate' },
-      mcpRouterConfig: { apiKey: '', baseUrl: '' },
       oauthServerConfig: { enabled: false },
       nameSeparator: '::',
       enableSessionRebuild: false,
@@ -63,7 +62,6 @@ const h = vi.hoisted(() => {
       updateSmartRoutingConfigBatch: vi.fn(),
       updateToolResultCompressionConfig: vi.fn(),
       updateToolResultCompressionConfigBatch: vi.fn(),
-      updateMCPRouterConfig: vi.fn(),
       updateOAuthServerConfig: vi.fn(),
       updateNameSeparator: vi.fn(),
       updateSessionRebuild: vi.fn(),
@@ -77,7 +75,7 @@ const h = vi.hoisted(() => {
   };
 });
 
-vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
+vi.mock('react-router', () => ({ useNavigate: () => vi.fn() }));
 vi.mock('@/hooks/useSettingsData', () => ({ useSettingsData: () => h.settingsData }));
 vi.mock('@/hooks/useRagData', () => ({ useRagData: () => ({}) }));
 vi.mock('@/services/groupService', () => ({ searchGroups: (...a: unknown[]) => h.searchGroupsMock(...a) }));
@@ -94,7 +92,6 @@ vi.mock('@/components/settings/BearerKeysSection', () => ({ default: (p: unknown
 vi.mock('@/components/settings/SmartRoutingSection', () => ({ default: (p: unknown) => h.stub('smartRouting')(p) }));
 vi.mock('@/components/settings/ToolResultCompressionSection', () => ({ default: (p: unknown) => h.stub('toolCompression')(p) }));
 vi.mock('@/components/settings/OAuthServerSection', () => ({ default: (p: unknown) => h.stub('oauth')(p) }));
-vi.mock('@/components/settings/McpRouterSection', () => ({ default: (p: unknown) => h.stub('mcpRouter')(p) }));
 vi.mock('@/components/settings/SystemSettingsSection', () => ({ default: (p: unknown) => h.stub('nameSeparator')(p) }));
 vi.mock('@/components/settings/RouteConfigSection', () => ({ default: (p: unknown) => h.stub('routing')(p) }));
 vi.mock('@/components/settings/InstallConfigSection', () => ({ default: (p: unknown) => h.stub('install')(p) }));

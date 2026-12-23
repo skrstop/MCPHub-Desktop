@@ -97,6 +97,7 @@ export const PERMISSION_TREE: PermNode[] = [
       { key: 'settings.install', labelKey: 'settings.installConfig' },
       { key: 'settings.export', labelKey: 'settings.exportMcpSettings' },
       { key: 'settings.dataCleanup', labelKey: 'settings.dataCleanup.title' },
+      { key: 'settings.skillConfig', labelKey: 'settings.skillConfig.title' },
     ],
   },
 ];

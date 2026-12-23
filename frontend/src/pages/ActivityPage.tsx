@@ -3,6 +3,7 @@ import { copyText } from "@/utils/clipboard";
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import { useToast } from "@/contexts/ToastContext";
 import { createPortal } from 'react-dom';
+import { Eye } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   Activity,
@@ -18,6 +19,7 @@ import {
   clearAllActivities,
 } from '@/services/activityService';
 import Pagination from '@/components/ui/Pagination';
+import { Select } from '@/components/ui/Select';
 import SearchableSelect from '@/components/ui/SearchableSelect';
 import { usePermissionPoint } from '@/utils/domainAccess';
 
@@ -30,6 +32,16 @@ interface PaginationInfo {
   hasNextPage: boolean;
   hasPrevPage: boolean;
 }
+
+const TH_STYLE: React.CSSProperties = {
+  padding: '9px 12px',
+  textAlign: 'left',
+  fontSize: 11,
+  color: 'var(--hub-ink-3)',
+  textTransform: 'uppercase',
+  letterSpacing: '0.08em',
+  fontWeight: 500,
+};
 
 const ActivityPage: React.FC = () => {
   // 多用户体系：清空按钮仅 logs.manage 授权可见
@@ -410,110 +422,134 @@ const ActivityPage: React.FC = () => {
 
     return (
       <div className="hub-card overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full" style={{ minWidth: 900 }}>
-            <thead style={{ background: 'var(--hub-bg-2)' }}>
-              <tr>
-                {[
-                  t('activity.timestamp'),
-                  t('activity.server'),
-                  t('activity.tool'),
-                  t('activity.duration'),
-                  t('activity.status'),
-                  t('activity.group'),
-                  t('activity.key'),
-                  t('activity.operator'),
-                  t('activity.sourceIp'),
-                  t('common.actions'),
-                ].map((label) => (
-                  <th
-                    key={label}
-                    className="hub-mono"
-                    style={{
-                      padding: '9px 14px',
-                      textAlign: 'left',
-                      fontSize: 11,
-                      color: 'var(--hub-ink-3)',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.08em',
-                      fontWeight: 500,
-                    }}
-                  >
-                    {label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {activities.map((activity) => (
+        <table className="w-full table-fixed">
+          <thead style={{ background: 'var(--hub-bg-2)' }}>
+            <tr>
+              <th className="hub-mono w-[104px] md:w-[128px]" style={TH_STYLE}>
+                {t('activity.timestamp')}
+              </th>
+              <th className="hub-mono" style={TH_STYLE}>
+                {t('activity.call')}
+              </th>
+              <th
+                className="hub-mono hidden w-[88px] md:table-cell"
+                style={{ ...TH_STYLE, textAlign: 'right' }}
+              >
+                {t('activity.duration')}
+              </th>
+              <th className="hub-mono w-[92px] md:w-[104px]" style={TH_STYLE}>
+                {t('activity.status')}
+              </th>
+              <th className="hub-mono hidden w-[200px] lg:table-cell xl:w-[240px]" style={TH_STYLE}>
+                {t('activity.source')}
+              </th>
+              <th className="w-[52px]" style={TH_STYLE}>
+                <span className="sr-only">{t('common.actions')}</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {activities.map((activity) => {
+              const time = new Date(activity.createdAt);
+              const sourceMeta = [
+                activity.group,
+                activity.keyName,
+                activity.username,
+                activity.sourceIp,
+              ]
+                .filter(Boolean)
+                .join(' · ');
+              return (
                 <tr
                   key={activity.id}
-                  className="transition-colors hover:bg-[var(--hub-surface-hover)]"
+                  onClick={() => handleViewDetails(activity)}
+                  className="cursor-pointer transition-colors hover:bg-[var(--hub-surface-hover)]"
                   style={{ borderTop: '1px solid var(--hub-line-2)' }}
                 >
                   <td
-                    className="hub-mono whitespace-nowrap"
-                    style={{ padding: '10px 14px', fontSize: 12, color: 'var(--hub-ink-2)' }}
+                    className="hub-mono hub-num px-3 py-2.5"
+                    title={formatTimestamp(activity.createdAt)}
                   >
-                    {formatTimestamp(activity.createdAt)}
+                    <div
+                      className="whitespace-nowrap text-[12px]"
+                      style={{ color: 'var(--hub-ink-2)' }}
+                    >
+                      {time.toLocaleTimeString()}
+                    </div>
+                    <div
+                      className="whitespace-nowrap text-[11px]"
+                      style={{ color: 'var(--hub-ink-3)' }}
+                    >
+                      {time.toLocaleDateString()}
+                    </div>
                   </td>
-                  <td style={{ padding: '10px 14px' }}>
-                    <span className="hub-tag">{activity.server}</span>
-                  </td>
-                  <td style={{ padding: '10px 14px' }}>
-                    <span className="hub-tag accent">{activity.tool}</span>
+                  <td className="px-3 py-2.5">
+                    <div>
+                      <span className="hub-tag accent max-w-full" title={activity.tool}>
+                        <span className="truncate">{activity.tool}</span>
+                      </span>
+                    </div>
+                    <div className="mt-1">
+                      <span className="hub-tag max-w-full" title={activity.server}>
+                        <span className="truncate">{activity.server}</span>
+                      </span>
+                    </div>
                   </td>
                   <td
-                    className="hub-mono hub-num whitespace-nowrap"
-                    style={{ padding: '10px 14px', fontSize: 12, color: 'var(--hub-ink-2)' }}
+                    className="hub-mono hub-num hidden whitespace-nowrap px-3 py-2.5 text-right text-[12px] md:table-cell"
+                    style={{ color: 'var(--hub-ink-2)' }}
                   >
                     {formatDuration(activity.duration)}
                   </td>
-                  <td style={{ padding: '10px 14px' }} className="whitespace-nowrap">
+                  <td className="px-3 py-2.5">
                     <span
-                      className={`hub-status ${activity.status === 'success' ? 'ok' : 'err'}`}
+                      className={`hub-status max-w-full ${activity.status === 'success' ? 'ok' : 'err'}`}
                     >
                       <span className="hub-dot" />
-                      {activity.status === 'success'
-                        ? t('activity.statusSuccess')
-                        : t('activity.statusError')}
+                      <span className="hub-status-label">
+                        {activity.status === 'success'
+                          ? t('activity.statusSuccess')
+                          : t('activity.statusError')}
+                      </span>
                     </span>
                   </td>
-                  <td
-                    style={{ padding: '10px 14px', fontSize: 12, color: 'var(--hub-ink-3)' }}
-                  >
-                    {activity.group || '—'}
-                  </td>
-                  <td
-                    style={{ padding: '10px 14px', fontSize: 12, color: 'var(--hub-ink-3)' }}
-                  >
-                    {activity.keyName || '—'}
-                  </td>
-                  <td
-                    style={{ padding: '10px 14px', fontSize: 12, color: 'var(--hub-ink-3)' }}
-                  >
-                    {activity.username || '—'}
-                  </td>
-                  <td
-                    className="hub-mono whitespace-nowrap"
-                    style={{ padding: '10px 14px', fontSize: 12, color: 'var(--hub-ink-3)' }}
-                  >
-                    {activity.sourceIp || '—'}
-                  </td>
-                  <td style={{ padding: '10px 14px' }} className="whitespace-nowrap">
-                    <button
-                      onClick={() => handleViewDetails(activity)}
-                      className="hub-btn ghost sm whitespace-nowrap"
-                      style={{ color: 'var(--hub-accent)' }}
+                  <td className="hidden px-3 py-2.5 lg:table-cell">
+                    <div
+                      className="truncate text-[12px]"
+                      style={{ color: 'var(--hub-ink-2)' }}
+                      title={activity.username || undefined}
                     >
-                      {t('common.view')}
+                      {activity.username || '—'}
+                    </div>
+                    {sourceMeta && (
+                      <div
+                        className="hub-mono truncate text-[11px]"
+                        style={{ color: 'var(--hub-ink-3)' }}
+                        title={sourceMeta}
+                      >
+                        {sourceMeta}
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-2 py-2.5 text-right">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleViewDetails(activity);
+                      }}
+                      className="hub-icon-btn sm"
+                      aria-label={t('common.view')}
+                      title={t('common.view')}
+                    >
+                      <Eye size={14} aria-hidden="true" />
                     </button>
                   </td>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
     );
   };
@@ -539,7 +575,7 @@ const ActivityPage: React.FC = () => {
             <button
               onClick={() => { setShowDetailModal(false); setShowResponseModal(false); }}
               className="hub-icon-btn sm"
-              aria-label="close"
+              aria-label={t('app.closeButton')}
             >
               <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path
@@ -711,7 +747,7 @@ const ActivityPage: React.FC = () => {
               <button
                 onClick={() => setShowResponseModal(false)}
                 className="hub-icon-btn"
-                aria-label="Close"
+                aria-label={t('app.closeButton')}
               >
                 <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
                   <path
@@ -743,7 +779,7 @@ const ActivityPage: React.FC = () => {
         <div>
           <h1 className="hub-h1">{t('activity.title')}</h1>
           <p className="hub-sub">
-            <span className="hub-num">{pagination?.total ?? activities.length}</span> {t('common.entries')}
+            <span className="hub-num">{pagination?.total ?? activities.length}</span> {t('common.countEntry', { count: pagination?.total ?? activities.length })}
           </p>
         </div>
         {canClearLogs && (
@@ -780,7 +816,7 @@ const ActivityPage: React.FC = () => {
           }}
         >
           <span className="truncate text-[13px]">{error}</span>
-          <button className="hub-icon-btn sm" onClick={() => setError(null)} aria-label="close">
+          <button className="hub-icon-btn sm" onClick={() => setError(null)} aria-label={t('app.closeButton')}>
             <svg
               xmlns="http://www.w3.org/2000/svg"
               className="h-3 w-3"
@@ -833,21 +869,23 @@ const ActivityPage: React.FC = () => {
               <label htmlFor="perPage" className="text-sm text-gray-500 dark:text-gray-400">
                 {t('common.itemsPerPage')}:
               </label>
-              <select
+              <Select
                 id="perPage"
-                value={itemsPerPage}
-                onChange={(e) => {
-                  setItemsPerPage(Number(e.target.value));
+                value={String(itemsPerPage)}
+                onChange={(nextValue) => {
+                  setItemsPerPage(Number(nextValue));
                   setCurrentPage(1);
                 }}
                 disabled={isLoading}
-                className="border border-gray-300 dark:border-gray-600 rounded p-1 text-sm dark:bg-gray-700 dark:text-white outline-none disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <option value={10}>10</option>
-                <option value={20}>20</option>
-                <option value={50}>50</option>
-                <option value={100}>100</option>
-              </select>
+                size="sm"
+                className="w-20"
+                options={[
+                  { value: '10', label: '10' },
+                  { value: '20', label: '20' },
+                  { value: '50', label: '50' },
+                  { value: '100', label: '100' },
+                ]}
+              />
             </div>
           </div>
         </>

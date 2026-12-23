@@ -27,13 +27,20 @@ import {
   RefreshCw,
   Check,
   Globe,
+  SlidersHorizontal,
+  History,
+  Info,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
-import { apiGet } from '@/utils/fetchInterceptor';
+import SkillRevisionHistory from '@/components/skills/SkillRevisionHistory';
+import { Select } from '@/components/ui/Select';
+import { apiGet, apiPut } from '@/utils/fetchInterceptor';
 import Pagination from '@/components/ui/Pagination';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
 import DiscoverDialog from '@/components/skills/DiscoverDialog';
 import SkillPublicationForm from '@/components/skills/SkillPublicationForm';
+import VisibilityLabel from '@/components/ui/VisibilityLabel';
+import { skillPublicationFeedbackKey } from '@/utils/skillPublication';
 import {
   scanSkillsForImport,
   scanFolderForSkills,
@@ -42,6 +49,8 @@ import {
   openAgentPath,
   openSkillLibrary,
   pickDirectory,
+  pickSkillArchive,
+  importSkillArchive,
   createSkillAgent,
   deleteSkillAgent,
   updateSkillSharing,
@@ -155,10 +164,12 @@ interface ImportDialogProps {
     items: Array<{ agentId: string; dirName: string; path?: string }>,
   ) => Promise<{ success: boolean; message?: string }>;
   onImported?: () => void;
+  /** 同名冲突挂起（ask 模式）：交给父层三选弹层（B13 验收 #6：zip 归档导入同口径）。 */
+  onConflict?: (items: Array<{ agentId: string; dirName: string }>) => void;
   onClose: () => void;
 }
 
-const ImportDialog: React.FC<ImportDialogProps> = ({ onImport, onImported, onClose }) => {
+export const ImportDialog: React.FC<ImportDialogProps> = ({ onImport, onImported, onConflict, onClose }) => {
   const { t } = useTranslation();
   const { showToast } = useToast();
   const [scanning, setScanning] = useState(true);
@@ -181,11 +192,13 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ onImport, onImported, onClo
   const [hideEmptyAgents, setHideEmptyAgents] = useState(true);
   // 镜像上游 SkillImportDialog：顶部来源选择表单。本地目录进入第二步
   // （desktop 批量扫描+勾选优势保留）；URL 来源单输入框直接导入。
-  const [source, setSource] = useState<'directory' | 'github' | 'skills-sh'>('directory');
+  const [source, setSource] = useState<'directory' | 'archive' | 'github' | 'skills-sh'>('directory');
   const [step, setStep] = useState<'form' | 'scan'>('form');
   const [url, setUrl] = useState('');
   const [remoteBusy, setRemoteBusy] = useState(false);
   const [remoteError, setRemoteError] = useState<string | null>(null);
+  // T3.7：zip 归档导入（选中的 .zip 绝对路径）
+  const [archivePath, setArchivePath] = useState<string | null>(null);
 
   useEffect(() => {
     if (step !== 'scan') return;
@@ -251,6 +264,54 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ onImport, onImported, onClo
       setRemoteError(err instanceof Error ? err.message : t('skills.importError'));
     } finally {
       void cleanupRemoteSkill().catch(() => undefined);
+      setRemoteBusy(false);
+    }
+  };
+
+  const handleSelectArchive = async () => {
+    try {
+      const picked = await pickSkillArchive();
+      if (!picked) return; // cancelled
+      setArchivePath(picked);
+      setRemoteError(null);
+    } catch (err) {
+      setRemoteError(err instanceof Error ? err.message : t('skills.importError'));
+    }
+  };
+
+  const handleArchiveImport = async () => {
+    if (!archivePath) {
+      setRemoteError(t('skills.invalidArchive'));
+      return;
+    }
+    setRemoteBusy(true);
+    setRemoteError(null);
+    try {
+      const result = await importSkillArchive(archivePath);
+      // 同名冲突（ask 模式）：挂起条目交给父层三选弹层（与 scan 导入同口径），
+      // 不再静默覆盖（#1720 L2 / B13 验收 #6）。
+      const conflicts = (result?.results ?? []).filter((r) => r.conflict);
+      if (conflicts.length > 0) {
+        onConflict?.(conflicts.map((c) => ({ agentId: '__manual__', dirName: ('dirName' in c ? c.dirName : c.dir_name) ?? '' })));
+        onClose();
+        return;
+      }
+      const count = result?.successCount ?? 0;
+      if (count > 0) {
+        showToast(t('skills.importSuccess', { count }), 'success');
+        onImported?.();
+        onClose();
+      } else {
+        const detail = (result?.results ?? [])
+          .filter((r) => !r.success && r.message)
+          .map((r) => r.message)
+          .join('; ');
+        setRemoteError(detail || t('skills.importError'));
+      }
+    } catch (err) {
+      // Rust 校验错误 message 直显（不落 i18n 键）。
+      setRemoteError(err instanceof Error ? err.message : t('skills.importError'));
+    } finally {
       setRemoteBusy(false);
     }
   };
@@ -415,23 +476,46 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ onImport, onImported, onClo
             <div className="space-y-4" style={{ paddingTop: 4 }}>
               <label className="flex flex-col gap-1">
                 <span className="hub-sect">{t('skills.importSource')}</span>
-                <select
-                  className="hub-input"
+                <Select
+                  className="w-full"
                   value={source}
-                  onChange={(e) => {
-                    setSource(e.target.value as 'directory' | 'github' | 'skills-sh');
+                  onChange={(nextValue) => {
+                    setSource(nextValue as 'directory' | 'archive' | 'github' | 'skills-sh');
                     setUrl('');
                     setRemoteError(null);
+                    if (nextValue !== 'archive') setArchivePath(null);
                   }}
-                >
-                  <option value="directory">{t('skills.importSourceLocal')}</option>
-                  <option value="github">GitHub</option>
-                  <option value="skills-sh">skills.sh</option>
-                </select>
+                  options={[
+                    { value: 'directory', label: t('skills.importSourceLocal') },
+                    { value: 'archive', label: t('skills.importSourceArchive') },
+                    { value: 'github', label: 'GitHub' },
+                    { value: 'skills-sh', label: 'skills.sh' },
+                  ]}
+                />
               </label>
               {source === 'directory' ? (
                 <div className="text-[12.5px]" style={{ color: 'var(--hub-ink-3)' }}>
                   {t('skills.importSourceLocalHint')}
+                </div>
+              ) : source === 'archive' ? (
+                <div className="space-y-2">
+                  <button onClick={handleSelectArchive} className="hub-btn" disabled={remoteBusy}>
+                    {t('skills.importSourceArchive')}
+                  </button>
+                  {archivePath && (
+                    <div className="flex items-center gap-2 text-[12.5px]">
+                      <span
+                        className="hub-chip"
+                        style={{ maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis' }}
+                        title={archivePath}
+                      >
+                        {archivePath.split('/').pop()}
+                      </span>
+                    </div>
+                  )}
+                  <div className="text-[12.5px]" style={{ color: 'var(--hub-ink-3)' }}>
+                    {t('skills.archiveHelp')}
+                  </div>
                 </div>
               ) : (
                 <label className="flex flex-col gap-1">
@@ -464,6 +548,14 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ onImport, onImported, onClo
                 {source === 'directory' ? (
                   <button onClick={() => setStep('scan')} className="hub-btn primary">
                     {t('skills.importScanButton')}
+                  </button>
+                ) : source === 'archive' ? (
+                  <button
+                    onClick={handleArchiveImport}
+                    className="hub-btn primary"
+                    disabled={remoteBusy || !archivePath}
+                  >
+                    {remoteBusy ? t('skills.importRemoteImporting') : t('skills.import')}
                   </button>
                 ) : (
                   <button
@@ -791,7 +883,7 @@ const PublicationEditor: React.FC<{ skill: Skill; onSaved: (s: Skill) => void }>
     try {
       const updated = await updateSkillSharing(skill.id, payload);
       onSaved(updated);
-      showToast(t('skills.shareSaved'), 'success');
+      showToast(t(skillPublicationFeedbackKey(skill, updated)), 'success');
       return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : t('skills.shareSaveError'));
@@ -987,6 +1079,7 @@ const ViewDialog: React.FC<ViewDialogProps> = ({ skillId, onUninstall, onClose }
                   <span className="font-medium text-[15px] truncate" style={{ color: 'var(--hub-ink)', maxWidth: 250 }} title={skill.name}>
                     {skill.name}
                   </span>
+                  <VisibilityLabel visibility={skill.visibility ?? 'private'} />
                   <span className="hub-mono truncate" style={{ fontSize: 12, color: 'var(--hub-ink-3)', maxWidth: 200 }} title={skill.dirName}>
                     {skill.dirName}
                   </span>
@@ -1429,25 +1522,35 @@ interface ExportDialogProps {
     agentIds: string[],
     method: 'symlink' | 'copy',
   ) => Promise<{ success: boolean; message?: string; data?: ExportResultItem[] }>;
+  onPublish: (
+    payload: { global: boolean; groupIds: string[] },
+  ) => Promise<{ success: boolean; message?: string; updated: number }>;
   onClose: () => void;
 }
 
-const ExportDialog: React.FC<ExportDialogProps> = ({ selectedCount, onExport, onClose }) => {
+const ExportDialog: React.FC<ExportDialogProps> = ({ selectedCount, onExport, onPublish, onClose }) => {
   const { t } = useTranslation();
+  const { showToast } = useToast();
   const [agents, setAgents] = useState<SkillAgent[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedAgents, setSelectedAgents] = useState<Set<string>>(new Set());
   const [method, setMethod] = useState<'symlink' | 'copy'>('symlink');
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 批量发布范围（可选执行）：勾选 global 或勾选组后提交才写发布配置；
+  // 两组都空 = 跳过发布步骤（不影响纯安装流程）。
+  const [pubGroups, setPubGroups] = useState<Group[]>([]);
+  const [pubLoading, setPubLoading] = useState(true);
+  const [pubGlobal, setPubGlobal] = useState(false);
+  const [pubGroupIds, setPubGroupIds] = useState<Set<string>>(new Set());
+  const [publishing, setPublishing] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
         const data = await listSkillAgents();
-        if (cancelled) return;
-        setAgents(data);
+        if (!cancelled) setAgents(data);
       } catch {
         // ignore — leave empty
       } finally {
@@ -1456,6 +1559,23 @@ const ExportDialog: React.FC<ExportDialogProps> = ({ selectedCount, onExport, on
     })();
     return () => {
       cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    apiGet<{ success: boolean; data?: Group[] } | Group[]>('/groups')
+      .then((res) => {
+        if (!alive) return;
+        const gs = Array.isArray(res) ? res : Array.isArray(res?.data) ? res.data : [];
+        setPubGroups(gs);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (alive) setPubLoading(false);
+      });
+    return () => {
+      alive = false;
     };
   }, []);
 
@@ -1468,23 +1588,53 @@ const ExportDialog: React.FC<ExportDialogProps> = ({ selectedCount, onExport, on
     });
   };
 
+  const togglePubGroup = (id: string) => {
+    setPubGroupIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
   const handleSubmit = async () => {
     setExporting(true);
-    const result = await onExport(Array.from(selectedAgents), method);
-    setExporting(false);
-    if (result.success) {
+    setError(null);
+    try {
+      const result = await onExport(Array.from(selectedAgents), method);
+      if (!result.success) {
+        setError(result.message || t('skills.exportError'));
+        return;
+      }
+      // 可选的批量发布范围：仅当选择了目标（global 或组）才执行。
+      if (pubGlobal || pubGroupIds.size > 0) {
+        setPublishing(true);
+        try {
+          const pubResult = await onPublish({ global: pubGlobal, groupIds: Array.from(pubGroupIds) });
+          if (pubResult.success) {
+            showToast(t('skills.bulkPublishSuccess', { count: pubResult.updated }), 'success');
+          } else {
+            // 安装已成功，发布失败只提示不回滚。
+            showToast(pubResult.message || t('skills.bulkPublishFailed'), 'error');
+          }
+        } finally {
+          setPublishing(false);
+        }
+      }
       onClose();
-    } else {
-      setError(result.message || t('skills.exportError'));
+    } finally {
+      setExporting(false);
     }
   };
+
+  const busy = exporting || publishing;
 
   return (
     <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
       <div className="bg-white dark:bg-gray-800 rounded-xl shadow-2xl max-w-3xl w-full mx-4 border border-gray-100 dark:border-gray-700 max-h-[90vh] flex flex-col">
         <div className="flex items-center justify-between p-5 border-b border-[var(--hub-line-2)]">
           <h2 className="text-xl font-bold text-gray-900 dark:text-gray-100">
-            {t('skills.exportDialogTitle')}
+            {t('skills.bulkInstallTitle')}
           </h2>
           <button onClick={onClose} className="hub-icon-btn sm">
             <X size={16} />
@@ -1543,6 +1693,57 @@ const ExportDialog: React.FC<ExportDialogProps> = ({ selectedCount, onExport, on
               </label>
             </div>
           </div>
+
+          {/* 批量发布范围（可选）：global 开关 + 用户组多选；两者皆空则跳过 */}
+          <div>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+              {t('skills.bulkPublishScope')}
+            </label>
+            <div className="rounded-md border" style={{ borderColor: 'var(--hub-line)' }}>
+              <label
+                className="flex items-center gap-2.5 px-3 py-2.5 text-[13px] cursor-pointer"
+                style={{ color: 'var(--hub-ink)', borderBottom: '1px solid var(--hub-line)' }}
+              >
+                <input
+                  type="checkbox"
+                  checked={pubGlobal}
+                  onChange={(e) => setPubGlobal(e.target.checked)}
+                  className="h-4 w-4"
+                />
+                <Globe size={13} /> {t('skills.publishGlobal')}
+              </label>
+              <div className="max-h-[140px] overflow-y-auto">
+                {pubLoading ? (
+                  <div className="px-3 py-2.5 text-[12px]" style={{ color: 'var(--hub-ink-3)' }}>
+                    {t('app.loading')}
+                  </div>
+                ) : pubGroups.length === 0 ? (
+                  <div className="px-3 py-2.5 text-[12px]" style={{ color: 'var(--hub-ink-3)' }}>
+                    {t('skills.bulkPublishNoGroups')}
+                  </div>
+                ) : (
+                  pubGroups.map((g) => (
+                    <label
+                      key={g.id}
+                      className="flex items-center gap-2.5 px-3 py-2 text-[13px] cursor-pointer hover:bg-[var(--hub-surface-hover)]"
+                      style={{ color: 'var(--hub-ink)' }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={pubGroupIds.has(g.id)}
+                        onChange={() => togglePubGroup(g.id)}
+                        className="h-4 w-4"
+                      />
+                      <span className="truncate">{g.name}</span>
+                    </label>
+                  ))
+                )}
+              </div>
+            </div>
+            <p className="mt-1.5 text-[11.5px]" style={{ color: 'var(--hub-ink-3)' }}>
+              {t('skills.bulkPublishHint')}
+            </p>
+          </div>
         </div>
 
         <div className="flex items-center justify-between gap-2 p-5 border-t border-[var(--hub-line-2)]">
@@ -1550,15 +1751,15 @@ const ExportDialog: React.FC<ExportDialogProps> = ({ selectedCount, onExport, on
             {t('skills.exportSummary', { skills: selectedCount, agents: selectedAgents.size })}
           </span>
           <div className="flex gap-2">
-            <button onClick={onClose} className="hub-btn" disabled={exporting}>
+            <button onClick={onClose} className="hub-btn" disabled={busy}>
               {t('common.cancel')}
             </button>
             <button
               onClick={handleSubmit}
-              disabled={exporting || selectedAgents.size === 0}
+              disabled={busy || selectedAgents.size === 0}
               className="hub-btn primary"
             >
-              {exporting ? t('common.saving') : t('skills.export')}
+              {busy ? t('common.saving') : t('skills.bulkInstallConfirm')}
             </button>
           </div>
         </div>
@@ -2467,10 +2668,16 @@ const SkillsPage: React.FC = () => {
   const [showImport, setShowImport] = useState(false);
   const [showDiscover, setShowDiscover] = useState(false);
   const [showTools, setShowTools] = useState(false);
+  const canManageSkillConfig = usePermissionPoint('settings.skillConfig');
   const [showAgentMgmt, setShowAgentMgmt] = useState(false);
   const [viewSkillId, setViewSkillId] = useState<string | null>(null);
   const [publicationSkill, setPublicationSkill] = useState<Skill | null>(null);
   const [showExport, setShowExport] = useState(false);
+  // B13/T14.2：技能设置弹层（历史版本留存数）。
+  const [showSkillSettings, setShowSkillSettings] = useState(false);
+  // B13/T14.3：历史修订抽屉目标（id + 展示名）。
+  const [historySkill, setHistorySkill] = useState<{ id: string; name: string } | null>(null);
+  // B13/T14.2：技能设置弹层（历史版本留存数）。
   const [installSkill, setInstallSkill] = useState<Skill | null>(null);
   const [skillToDelete, setSkillToDelete] = useState<Skill | null>(null);
 
@@ -2551,12 +2758,42 @@ const SkillsPage: React.FC = () => {
     });
   };
 
+  // B13/T14.3：同名冲突待决条目（弹三选后带 import_mode 重提）。
+  const [conflictItems, setConflictItems] = useState<Array<{ agentId: string; dirName: string }>>([]);
+
   const handleImport = async (items: Array<{ agentId: string; dirName: string }>) => {
     const result = await importSkills(items);
     if (result.success) {
+      const conflicts = (result.data?.results ?? []).filter((r) => r.conflict);
+      if (conflicts.length > 0) {
+        // ask 模式（默认）：同名条目挂起，弹三选；其余条目按原样计。
+        setConflictItems(
+          items.filter((it) =>
+            conflicts.some(
+              (c) => ('dirName' in c ? c.dirName : (c as { dir_name?: string }).dir_name) === it.dirName,
+            ),
+          ),
+        );
+        const okCount = (result.data?.successCount ?? 0);
+        if (okCount > 0) showToast(t('skills.importSuccess', { count: okCount }), 'success');
+        return { success: false, data: result.data, conflict: true };
+      }
       showToast(t('skills.importSuccess', { count: result.data?.successCount ?? 0 }), 'success');
     }
-    return result;
+    return { success: result.success, data: result.data };
+  };
+
+  // 三选落定：overwrite（旧内容照常入史后覆盖）/ add（派生名共存）/ 取消。
+  const resolveConflicts = async (mode: 'overwrite' | 'add' | 'cancel') => {
+    const items = conflictItems;
+    setConflictItems([]);
+    if (mode === 'cancel' || items.length === 0) return;
+    const result = await importSkills(items.map((it) => ({ ...it, importMode: mode })));
+    if (result.success) {
+      showToast(t('skills.importSuccess', { count: result.data?.successCount ?? 0 }), 'success');
+      const failed = (result.data?.results ?? []).filter((r) => !r.success).length;
+      if (failed > 0) showToast(t('skills.importPartialFailure', { count: failed }), 'error');
+    }
   };
 
   const handleExport = async (agentIds: string[], method: 'symlink' | 'copy') => {
@@ -2567,6 +2804,33 @@ const SkillsPage: React.FC = () => {
       setSelectedIds(new Set());
     }
     return result;
+  };
+
+  // 批量发布范围（ExportDialog 可选步骤）：对勾选的技能逐个写发布范围。
+  // enabled=true / visibility 按目标推导（global → 'public'，组 → 'group'）；
+  // 共享字段保持各自现状（不批量清空）。逐个调用 updateSkillSharing，
+  // 返回成功更新的数量；单个失败不中断其余。
+  const handleBulkPublish = async (payload: { global: boolean; groupIds: string[] }) => {
+    const targets = skills.filter((s) => selectedIds.has(s.id));
+    let updated = 0;
+    let firstError: string | null = null;
+    for (const s of targets) {
+      try {
+        await updateSkillSharing(s.id, {
+          enabled: true,
+          global: payload.global,
+          groupIds: payload.global ? (s.groupIds ?? []) : payload.groupIds,
+          visibility: payload.global ? 'public' : 'group',
+          sharedWithUsers: s.sharedWithUsers ?? [],
+          sharedWithUserGroups: s.sharedWithUserGroups ?? [],
+        });
+        updated += 1;
+      } catch (err) {
+        firstError = firstError ?? (err instanceof Error ? err.message : null);
+      }
+    }
+    if (updated > 0) refreshSkills();
+    return { success: firstError === null || updated > 0, message: firstError ?? undefined, updated };
   };
 
   const handleInstall = async (
@@ -2642,6 +2906,11 @@ const SkillsPage: React.FC = () => {
               <button onClick={() => setShowDiscover(true)} className="hub-btn">
                 <Globe size={13} /> {t('skills.discoverTitle')}
               </button>
+              {canManageSkillConfig && (
+                <button onClick={() => setShowSkillSettings(true)} className="hub-btn">
+                  <SlidersHorizontal size={13} /> {t('settings.skillConfig.title')}
+                </button>
+              )}
               <button onClick={() => setShowImport(true)} className="hub-btn primary">
                 <Plus size={13} /> {t('skills.importExisting')}
               </button>
@@ -2782,6 +3051,7 @@ const SkillsPage: React.FC = () => {
                           >
                             {skill.name}
                           </span>
+                          <VisibilityLabel visibility={skill.visibility ?? 'private'} />
                           <span
                             className="hub-mono truncate"
                             style={{ fontSize: 11.5, color: 'var(--hub-ink-3)', maxWidth: 200 }}
@@ -2852,6 +3122,15 @@ const SkillsPage: React.FC = () => {
                       >
                         <Eye size={13} />
                       </button>
+                      {/* B13/T14.3：历史修订抽屉入口 */}
+                      <button
+                        onClick={() => setHistorySkill({ id: skill.id, name: skill.name || skill.dirName })}
+                        className="hub-icon-btn sm"
+                        title={t('skills.revisionHistory')}
+                        style={{ color: 'var(--hub-ink-2)' }}
+                      >
+                        <History size={13} />
+                      </button>
                       <button
                         onClick={() => handleOpenSkillLibrary(skill.id)}
                         className="hub-icon-btn sm"
@@ -2911,22 +3190,23 @@ const SkillsPage: React.FC = () => {
             </div>
             <div className="flex-[2] flex items-center justify-end gap-2">
               <label htmlFor="perPage">{t('common.itemsPerPage')}:</label>
-              <select
+              <Select
                 id="perPage"
-                value={pageSize}
-                onChange={(e) => {
-                  setPageSize(Number(e.target.value));
+                value={String(pageSize)}
+                onChange={(nextValue) => {
+                  setPageSize(Number(nextValue));
                   setPage(1);
                 }}
                 disabled={loading}
-                className="hub-input"
-                style={{ height: 26, width: 70, padding: '0 6px', fontSize: 12 }}
-              >
-                <option value={5}>5</option>
-                <option value={10}>10</option>
-                <option value={20}>20</option>
-                <option value={50}>50</option>
-              </select>
+                size="sm"
+                style={{ width: 70 }}
+                options={[
+                  { value: '5', label: '5' },
+                  { value: '10', label: '10' },
+                  { value: '20', label: '20' },
+                  { value: '50', label: '50' },
+                ]}
+              />
             </div>
           </div>
         </>
@@ -2951,6 +3231,7 @@ const SkillsPage: React.FC = () => {
         <ImportDialog
           onImport={handleImport}
           onImported={refreshSkills}
+          onConflict={(items) => setConflictItems(items)}
           onClose={() => setShowImport(false)}
         />
       )}
@@ -3003,12 +3284,71 @@ const SkillsPage: React.FC = () => {
         </div>
       )}
 
-      {/* Export dialog (bulk, multi-select) */}
+      {/* Export dialog (bulk, multi-select)：批量安装技能 + 可选批量发布范围 */}
       {showExport && (
         <ExportDialog
           selectedCount={selectedIds.size}
           onExport={handleExport}
+          onPublish={handleBulkPublish}
           onClose={() => setShowExport(false)}
+        />
+      )}
+
+      {/* B13/T14.2：技能设置弹层（历史版本留存数） */}
+      {showSkillSettings && (
+        <SkillSettingsDialog onClose={() => setShowSkillSettings(false)} />
+      )}
+
+      {/* B13/T14.3：同名导入三选弹层 */}
+      {conflictItems.length > 0 && (
+        <div
+          className="fixed inset-0 z-[68] flex items-center justify-center"
+          style={{ background: 'rgba(0,0,0,0.45)' }}
+        >
+          <div
+            className="rounded-lg shadow-2xl border w-[460px] max-w-[90vw]"
+            style={{ background: 'var(--hub-surface)', borderColor: 'var(--hub-line-2)' }}
+          >
+            <div className="px-5 py-4">
+              <h3 className="text-sm font-medium mb-2" style={{ color: 'var(--hub-ink)' }}>
+                {t('skills.importConflictTitle', { count: conflictItems.length })}
+              </h3>
+              <p className="text-xs mb-1" style={{ color: 'var(--hub-ink-3)' }}>
+                {t('skills.importConflictNames', { names: conflictItems.map((i) => i.dirName).join(', ') })}
+              </p>
+              <p className="text-xs" style={{ color: 'var(--hub-ink-3)' }}>
+                {t('skills.importConflictHelp')}
+              </p>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2 px-5 pb-4">
+              <button onClick={() => void resolveConflicts('cancel')} className="hub-btn">
+                {t('common.cancel')}
+              </button>
+              <button
+                onClick={() => void resolveConflicts('add')}
+                className="hub-btn"
+                title={t('skills.importConflictAddHelp')}
+              >
+                {t('skills.importConflictAdd')}
+              </button>
+              <button
+                onClick={() => void resolveConflicts('overwrite')}
+                className="hub-btn primary"
+                title={t('skills.importConflictOverwriteHelp')}
+              >
+                {t('skills.importConflictOverwrite')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* B13/T14.3：历史修订抽屉 */}
+      {historySkill && (
+        <SkillRevisionHistory
+          skillId={historySkill.id}
+          skillName={historySkill.name}
+          onClose={() => setHistorySkill(null)}
         />
       )}
 
@@ -3135,5 +3475,136 @@ export const SkillToolsDialog: React.FC<{ onClose: () => void }> = ({ onClose })
     </div>
   );
 };
+
+
+/** B13/T14.2：技能设置弹层——历史版本留存数（skillRevisionRetention，
+ *  clamp 1–100 缺省 5，写入 systemConfig；对齐 rag.historyRetention 同域）。 */
+function SkillSettingsDialog({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation();
+  const { showToast } = useToast();
+  const [retention, setRetention] = useState<number | null>(null);
+  const [temp, setTemp] = useState<number>(5);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiGet('/system-config')
+      .then((data) => {
+        if (cancelled || !data?.success || !data.data) return;
+        const v = Number(data.data.skillRevisionRetention);
+        const loaded = Number.isFinite(v) && v >= 1 ? v : 5;
+        setRetention(loaded);
+        setTemp(loaded);
+      })
+      .catch(() => {
+        if (!cancelled) setRetention(5);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const clamped = Math.max(1, Math.min(100, Math.floor(Number(temp) || 5)));
+      const data = await apiPut('/system-config', { skillRevisionRetention: clamped });
+      if (data?.success) {
+        setRetention(clamped);
+        setTemp(clamped);
+        showToast(t('settings.systemConfigUpdated'), 'success');
+        onClose();
+      } else {
+        showToast(data?.error || t('errors.failedToUpdateSystemConfig'), 'error');
+      }
+    } catch {
+      showToast(t('errors.failedToUpdateSystemConfig'), 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const dirty = retention !== null && Number(temp) !== retention;
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[70] flex items-center justify-center"
+      style={{ background: 'rgba(0,0,0,0.45)' }}
+      onClick={onClose}
+    >
+      <div
+        className="rounded-lg shadow-2xl border w-[420px] max-w-[90vw]"
+        style={{ background: 'var(--hub-surface)', borderColor: 'var(--hub-line-2)' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between px-5 py-3" style={{ borderBottom: '1px solid var(--hub-line-2)' }}>
+          <h3 className="text-sm font-medium" style={{ color: 'var(--hub-ink)' }}>
+            {t('pages.skills.skillSettings')}
+          </h3>
+          <button onClick={onClose} className="hub-icon-btn sm" aria-label="close">
+            <X size={14} />
+          </button>
+        </div>
+        <div className="px-5 py-4 space-y-3">
+          {/* 与 RAG「文档历史留存数量」同款滑杆样式：label + 可编辑数值 + range。 */}
+          <div>
+            <div className="flex items-center justify-between mb-1 gap-2">
+              <label htmlFor="skill-revision-retention" className="text-[13px] font-medium" style={{ color: 'var(--hub-ink)' }}>
+                {t('settings.skillConfig.revisionRetention')}
+              </label>
+              <span className="hub-mono text-[12px] flex items-center gap-1.5" style={{ color: 'var(--hub-ink-3)' }}>
+                <input
+                  id="skill-revision-retention"
+                  aria-describedby="skill-revision-retention-description"
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={temp}
+                  onChange={(e) => {
+                    const v = parseInt(e.target.value, 10);
+                    if (Number.isNaN(v)) return;
+                    setTemp(Math.max(1, Math.min(100, v)));
+                  }}
+                  disabled={saving}
+                  className="hub-mono text-[12px] text-right"
+                  style={{ width: 56, background: 'var(--hub-bg-2)', color: 'var(--hub-ink)' }}
+                />
+                <span style={{ fontSize: 10 }}>(1–100)</span>
+              </span>
+            </div>
+            <input
+              type="range"
+              min={1}
+              max={100}
+              step={1}
+              value={Math.max(1, Math.min(temp, 100))}
+              disabled={saving}
+              onChange={(e) => {
+                const v = parseInt(e.target.value, 10);
+                if (Number.isNaN(v)) return;
+                setTemp(v);
+              }}
+              className="w-full"
+              style={{ accentColor: 'var(--hub-accent)' }}
+            />
+            <p id="skill-revision-retention-description" className="mt-1 text-[12px] flex items-start gap-1" style={{ color: 'var(--hub-ink-3)' }}>
+              <Info size={12} className="flex-shrink-0 mt-0.5" />
+              <span>{t('settings.skillConfig.revisionRetentionDescription')}</span>
+            </p>
+          </div>
+        </div>
+        <div className="flex justify-end gap-2 px-5 py-3" style={{ borderTop: '1px solid var(--hub-line-2)' }}>
+          <button onClick={onClose} className="hub-btn">
+            {t('common.cancel')}
+          </button>
+          <button onClick={() => void save()} disabled={saving || !dirty} className="hub-btn primary">
+            {t('common.save')}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
 
 export default SkillsPage;

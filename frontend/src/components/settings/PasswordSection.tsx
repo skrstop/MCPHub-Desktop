@@ -1,6 +1,6 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { KeyRound } from 'lucide-react';
 import ChangePasswordForm from '@/components/ChangePasswordForm';
 import { SectionTitle } from '@/components/settings/SearchHighlight';

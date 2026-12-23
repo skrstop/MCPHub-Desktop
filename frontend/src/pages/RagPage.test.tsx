@@ -284,7 +284,8 @@ describe('RagPage toolbar & doc list', () => {
     await waitFor(() => expect(screen.getByTestId('pagination')).toBeInTheDocument());
     await userEvent.click(screen.getByTestId('page-btn-2'));
     await waitFor(() => expect(svc.ragDocSearchPaged).toHaveBeenCalledWith('', [], 1, 10));
-    fireEvent.change(document.getElementById('ragPerPage')!, { target: { value: '50' } });
+    fireEvent.click(document.getElementById('ragPerPage')!);
+    fireEvent.click(screen.getByRole('option', { name: '50' }));
     await waitFor(() => expect(svc.ragDocSearchPaged).toHaveBeenCalledWith('', [], 0, 50));
   });
 
@@ -295,7 +296,8 @@ describe('RagPage toolbar & doc list', () => {
     await waitFor(() => expect(screen.getByTestId('pagination')).toBeInTheDocument());
     await userEvent.click(screen.getByTestId('page-btn-3'));
     await waitFor(() => expect(svc.ragDocSearchPaged).toHaveBeenCalledWith('', [], 2, 10));
-    fireEvent.change(document.getElementById('ragPerPage')!, { target: { value: '100' } });
+    fireEvent.click(document.getElementById('ragPerPage')!);
+    fireEvent.click(screen.getByRole('option', { name: '100' }));
     await waitFor(() => expect(svc.ragDocSearchPaged).toHaveBeenCalledWith('', [], 0, 100));
   });
 
