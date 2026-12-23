@@ -782,6 +782,41 @@ impl McpTransport for RmcpStdioTransport {
         Ok(result.resources)
     }
 
+    async fn list_prompts(&self) -> Result<Vec<rmcp::model::Prompt>> {
+        let peer = self
+            .peer
+            .as_ref()
+            .ok_or_else(|| anyhow!("[{}] not connected", self.server_name))?;
+        let result = peer
+            .list_prompts(None)
+            .await
+            .map_err(|e| anyhow!("prompts/list failed: {}", e))?;
+        Ok(result.prompts)
+    }
+
+    async fn get_prompt(
+        &self,
+        name: &str,
+        arguments: Value,
+    ) -> Result<rmcp::model::GetPromptResult> {
+        let peer = self
+            .peer
+            .as_ref()
+            .ok_or_else(|| anyhow!("[{}] not connected", self.server_name))?;
+        let mut params = rmcp::model::GetPromptRequestParams::new(name);
+        if let Some(obj) = arguments.as_object() {
+            params = params.with_arguments(obj.clone());
+        }
+        let result = peer
+            .get_prompt(params)
+            .await
+            .map_err(|e| {
+                self.mark_conn_loss(&e);
+                anyhow!("prompts/get failed: {}", e)
+            })?;
+        Ok(result)
+    }
+
     fn elicitation_slot(&self) -> Option<crate::mcp::elicitation::ElicitationSlot> {
         Some(self.elicitation_slot.clone())
     }

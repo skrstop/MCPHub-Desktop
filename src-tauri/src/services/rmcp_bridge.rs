@@ -2582,7 +2582,7 @@ impl ServerHandler for HubBridge {
         }
         let prompt_sel = self.builtin_prompt_selection(&scope).await;
         let prompts = crate::services::prompt_service::list_all().await.unwrap_or_default();
-        let list = prompts
+        let mut list: Vec<Prompt> = prompts
             .into_iter()
             .filter(|p| p.enabled && builtin_allowed(&prompt_sel, &p.name))
             .map(|p| {
@@ -2601,6 +2601,61 @@ impl ServerHandler for HubBridge {
                 pr
             })
             .collect();
+
+        // #281 镜像：builtin 之后追加各可见服务器的上游 prompt。聚合链对齐
+        // tools 面：scope_filters（bearer allowed_servers + 分组成员）→
+        // #1399 policy → 命名（preserve 原名 / 多服务器加 display 前缀）。
+        // 上游不按成员 tools allow-list 过滤 prompts（prompt 有独立配置面，
+        // T18.2 接管 enabled/自定义描述），故此处不做 sf.tools 门。
+        let policy = crate::services::tool_policy::get_tool_policy(
+            {
+                let sc = scope.trim_start_matches('/').trim();
+                if sc.is_empty() { None } else { Some(sc) }
+            },
+            bearer.as_ref().map(|k| k.id.as_str()),
+        )
+        .await;
+        let server_filters = self.scope_filters(&scope, bearer.as_ref()).await;
+        let name_sep = name_separator().await;
+        let use_prefix = server_filters.len() > 1;
+        for sf in &server_filters {
+            if sf.name == crate::rag::service::BUILTIN_SERVER_NAME {
+                continue;
+            }
+            let Ok(ps) = pool::list_prompts_for(&sf.name).await else {
+                continue;
+            };
+            // T18.2：serve 侧 prompt 配置消费（enabled 门 + 自定义描述，
+            // item_type="prompt"）——激活前端 toggle/description 写路径。
+            let ps = crate::services::server_tool_config_service::apply_prompt_filters(&sf.name, ps)
+                .await
+                .unwrap_or_else(|e| {
+                    log::warn!("[{}] apply_prompt_filters failed: {}", sf.name, e);
+                    Vec::new()
+                });
+            for p in ps {
+                if policy.is_active()
+                    && policy.authorize(&sf.name, Some(&p.name)).decision != "allow"
+                {
+                    continue;
+                }
+                let exposed_name = if sf.preserve_tool_names {
+                    p.name.clone()
+                } else if use_prefix {
+                    format!("{}{}{}", sf.display_name(), name_sep, p.name)
+                } else {
+                    p.name.clone()
+                };
+                let mut pr = Prompt::new(
+                    exposed_name,
+                    p.description.clone(),
+                    p.arguments.clone(),
+                );
+                pr.title = p.title.clone();
+                list.push(pr);
+            }
+        }
+
         let result = ListPromptsResult::with_all_items(list);
         Ok(if Self::is_2026_session(&context) {
             result
@@ -2655,7 +2710,63 @@ impl ServerHandler for HubBridge {
                 gpr.messages = vec![PromptMessage::new_text(PromptRole::User, text)];
                 Ok(gpr.into())
             }
-            None => Err(Self::invalid_params(format!("Prompt '{}' not found", name))),
+            None => {
+                // #281 镜像：builtin 未命中 → 上游 prompt 代理。解析持有
+                // 服务器（对齐 list 的命名规则：原名 / display 前缀 /
+                // preserve 原名），常驻走 pool、on-demand 走 on_demand
+                // 路径（in_flight 守卫，#1921 桌面等价物）。$smart 已在
+                // 上方短路；policy 与 list 同口径（list/read gating parity）。
+                let policy = crate::services::tool_policy::get_tool_policy(
+                    {
+                        let sc = scope.trim_start_matches('/').trim();
+                        if sc.is_empty() { None } else { Some(sc) }
+                    },
+                    bearer.as_ref().map(|k| k.id.as_str()),
+                )
+                .await;
+                let server_filters = self.scope_filters(&scope, bearer.as_ref()).await;
+                let name_sep = name_separator().await;
+                let use_prefix = server_filters.len() > 1;
+                for sf in &server_filters {
+                    if sf.name == crate::rag::service::BUILTIN_SERVER_NAME {
+                        continue;
+                    }
+                    if policy.is_active()
+                        && policy.authorize(&sf.name, Some(&name)).decision != "allow"
+                    {
+                        continue;
+                    }
+                    let Ok(ps) = pool::list_prompts_for(&sf.name).await else {
+                        continue;
+                    };
+                    // 命名解析：请求名可能是裸名（单服务器/preserve）或
+                    // `{display}{sep}{name}` 前缀名（多服务器聚合面）。
+                    let upstream_name = ps
+                        .iter()
+                        .find(|p| {
+                            p.name == name
+                                || (use_prefix
+                                    && !sf.preserve_tool_names
+                                    && format!("{}{}{}", sf.display_name(), name_sep, p.name)
+                                        == name)
+                        })
+                        .map(|p| p.name.clone());
+                    if let Some(un) = upstream_name {
+                        // T18.2：disabled 的 prompt 不得经 get 旁路 list 的
+                        // 隐藏（list/read gating parity）。
+                        if !crate::services::server_tool_config_service::prompt_enabled(&sf.name, &un)
+                            .await
+                        {
+                            continue;
+                        }
+                        return pool::call_prompt_for(&sf.name, &un, args)
+                            .await
+                            .map(|r| r.into())
+                            .map_err(|e| Self::invalid_params(e.to_string()));
+                    }
+                }
+                Err(Self::invalid_params(format!("Prompt '{}' not found", name)))
+            }
         }
     }
 

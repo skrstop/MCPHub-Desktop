@@ -121,6 +121,22 @@ pub trait McpTransport: Send + Sync {
     fn upstream_modern(&self) -> bool {
         false
     }
+
+    /// 上游 prompts/list（#281 镜像：上游 prompt 代理面）。默认空列表
+    /// （SSE/OpenAPI/graphql 传输无 prompts 面——聚合面跳过，不当作错误）。
+    async fn list_prompts(&self) -> Result<Vec<rmcp::model::Prompt>> {
+        Ok(Vec::new())
+    }
+
+    /// 上游 prompts/get（#281 镜像）。默认不支持。
+    async fn get_prompt(
+        &self,
+        name: &str,
+        arguments: Value,
+    ) -> Result<rmcp::model::GetPromptResult> {
+        let _ = (name, arguments);
+        Err(anyhow::anyhow!("prompts not supported on this transport"))
+    }
 }
 
 /// Thin wrapper that holds a boxed transport and the server name
@@ -239,5 +255,19 @@ impl McpClient {
         &self,
     ) -> Option<crate::mcp::elicitation::ElicitNotifySlot> {
         self.transport.elicitation_notify_slot()
+    }
+
+    /// #281 镜像：上游 prompts/list（见 [`McpTransport::list_prompts`]）。
+    pub async fn list_prompts(&self) -> Result<Vec<rmcp::model::Prompt>> {
+        self.transport.list_prompts().await
+    }
+
+    /// #281 镜像：上游 prompts/get（见 [`McpTransport::get_prompt`]）。
+    pub async fn get_prompt(
+        &self,
+        name: &str,
+        arguments: Value,
+    ) -> Result<rmcp::model::GetPromptResult> {
+        self.transport.get_prompt(name, arguments).await
     }
 }

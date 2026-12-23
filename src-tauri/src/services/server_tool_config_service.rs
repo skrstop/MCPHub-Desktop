@@ -554,6 +554,49 @@ pub async fn apply_tool_filters(server_name: &str, tools: Vec<Tool>) -> Result<V
         .collect())
 }
 
+/// T18.2（#281 镜像）：上游 prompt 的 serve 侧配置消费——enabled 门 +
+/// 自定义描述覆盖（item_type="prompt"）。对齐 apply_tool_filters 语义，
+/// 但 prompt 无 hidden_params/压缩面。在 bridge prompts/list 聚合与
+/// prompts/get 代理前调用（list/read gating parity）。
+pub async fn apply_prompt_filters(
+    server_name: &str,
+    prompts: Vec<rmcp::model::Prompt>,
+) -> Result<Vec<rmcp::model::Prompt>> {
+    if prompts.is_empty() {
+        return Ok(prompts);
+    }
+    let configs = list_for_server(server_name, Some("prompt")).await?;
+    if configs.is_empty() {
+        return Ok(prompts);
+    }
+    let config_map: HashMap<String, &ServerToolConfig> =
+        configs.iter().map(|c| (c.item_name.clone(), c)).collect();
+    Ok(prompts
+        .into_iter()
+        .filter_map(|mut prompt| {
+            if let Some(cfg) = config_map.get(prompt.name.as_str()) {
+                if !cfg.enabled {
+                    return None;
+                }
+                if let Some(desc) = cfg.description.as_ref().filter(|d| !d.is_empty()) {
+                    prompt.description = Some(desc.clone());
+                }
+            }
+            Some(prompt)
+        })
+        .collect())
+}
+
+/// T18.2：单 prompt 的 enabled 门（prompts/get 代理前检查——disabled 的
+/// prompt 不得经 get 旁路 list 的隐藏，list/read gating parity）。
+pub async fn prompt_enabled(server_name: &str, prompt_name: &str) -> bool {
+    match get_config(server_name, "prompt", prompt_name).await {
+        Ok(Some(cfg)) => cfg.enabled,
+        Ok(None) => true, // 无配置 = 默认启用（上游 parity）
+        Err(_) => true,   // 配置存储故障不放大为 prompt 不可用
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -750,5 +793,55 @@ mod tests {
         // 无配置行 → None
         let tags = tool_tags(&srv, "tool", "ghost").await.unwrap();
         assert_eq!(tags, None);
+    }
+
+    /// T18.2（#281 镜像）：apply_prompt_filters 消费 item_type="prompt"
+    /// 配置——disabled 剔除、自定义描述覆盖、无配置默认启用。
+    #[tokio::test]
+    async fn apply_prompt_filters_enabled_and_description() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let server = format!("srv-pf-{suffix}");
+        let mk = |name: &str| {
+            rmcp::model::Prompt::new(name.to_string(), Some("orig".to_string()), None)
+        };
+        let prompts = vec![mk("keep"), mk("disabled"), mk("described")];
+        // 无配置：全部保留、描述原样。
+        let out = apply_prompt_filters(&server, prompts.clone()).await.unwrap();
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[0].description.as_deref(), Some("orig"));
+        // 写配置：disabled 关闭、described 覆盖描述。
+        upsert(&crate::models::server_tool_config::ServerToolConfigPayload {
+            server_name: server.clone(),
+            item_type: "prompt".to_string(),
+            item_name: "disabled".to_string(),
+            enabled: false,
+            description: None,
+            pinned: None,
+        })
+        .await
+        .unwrap();
+        upsert(&crate::models::server_tool_config::ServerToolConfigPayload {
+            server_name: server.clone(),
+            item_type: "prompt".to_string(),
+            item_name: "described".to_string(),
+            enabled: true,
+            description: Some("custom desc".to_string()),
+            pinned: None,
+        })
+        .await
+        .unwrap();
+        let out = apply_prompt_filters(&server, prompts).await.unwrap();
+        assert_eq!(out.len(), 2, "disabled prompt must be filtered out");
+        let described = out.iter().find(|p| p.name == "described").unwrap();
+        assert_eq!(described.description.as_deref(), Some("custom desc"));
+        // prompt_enabled：disabled=false，未配置=true。
+        assert!(!prompt_enabled(&server, "disabled").await);
+        assert!(prompt_enabled(&server, "keep").await);
+        // 清理
+        let _ = sqlx::query("DELETE FROM server_tool_config WHERE server_name = ?")
+            .bind(&server)
+            .execute(crate::db::pool())
+            .await;
     }
 }

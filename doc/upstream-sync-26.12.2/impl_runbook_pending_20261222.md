@@ -49,6 +49,8 @@
 ## 批次 B17 —— 增量十三（2026-12-22 立项；**2026-12-23 全部完成 ✅**：T17.8 → T17.5 → T17.2 → T17.4 → T17.3（核查关卡）→ T17.7 → T17.1 → T17.9 → T17.6）
 
 > **完成基线（2026-12-23）**：Rust 869 passed / 0 failed / 31 ignored，cargo check 0 error 0 warning；tsc 0 error；vitest 148 files / 2847 tests 全绿；i18n 10 语 2829 键 PASS。新增测试：T17.5 位置凭据守卫 1、T17.2 分组解析/冲突 2、T17.4 目的地失效 1、T17.7 用户组 reconcile 1。
+>
+> **B18 完成基线（2026-12-23）**：Rust 873 passed / 0 warning；tsc 0 error；vitest 148 files / 2850 tests。新增测试：T18.1 on_demand in_flight 守卫 1 + pool prompts 缓存/路由 2、T18.2 prompt 配置消费 1。**卡内裁剪记录**：ServerCard 服务器面板的上游 prompt 行渲染（ServerInfo.prompts 仍为 builtin 专用类型）留作后续 UI 卡——写路径（toggle/description）已端到端可用，上游 prompt 经 MCP 面与 REST `GET /servers/:s/prompts`（新命令 list_server_prompts）可读。
 
 > 基线：上游 `77181050`；桌面 Rust 859 passed / 0 warning、前端 147 files / 2844 tests、i18n 10 语 2807 键、servers.json 404 键。
 
@@ -112,14 +114,14 @@
 
 > **背景**：§25.1#4 复核确认——上游 prompts 面自 #281（6020611f，2025-08-20）起为「内置 + 上游服务器代理」双源，桌面从 init 起从未镜像上游代理面（mcp 层 0 处 prompt 引用；`ServerInfo.prompts` 仅 builtin 填充；前端 togglePrompt 为无服务端消费的残留 UI）。经用户裁定**补做**，拆两卡。#1921 的 on_demand 保活守卫**必须随 B18.1 同卡落地**（备忘解除）。
 
-### T18.1 上游 prompt 代理核心面（#281 核心，Rust 大卡）
+### T18.1 ✅ 上游 prompt 代理核心面（#281 核心，Rust 大卡）——2026-12-23 完成
 - **目标**：①`mcp/client.rs` transport trait +`list_prompts()`/`get_prompt(name, args)`（stdio/sse/streamable-http 各实现，rmcp 原生支持）；②`mcp/pool.rs` PoolEntry +`prompts` 缓存字段（对齐 tools 模式），+`list_prompts_for`/`call_prompt_for`，连接成功时随 tools 一起填充；③`mcp/on_demand.rs` +`get_prompt_on_demand`——**复用 `run_call` 的 RAII `in_flight` 守卫**（与 tool/resource 同语义，#1921 桌面等价物，禁止后补）；④`services/rmcp_bridge.rs` `list_prompts`（:2556）builtin 后追加各可见服务器 prompt（scope/bearer/分组可见性过滤对齐 tools 链），`get_prompt`（:2614）builtin 未命中分支改为定位持有服务器→常驻走 pool、on-demand 走 on_demand 路径；⑤`models/server.rs` :599 `ServerInfo.prompts` 注释与语义更新。
 - **边界（卡内必须保持）**：$smart scope 继续**排除** prompt（bridge 现有 list/get 双短路不动）；prompt 参数为 LLM-bound 内容，过与 tool call 相同的凭据注入面；多服务器同名 prompt 解析优先级对齐上游 group 内解析规则（#1931 时代语义）。
 - **前置**：无（与 B17 无文件交集，可穿插）。
 - **验收**：cargo test --lib 全绿 + 新增测试（pool prompts 缓存、on_demand 守卫与 idle 竞态、bridge 双源 list/get、$smart 排除、同名优先级）；cargo check 0 warning。
 - **回归**：全量 cargo test --lib。
 
-### T18.2 prompt 配置消费 + freshness + REST 收尾（#281 周边，Rust 中卡）
+### T18.2 ✅ prompt 配置消费 + freshness + REST 收尾（#281 周边，Rust 中卡）——2026-12-23 完成
 - **目标**：①`server_tool_config_service.rs` serve 路径消费 `item_type="prompt"` config（enabled/disabled + 自定义 description，对齐上游 `serverConfig.prompts`）——激活前端 togglePrompt/updatePromptDescription 残留 UI，**无需新前端**；②`list_freshness` +`"prompts"` kind；③REST 面：prompt 列表/详情端点（对齐上游 promptController，桌面路由映射进 tauriClient/http_server 按桌面惯例裁剪）。
 - **前置**：T18.1。
 - **验收**：tsc 0 error + 全量 vitest（前端 toggle 链路打通）；cargo test --lib 全绿；i18n 若有新键按 10 语纪律。

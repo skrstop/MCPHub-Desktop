@@ -542,6 +542,7 @@ pub fn run() {
             commands::auth::change_password,
             // Server commands
             commands::servers::list_servers,
+            commands::servers::list_server_prompts,
             commands::servers::search_servers,
             commands::servers::get_server,
             commands::servers::reveal_server_value,

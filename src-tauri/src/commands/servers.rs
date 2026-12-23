@@ -75,6 +75,37 @@ pub async fn list_servers(session: tauri::State<'_, SessionState>) -> Result<Vec
     Ok(result)
 }
 
+/// T18.2（#281 镜像）：某服务器的上游 prompt 列表（pool 缓存 + prompt
+/// 配置消费：enabled 门 + 自定义描述）。供 REST GET /servers/:s/prompts
+/// 映射与服务器面板上游 prompt 展示用。builtin 虚拟服务器返回空（其
+/// prompts 走 builtin_server_info 的内置库面）。
+#[tauri::command]
+pub async fn list_server_prompts(
+    session: tauri::State<'_, SessionState>,
+    server_name: String,
+) -> Result<Vec<serde_json::Value>, String> {
+    let _ = &session;
+    let prompts = crate::mcp::pool::list_prompts_for(&server_name)
+        .await
+        .map_err(|e| e.to_string())?;
+    let filtered = crate::services::server_tool_config_service::apply_prompt_filters(
+        &server_name, prompts,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(filtered
+        .into_iter()
+        .map(|p| {
+            serde_json::json!({
+                "name": p.name,
+                "description": p.description,
+                "title": p.title,
+                "arguments": p.arguments,
+            })
+        })
+        .collect())
+}
+
 /// Tag filter predicate (origin #1507): empty key matches everything;
 /// otherwise case-insensitive exact match against the server's tag list.
 /// Servers without tags never match a non-empty key.

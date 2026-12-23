@@ -598,7 +598,9 @@ pub struct ServerInfo {
     pub tools: Vec<Tool>,
     /// Builtin prompts exposed by this server. Populated only for the builtin
     /// "mcphub-desktop" server (which bundles the builtin prompt library); empty
-    /// for real MCP servers (their prompts are fetched lazily elsewhere).
+    /// for real MCP servers — their upstream prompts are cached per-connection
+    /// in the pool (`pool::PoolEntry.prompts`, #281 镜像) and proxied by the
+    /// bridge's prompts/list + prompts/get dual-source face.
     #[serde(default)]
     pub prompts: Vec<crate::models::prompt::BuiltinPrompt>,
     /// Builtin resources exposed by this server. Same as `prompts` - populated

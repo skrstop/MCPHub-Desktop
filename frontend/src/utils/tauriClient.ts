@@ -101,6 +101,10 @@ export function mapRestToCommand(method: string, endpoint: string, body?: unknow
   // on a 3-segment path only (deeper paths like .../tools/toggle must not match).
   if (segs[0] === 'servers' && segs.length === 3 && segs[2] === 'check-update' && m === 'POST')
     return { command: 'check_server_update', args: { name: decodeURIComponent(segs[1]) } };
+  // T18.2 (#281 镜像): upstream prompt list for a server (pool cache +
+  // prompt config consumption). GET /servers/:s/prompts
+  if (segs[0] === 'servers' && segs.length === 3 && segs[2] === 'prompts' && m === 'GET')
+    return { command: 'list_server_prompts', args: { serverName: decodeURIComponent(segs[1]) } };
   // Batch package-update check across all npx/uvx stdio servers.
   if (p === 'servers/check-stdio-updates' && m === 'POST')
     return { command: 'check_stdio_updates', args: {} };

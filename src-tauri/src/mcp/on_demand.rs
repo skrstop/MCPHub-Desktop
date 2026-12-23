@@ -662,6 +662,127 @@ async fn run_read(
 }
 
 
+/// Get an upstream prompt on a (possibly sleeping) on-demand server
+/// (#281 镜像 + #1921 桌面等价物): identical wake/idle-hold semantics to the
+/// tool/read paths — the get is covered by the same `in_flight` busy counter
+/// so an armed idle timer or an overlapping call cannot close the server
+/// mid-get (upstream #1921: a slow prompts/get used to race the idle reaper).
+pub async fn get_prompt_on_demand(
+    server_name: &str,
+    prompt: &str,
+    arguments: Value,
+) -> Result<rmcp::model::GetPromptResult> {
+    let (client_arc, idle_ms) =
+        ensure_on_demand_client(server_name, &format!("prompt '{}'", prompt)).await?;
+    run_prompt_get(server_name, &client_arc, prompt, arguments, idle_ms).await
+}
+
+/// Run `get_prompt` on a cached on-demand client. Same guard/eviction
+/// machinery as `run_read` (see its comments for the race-window rationale).
+async fn run_prompt_get(
+    server_name: &str,
+    client_arc: &Arc<Mutex<McpClient>>,
+    prompt: &str,
+    arguments: Value,
+    idle_ms: u64,
+) -> Result<rmcp::model::GetPromptResult> {
+    let get_start = Instant::now();
+    {
+        let mut map = store().write().await;
+        if let Some(entry) = map.get_mut(server_name) {
+            if !Arc::ptr_eq(&entry.client, client_arc) {
+                log::debug!("[on-demand] '{}' entry rebuilt during prompt setup; retrying", server_name);
+                return Box::pin(get_prompt_on_demand(server_name, prompt, arguments)).await;
+            }
+            entry.last_used = Instant::now();
+            entry.in_flight += 1;
+        } else {
+            log::debug!("[on-demand] '{}' entry removed during prompt setup; retrying", server_name);
+            return Box::pin(get_prompt_on_demand(server_name, prompt, arguments)).await;
+        }
+    }
+    // No await between the increment and the guard (see run_call).
+    let mut guard = InFlightGuard {
+        server_name: server_name.to_string(),
+        client_arc: client_arc.clone(),
+        idle_ms,
+        armed: true,
+    };
+    schedule_idle(server_name, idle_ms).await;
+    let result = {
+        let client = client_arc.lock().await;
+        client.get_prompt(prompt, arguments).await
+    };
+    guard.armed = false;
+    {
+        let mut map = store().write().await;
+        if let Some(entry) = map.get_mut(server_name) {
+            if Arc::ptr_eq(&entry.client, client_arc) {
+                entry.in_flight = entry.in_flight.saturating_sub(1);
+                if result.is_ok() {
+                    entry.last_used = Instant::now();
+                }
+            }
+        }
+    }
+    match result {
+        Ok(r) => {
+            log::debug!(
+                "[on-demand] Prompt '{}' on '{}' success ({}ms)",
+                prompt,
+                server_name,
+                get_start.elapsed().as_millis()
+            );
+            schedule_idle(server_name, idle_ms).await;
+            Ok(r)
+        }
+        Err(e) => {
+            // Same eviction policy as run_call/run_read: only evict on a
+            // genuinely broken connection; upstream application errors keep
+            // the client alive.
+            let still_connected = client_arc.lock().await.is_connected();
+            if still_connected {
+                log::warn!(
+                    "[on-demand] Prompt '{}' failed on '{}' but connection healthy, keeping client: {}",
+                    prompt, server_name, e
+                );
+                return Err(e);
+            }
+            let client_to_disconnect = {
+                let mut map = store().write().await;
+                let evict = map
+                    .get(server_name)
+                    .map(|e| Arc::ptr_eq(&e.client, client_arc))
+                    .unwrap_or(false);
+                if evict {
+                    map.remove(server_name).map(|e| e.client)
+                } else {
+                    None
+                }
+            };
+            let evicted = client_to_disconnect.is_some();
+            if let Some(arc) = client_to_disconnect {
+                let mut client = arc.lock().await;
+                let _ = client.disconnect().await;
+            }
+            if evicted {
+                pool::mark_on_demand_sleeping(server_name).await;
+            }
+            let msg = format!(
+                "[on-demand] Prompt '{}' failed on '{}' ({}ms), evicted client: {}",
+                prompt,
+                server_name,
+                get_start.elapsed().as_millis(),
+                e
+            );
+            log::warn!("{}", msg);
+            crate::services::app_logger::log_to_db_ctx("warn", &msg, Some(server_name), None);
+            Err(e)
+        }
+    }
+}
+
+
 /// Build a client from config, connect it within `CONNECT_TIMEOUT`, and fetch
 /// its tool list + server version. On ANY failure (handshake error or timeout)
 /// the half-built client is explicitly `disconnect()`-ed before returning the
@@ -1032,5 +1153,88 @@ mod exit_watcher_tests {
         let map = store().read().await;
         assert!(reusable_entry(&map, name).is_none());
         assert!(map.get(name).is_none());
+    }
+
+    /// T18.1（#281 镜像 + #1921 桌面等价物）：prompts/get 复用 in_flight
+    /// 守卫——get 进行中 idle 定时器不得拆除 entry（守卫计数 >0 时跳过）。
+    /// 用一个 get_prompt 挂起的 transport 验证：get 启动后 idle 到期，entry
+    /// 仍存活；get 结束（守卫清除）后 in_flight 归零。
+    #[tokio::test]
+    async fn prompt_get_holds_in_flight_guard_against_idle_reaper() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct HangingPromptTransport {
+            released: Arc<AtomicBool>,
+        }
+
+        #[async_trait::async_trait]
+        impl McpTransport for HangingPromptTransport {
+            async fn connect(&mut self) -> anyhow::Result<()> {
+                Ok(())
+            }
+            async fn disconnect(&mut self) -> anyhow::Result<()> {
+                Ok(())
+            }
+            fn is_connected(&self) -> bool {
+                true
+            }
+            async fn list_tools(&self) -> anyhow::Result<Vec<Tool>> {
+                Ok(Vec::new())
+            }
+            async fn get_prompt(
+                &self,
+                _name: &str,
+                _arguments: serde_json::Value,
+            ) -> anyhow::Result<rmcp::model::GetPromptResult> {
+                // 挂起直到测试放行（模拟慢速上游 prompt）。
+                while !self.released.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Ok(rmcp::model::GetPromptResult::default())
+            }
+        }
+
+        let name = "srv-prompt-guard";
+        let released = Arc::new(AtomicBool::new(false));
+        let client_arc = Arc::new(Mutex::new(McpClient::new(
+            name,
+            Box::new(HangingPromptTransport {
+                released: released.clone(),
+            }),
+        )));
+        seed(name, client_arc.clone()).await;
+
+        // 极短 idle（10ms）：若无守卫，get 挂起期间定时器早已拆除 entry。
+        {
+            let mut map = store().write().await;
+            map.get_mut(name).unwrap().idle_ms = 10;
+        }
+
+        let get_client = client_arc.clone();
+        let get_task = tokio::spawn(async move {
+            run_prompt_get(name, &get_client, "slow-prompt", serde_json::json!({}), 10).await
+        });
+        // 等 get 进入 in_flight 区间。
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            store().read().await.get(name).map(|e| e.in_flight).unwrap_or(0) > 0,
+            "prompt get must hold the in_flight counter"
+        );
+        // idle（10ms）早已到期——entry 必须仍存活（守卫保护）。
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert!(
+            store().read().await.get(name).is_some(),
+            "idle reaper must NOT tear down the entry while a prompt get is in flight (#1921)"
+        );
+        // 放行 get → 正常完成 → in_flight 归零。
+        released.store(true, Ordering::SeqCst);
+        let _ = get_task.await.unwrap().unwrap();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let map = store().read().await;
+        assert_eq!(
+            map.get(name).map(|e| e.in_flight).unwrap_or(0),
+            0,
+            "in_flight must be cleared after the prompt get completes"
+        );
     }
 }

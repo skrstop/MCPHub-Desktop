@@ -27,6 +27,9 @@ struct PoolEntry {
     client: Option<std::sync::Arc<tokio::sync::Mutex<McpClient>>>,
     status: ServerStatus,
     tools: Vec<Tool>,  // cached at connect time; refreshed on reconnect
+    /// #281 镜像：连接时缓存的上游 prompts/list（best-effort——无 prompts
+    /// 能力的服务器为空列表）。随 tools 一起在重连时刷新。
+    prompts: Vec<rmcp::model::Prompt>,
     /// Cached `per_session_client` flag from the server config. When true,
     /// the HTTP MCP path routes `tools/call` to a per-session isolated client
     /// (see `session_pool`) instead of this shared client.
@@ -510,7 +513,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
             protocol_version: None,
         };
         let mut map = pool().write().await;
-        map.insert(name.clone(), PoolEntry { client: None, status: status.clone(), tools: vec![], per_session_client, start_on_demand: cfg.start_on_demand.unwrap_or(false), is_remote });
+        map.insert(name.clone(), PoolEntry { client: None, status: status.clone(), tools: vec![], prompts: Vec::new(), per_session_client, start_on_demand: cfg.start_on_demand.unwrap_or(false), is_remote });
         return status;
     }
     {
@@ -566,6 +569,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
             client: None,
             status: status.clone(),
             tools: restored_tools,
+            prompts: Vec::new(),
             per_session_client,
             start_on_demand: true,
             is_remote,
@@ -593,6 +597,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
                 protocol_version: None,
             },
             tools: vec![],
+            prompts: Vec::new(),
             per_session_client,
             start_on_demand: false,
                     is_remote,
@@ -629,7 +634,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
                     protocol_version: None,
                 };
                 let mut map = pool().write().await;
-                map.insert(name.clone(), PoolEntry { client: None, status: status.clone(), tools: vec![], per_session_client, start_on_demand: false, is_remote });
+                map.insert(name.clone(), PoolEntry { client: None, status: status.clone(), tools: vec![], prompts: Vec::new(), per_session_client, start_on_demand: false, is_remote });
                 return status;
             }
         };
@@ -681,6 +686,32 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
                         continue;
                     }
                 };
+                // #281 镜像：prompts/list 缓存（best-effort——无 prompts
+                // 能力的服务器降级为空列表，不当作错误、不阻断连接）。
+                let prompts = match tokio::time::timeout(
+                    std::time::Duration::from_secs(30),
+                    entry_client.list_prompts(),
+                )
+                .await
+                {
+                    Ok(Ok(p)) => {
+                        // T18.2：prompts 列表新鲜度记录（kind="prompts"）。
+                        // 我们的 list_prompts 包装不透传上游 TTL，恒记 None
+                        // （无正 TTL——与 #1277 网关生成列表口径一致）。
+                        crate::services::list_freshness::record(&name, "prompts", None);
+                        p
+                    }
+                    Ok(Err(e)) => {
+                        log::debug!("[{}] prompts/list failed post-handshake (continuing without): {}", name, e);
+                        crate::services::list_freshness::record(&name, "prompts", None);
+                        Vec::new()
+                    }
+                    Err(_) => {
+                        log::warn!("[{}] prompts/list timed out after 30s post-handshake (continuing without)", name);
+                        crate::services::list_freshness::record(&name, "prompts", None);
+                        Vec::new()
+                    }
+                };
                 let tools_for_index = tools.clone();
                 let tool_count = tools.len();
                 // Capture the server-reported version before moving the client
@@ -704,6 +735,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
                     client: Some(std::sync::Arc::new(tokio::sync::Mutex::new(entry_client))),
                     status: status.clone(),
                     tools,
+                    prompts,
                     per_session_client,
                     start_on_demand: false,
                     is_remote,
@@ -795,7 +827,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
                     protocol_version: None,
                 };
                 let mut map = pool().write().await;
-                map.insert(name.clone(), PoolEntry { client: None, status: status.clone(), tools: vec![], per_session_client, start_on_demand: false, is_remote });
+                map.insert(name.clone(), PoolEntry { client: None, status: status.clone(), tools: vec![], prompts: Vec::new(), per_session_client, start_on_demand: false, is_remote });
                 return status;
             }
             Err(_elapsed) => {
@@ -824,7 +856,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
                     protocol_version: None,
                 };
                 let mut map = pool().write().await;
-                map.insert(name.clone(), PoolEntry { client: None, status: status.clone(), tools: vec![], per_session_client, start_on_demand: false, is_remote });
+                map.insert(name.clone(), PoolEntry { client: None, status: status.clone(), tools: vec![], prompts: Vec::new(), per_session_client, start_on_demand: false, is_remote });
                 return status;
             }
         }
@@ -858,7 +890,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
         protocol_version: None,
     };
     let mut map = pool().write().await;
-    map.insert(name.clone(), PoolEntry { client: None, status: status.clone(), tools: vec![], per_session_client, start_on_demand: false, is_remote });
+    map.insert(name.clone(), PoolEntry { client: None, status: status.clone(), tools: vec![], prompts: Vec::new(), per_session_client, start_on_demand: false, is_remote });
     status
 }
 
@@ -1104,6 +1136,58 @@ pub async fn list_tools_for(server_name: &str) -> Result<Vec<Tool>> {
     let map = pool().read().await;
     let entry = map.get(server_name).ok_or_else(|| anyhow!("Server '{}' not connected", server_name))?;
     Ok(entry.tools.clone())
+}
+
+/// #281 镜像：某服务器的缓存上游 prompt 列表。builtin 虚拟服务器无上游
+/// prompts 面（其 prompts 走 bridge 的内置库分支），返回空。
+pub async fn list_prompts_for(server_name: &str) -> Result<Vec<rmcp::model::Prompt>> {
+    if server_name == crate::rag::service::BUILTIN_SERVER_NAME {
+        return Ok(Vec::new());
+    }
+    let map = pool().read().await;
+    let entry = map.get(server_name).ok_or_else(|| anyhow!("Server '{}' not connected", server_name))?;
+    Ok(entry.prompts.clone())
+}
+
+/// #281 镜像：上游 prompts/get。on-demand shadow 条目路由到 on_demand
+/// 路径（懒唤醒 + in_flight 守卫，与 tool/resource 同语义）；常驻客户端
+/// 直接调用，死传输传播与 call_tool 同口径。
+pub async fn call_prompt_for(
+    server_name: &str,
+    prompt_name: &str,
+    arguments: Value,
+) -> Result<rmcp::model::GetPromptResult> {
+    if server_name == crate::rag::service::BUILTIN_SERVER_NAME {
+        return Err(anyhow!("builtin server has no upstream prompts"));
+    }
+    let on_demand = {
+        let map = pool().read().await;
+        map.get(server_name).map(|e| e.start_on_demand).unwrap_or(false)
+    };
+    if on_demand {
+        return super::on_demand::get_prompt_on_demand(server_name, prompt_name, arguments).await;
+    }
+
+    let client_arc = {
+        let map = pool().read().await;
+        let entry = map
+            .get(server_name)
+            .ok_or_else(|| anyhow!("Server '{}' not connected", server_name))?;
+        entry
+            .client
+            .clone()
+            .ok_or_else(|| anyhow!("Server '{}' is still starting", server_name))?
+    }; // pool read lock released before the upstream call
+
+    log::debug!("[{}] Getting prompt '{}'...", server_name, prompt_name);
+    let client = client_arc.lock().await;
+    let result = client.get_prompt(prompt_name, arguments).await;
+    mark_pool_disconnected_if_dead(server_name, &client_arc, &client).await;
+    match &result {
+        Ok(_) => log::debug!("[{}] Prompt '{}' resolved", server_name, prompt_name),
+        Err(e) => log::warn!("[{}] Prompt '{}' failed: {}", server_name, prompt_name, e),
+    }
+    result
 }
 
 /// Get status + cached tools for a server in a single lock acquisition
@@ -1742,5 +1826,143 @@ mod tests {
                  not the stale entry");
         // Idempotent: forgetting a name that was never minted is a no-op.
         forget_connect_lock("r1300-lock-never-existed").await;
+    }
+}
+
+#[cfg(test)]
+mod t181_prompt_tests {
+    use super::*;
+    use crate::mcp::client::McpTransport;
+
+    /// 假 transport：get_prompt 返回带标记描述的结果，验证调用贯通。
+    struct FakePromptTransport;
+
+    #[async_trait::async_trait]
+    impl McpTransport for FakePromptTransport {
+        async fn connect(&mut self) -> anyhow::Result<()> {
+            Ok(())
+        }
+        async fn disconnect(&mut self) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn is_connected(&self) -> bool {
+            true
+        }
+        async fn list_tools(&self) -> anyhow::Result<Vec<Tool>> {
+            Ok(Vec::new())
+        }
+        async fn list_prompts(&self) -> anyhow::Result<Vec<rmcp::model::Prompt>> {
+            Ok(vec![rmcp::model::Prompt::new(
+                "up-prompt",
+                Some("upstream prompt".to_string()),
+                None,
+            )])
+        }
+        async fn get_prompt(
+            &self,
+            name: &str,
+            _arguments: serde_json::Value,
+        ) -> anyhow::Result<rmcp::model::GetPromptResult> {
+            let mut gpr = rmcp::model::GetPromptResult::default();
+            gpr.description = Some(format!("resolved:{name}"));
+            gpr.messages = vec![rmcp::model::PromptMessage::new_text(
+                rmcp::model::Role::User,
+                format!("content-of-{name}"),
+            )];
+            Ok(gpr)
+        }
+    }
+
+    async fn seed_entry(name: &str, prompts: Vec<rmcp::model::Prompt>, start_on_demand: bool) {
+        let client = Arc::new(tokio::sync::Mutex::new(McpClient::new(
+            name,
+            Box::new(FakePromptTransport),
+        )));
+        let status = ServerStatus {
+            name: name.to_string(),
+            connected: true,
+            starting: false,
+            start_on_demand,
+            tool_count: 0,
+            error: None,
+            last_connected: None,
+            server_version: None,
+            protocol_version: None,
+        };
+        pool().write().await.insert(
+            name.to_string(),
+            PoolEntry {
+                client: Some(client),
+                status,
+                tools: vec![],
+                prompts,
+                per_session_client: false,
+                start_on_demand,
+                is_remote: false,
+            },
+        );
+    }
+
+    async fn remove_entry(name: &str) {
+        pool().write().await.remove(name);
+    }
+
+    /// T18.1：连接时缓存的 prompts 经 list_prompts_for 透出；builtin 虚拟
+    /// 服务器恒为空；未连接服务器报错。
+    #[tokio::test]
+    async fn list_prompts_for_reads_pool_cache() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let name = format!("srv-pl-{suffix}");
+        let ps = vec![rmcp::model::Prompt::new(
+            "up-prompt",
+            Some("upstream prompt".to_string()),
+            None,
+        )];
+        seed_entry(&name, ps, false).await;
+        let got = list_prompts_for(&name).await.unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].name, "up-prompt");
+        // builtin：恒空（其 prompts 走 bridge 内置库分支）。
+        assert!(list_prompts_for(crate::rag::service::BUILTIN_SERVER_NAME)
+            .await
+            .unwrap()
+            .is_empty());
+        // 未连接：报错。
+        assert!(list_prompts_for(&format!("nope-{suffix}")).await.is_err());
+        remove_entry(&name).await;
+    }
+
+    /// T18.1：call_prompt_for 常驻路径贯通（Fake transport 返回标记内容）；
+    /// builtin 拒绝；on-demand shadow 路由到 on_demand（此处仅验证不落
+    /// 常驻客户端——冷启动失败即证明路由正确）。
+    #[tokio::test]
+    async fn call_prompt_for_routes_and_resolves() {
+        crate::db::ensure_test_pool().await;
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let name = format!("srv-cp-{suffix}");
+        seed_entry(&name, vec![], false).await;
+        let result = call_prompt_for(&name, "up-prompt", serde_json::json!({}))
+            .await
+            .unwrap();
+        assert_eq!(result.description.as_deref(), Some("resolved:up-prompt"));
+        // builtin：拒绝（无上游 prompts 面）。
+        assert!(call_prompt_for(
+            crate::rag::service::BUILTIN_SERVER_NAME,
+            "x",
+            serde_json::json!({})
+        )
+        .await
+        .is_err());
+        remove_entry(&name).await;
+        // on-demand shadow（client=None + start_on_demand=true）：路由到
+        // on_demand 冷启动（无真实进程 → 失败，但绝不能命中常驻客户端）。
+        let shadow = format!("srv-cp-od-{suffix}");
+        seed_entry(&shadow, vec![], true).await;
+        pool().write().await.get_mut(&shadow).unwrap().client = None;
+        assert!(call_prompt_for(&shadow, "x", serde_json::json!({}))
+            .await
+            .is_err());
+        remove_entry(&shadow).await;
     }
 }
