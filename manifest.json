@@ -1,0 +1,16 @@
+{
+  "model": "rexuninlu",
+  "size": "base",
+  "package": "zip",
+  "revision": "v1.0.0-20261224",
+  "zip": {
+    "file": "rexuninlu_base.zip",
+    "sha256": "287ada63ad78e0211c286be31194c8b112effd4df8e3714d04f2395dc07d6e4e",
+    "bytes": 394016568
+  },
+  "files": [
+    { "path": "rex.onnx", "sha256": "457676cb5981a93800a5fd29fb53a51ec1df501c608685701ac2b22d52bdfd77", "bytes": 393962279 },
+    { "path": "vocab.txt", "sha256": "aeccda177096a55b8391662dcd5365e59f6d67e53e11bf42034e4eb7e0f2219a", "bytes": 53098 },
+    { "path": "config.json", "sha256": "4f7b8668c0b5730ed65ba2ad42e447abf109f0a72d5888710332a696f55493d8", "bytes": 729 }
+  ]
+}
