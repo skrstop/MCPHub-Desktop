@@ -17,7 +17,7 @@
   "defaultWeightKeyword": 0.5,
   "downloadUrls": {
     "modelscope": {
-      "url": "https://modelscope.cn/models/skrstop4086824/MCPHub-Desktop-Embedding?useModelScope=true&file=F2LLM-v2-330M.gguf&token=ms-10a42543-a908-46e1-a8f2-9c1910252d16",
+      "url": "https://modelscope.cn/models/skrstop4086824/MCPHub-Desktop-Embedding?useModelScope=true&file=embedding-F2LLM_v2_330M.gguf&token=ms-10a42543-a908-46e1-a8f2-9c1910252d16",
       "enabled": true
     },
     "github": {

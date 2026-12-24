@@ -17,7 +17,7 @@
   "defaultWeightKeyword": 0.5,
   "downloadUrls": {
     "modelscope": {
-      "url": "https://modelscope.cn/models/skrstop4086824/MCPHub-Desktop-Embedding?useModelScope=true&file=bekko-v1-a8m.gguf&token=ms-10a42543-a908-46e1-a8f2-9c1910252d16",
+      "url": "https://modelscope.cn/models/skrstop4086824/MCPHub-Desktop-Embedding?useModelScope=true&file=embedding-bekko_v1_a8m.gguf&token=ms-10a42543-a908-46e1-a8f2-9c1910252d16",
       "enabled": true
     },
     "github": {

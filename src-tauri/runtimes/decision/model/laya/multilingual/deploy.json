@@ -12,7 +12,7 @@
   "sort": 1,
   "downloadUrls": {
     "modelscope": {
-      "url": "https://modelscope.cn/models/skrstop4086824/MCPHub-Desktop-Embedding?useModelScope=true&file=laya-multilingual.gguf&token=ms-10a42543-a908-46e1-a8f2-9c1910252d16",
+      "url": "https://modelscope.cn/models/skrstop4086824/MCPHub-Desktop-Embedding?useModelScope=true&file=decision-laya_multilingual.gguf&token=ms-10a42543-a908-46e1-a8f2-9c1910252d16",
       "enabled": true
     },
     "github": {
