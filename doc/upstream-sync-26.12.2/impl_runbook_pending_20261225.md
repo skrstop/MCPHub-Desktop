@@ -168,3 +168,63 @@
 - T20.7：✅ 2026-12-25——callTool isError:true → success:false + 空 content 时 structuredContent 兜底 JSON 文本块；4 单测
 - T20.8：✅ 2026-12-25——DynamicForm omitBlankFields（number/integer 空串剔除、enum 含 "" 可空、required 收紧 Array.isArray）+ 可选顶层 number 初始 null + ToolCard 放行 required 空对象；5 单测
 - T20.10：✅ 2026-12-25 核心竖切落地——resource_subscription_forward 引用计数共享上游订阅（失败回滚）+ BridgeClientHandler（http/stdio）on_resource_updated → subscription_hub 复用下游扇出 + legacy subscribe 非内建 URI 探测上游转发（资源策略门控对齐 read 探针）+ pool 重连重订阅。**未移植项复核（2026-12-25 晚，用户指正后修正）**：①「modern 逐流 SSE 订阅集成」**原判定有误**——桌面 modern 面本就完整（subscriptions/listen 原生 bridge + subscription_hub 按 resourceSubscriptions 逐流投递含 subscriptionId _meta + legacy registry 双轨），上游 sseService 535 行的真正增量仅两个 Node 层加固（1024 并发流上限、15s keep-alive），桌面 axum/rmcp 栈原生覆盖流生命周期，无需移植；T20.10 上游腿接通后 modern 客户端逐流更新已可达。②personal lease：桌面 personal 池为独立连接语义，订阅随连接存续，暂无上游式 lease 缺口（如后续发现再立卡）。③**on-demand hold 已补（2026-12-25 晚）**：shutdown_on_demand_idle 在有活跃资源订阅时跳过拆除并走既有 re-arm 分支（订阅全部退订后自然回收）；显式生命周期拆除（disable/delete）经 clear_server 清空计数（区别于意外断连保留计数由 resubscribe 恢复）；睡眠服务器仍不参与订阅探测（唤醒式订阅留待后续）。
+
+
+---
+
+## §28 增量十六核查（2026-12-25 晚；基线 ac2d88e5 → 4688cbd9，12 commit）
+
+### 28.1 逐 commit 判定
+
+| # | commit | PR | 判定 | 说明（桌面落点/证据） |
+| --- | --- | --- | --- | --- |
+| 1 | 428c484a | #2003 | ✅ 关卡（T20.6 判例） | servers 列表 page/limit 非法值 400 拒绝——桌面 commands/servers.rs:147 `clamp(1, 200)` + log_service 全钳制（T20.6 已核查全部分页入口），本地单机内部 API 保留 clamp 语义 |
+| 2 | c2b8dbab | #2005 | ✅ 关卡（Rust 无此缺陷） | OpenAPI/GraphQL JSON 响应 64-bit ID 保真（JS Number >2^53 精度丢失 + JSON.rawJSON 补救）——桌面 serde_json Value 原生 i64/u64 保真，graphql_transport body 原样透传（result_from_graphql 无 f64 中转），无精度缺陷面 |
+| 3 | 7412cf2f | #2007 | ⛔ 不做 | discovery install 端点 malformed limit 容错——桌面无该端点（#2002 判例） |
+| 4 | 2bdd93a6 | #1993 | ✅ 做 → **T21.1** | catalog +3 hosted x402 服务器（EU Procurement/Brreg、Global SEC/FDA/Trials、Nordic Tender Dossiers）——桌面无该键 |
+| 5 | 01ee9845 | #2004 | ⛔ 不做（crate 内部面） | OpenAPI 3.0 布尔 exclusiveMinimum/Maximum → JSON Schema 数值边界转换——导入方向在 rmcp-openapi crate 内部（先例判例族）；桌面 openapi_schema.rs 是反向导出（JSON Schema → OpenAPI），不涉及 |
+| 6 | 06ec214f | #2008 | ✅ 做 → **T21.1** | catalog +vimplement-mcp-toolkit（hosted Streamable HTTP）——桌面无该键 |
+| 7 | c6a296ef | #2009 | ⛔ 不做 | docker compose 健康检查文档——纯上游文档 |
+| 8 | 1c245846 | #2011 | ⛔ 不做 | discovery install 类型不存在时列出可用类型——桌面无该端点 |
+| 9 | 193025b3 | #2012 | ⛔ 关卡（桌面无 template 后端面） | 模板导出保留 credentialTemplate 槽位 + perSessionClient/startOnDemand/idleTimeoutMs/cookieSession——桌面**无 /templates/export\|import 后端路由**（前端 TemplateExportForm/TemplateImportForm 调用的路由在 Rust 侧不存在，属既有缺口非本轮引入；补齐属独立特性卡，不随上游同步） |
+| 10 | 8ed4f899 | #2013 | ✅ 做 → **T21.2**（UI） | **UI**：DynamicForm integer 输入 parseInt → Number（保留大整数全位；parseInt 截断 + 已有 findUnsafeIntegerLiterals 警告但值已损）。桌面 DynamicForm.tsx:394/:672 同款 parseInt |
+| 11 | d734bfa1 | #2016 | ✅ 做 → **T21.3** | smart routing 丢弃索引陈旧行（工具已从服务器消失但索引未 prune；服务器无工具列表时保留）——桌面 smart_routing/search.rs filter_disabled 只查 disabled 配置，不校验 pool 当前工具列表 |
+| 12 | 4688cbd9 | #2006 | ✅ 做 → **T21.4** | GraphQL 4xx 时透出 body 的 errors 数组（GraphQL over HTTP 用 4xx 表达校验/变量错误）——桌面 graphql/executor.rs:409 非 2xx 直接 Err(ExecHttp) 丢弃 body |
+
+### 28.2 UI 变更专项结论
+
+**本轮 UI 变更 1 个**：#2013（DynamicForm integer 输入 parseInt→Number，2 处 hunk）→ T21.2。桌面落点文件存在且刚在 T20.8 改过（同文件，注意 rebase 顺序——T21.2 在 T20.8 已提交的基础上做，无冲突）。无其他 UI 变动、无 i18n 键变更。
+
+### 28.3 安全专项结论
+
+本轮无 GHSA 安全合并，无安全相关 commit。
+
+---
+
+## 批次 B21 —— 增量十六（2026-12-25 晚立项）
+
+> 建议顺序：T21.1（数据）→ T21.3（Rust 小卡）→ T21.4（Rust 小卡）→ T21.2（UI 小卡）。
+
+### T21.1 ⬜ catalog 并入 4 条目（#1993/#2008，数据卡）
+- **目标**：从上游 `servers/` 逐字节拷贝 4 个单文件到 `src-tauri/runtimes/servers/`：3 个 x402 hosted 服务器（EU Procurement/Brreg、Global SEC/FDA/Trials、Nordic Tender Dossiers，#1993）+ vimplement-mcp-toolkit（#2008）。目录总数 417 → **421**。
+- **前置**：无（T20.9 结构已落位，纯拷文件 + cargo build 重聚合）。
+- **验收**：目录计数 421；逐文件与上游 diff identical；聚合产物 JSON 校验；Market 页四卡可见、hosted HTTP 安装默认值正确。
+- **回归**：cargo test --lib market + vitest marketInstallation。
+
+### T21.2 ⬜ DynamicForm integer 输入保真（#2013，UI 小卡）
+- **目标**：`frontend/src/components/ui/DynamicForm.tsx` 两处 integer 输入转换 parseInt → Number（:394/:672 附近，T20.8 改动后的现行行号以 grep 为准）：`parseInt(e.target.value, 10)` / `parseInt(e.target.value)` → `Number(e.target.value)`——parseInt 截断大整数（>2^31 行为异常、>2^53 丢精度），Number 保留全位（配合既有 findUnsafeIntegerLiterals 大数警告）。
+- **前置**：无。**落点**：DynamicForm.tsx（2 处）。
+- **验收**：tsc 0 error；vitest 补断言（输入 9007199254740993 → 提交值全位保留）；全量 vitest。
+- **回归**：全量 vitest + 人工冒烟：工具表单 integer 输入 20 位数字 → 提交 payload 数字全位。
+
+### T21.3 ⬜ smart routing 丢弃索引陈旧行（#2016，Rust 小卡）
+- **目标**：`smart_routing/search.rs`——filter_disabled（:232）之后追加「存在性过滤」：对命中工具的服务器，经 `pool::list_tools_for`（缓存读，不发网络）取当前工具列表；列表**非空**且不含该 tool_name 的命中丢弃（索引陈旧行：per-user 同步不 prune，describe_tool/call_tool 已会拒绝）；列表为空（服务器未连接/无列表）→ **保留**命中（对齐上游「keeps the stored hits while the server has no tool list」）。复用 filter_disabled 的 per-server 去重模式，每服务器至多一次缓存读。
+- **前置**：无。**落点**：`src-tauri/src/smart_routing/search.rs`。
+- **验收**：cargo 单测（陈旧行丢弃、无列表保留、现役工具保留；mock pool 或抽函数注入）；全量 cargo test --lib。
+- **回归**：cargo test --lib + smart routing 冒烟（$smart 搜索不返回已删除工具）。
+
+### T21.4 ⬜ GraphQL 4xx 透出服务器 errors（#2006，Rust 小卡）
+- **目标**：`services/graphql/executor.rs` execute（:405-421）——非 2xx 时先解析 body：若 body 为 JSON 且含非空 `errors` 数组 → 返回 `GraphqlToolResult { body, has_errors: true }`（走既有 result_from_graphql 的 isError 语义，调用方看到服务器错误详情），**不再** Err(ExecHttp)；body 非 JSON 或无 errors → 维持 Err(ExecHttp(status)) 现状。
+- **前置**：无。**落点**：`src-tauri/src/services/graphql/executor.rs`。
+- **验收**：cargo 单测（4xx + errors body → has_errors 结果；4xx + 非 JSON → Err；2xx 行为不变）；全量 cargo test --lib。
+- **回归**：cargo test --lib + graphql 冒烟（错误变量请求 → 工具返回 isError + 服务器错误消息）。
