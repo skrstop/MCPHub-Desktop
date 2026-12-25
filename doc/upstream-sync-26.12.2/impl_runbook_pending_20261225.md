@@ -182,11 +182,11 @@
 | 2 | c2b8dbab | #2005 | ✅ 关卡（Rust 无此缺陷） | OpenAPI/GraphQL JSON 响应 64-bit ID 保真（JS Number >2^53 精度丢失 + JSON.rawJSON 补救）——桌面 serde_json Value 原生 i64/u64 保真，graphql_transport body 原样透传（result_from_graphql 无 f64 中转），无精度缺陷面 |
 | 3 | 7412cf2f | #2007 | ⛔ 不做 | discovery install 端点 malformed limit 容错——桌面无该端点（#2002 判例） |
 | 4 | 2bdd93a6 | #1993 | ✅ 做 → **T21.1** | catalog +3 hosted x402 服务器（EU Procurement/Brreg、Global SEC/FDA/Trials、Nordic Tender Dossiers）——桌面无该键 |
-| 5 | 01ee9845 | #2004 | ⛔ 不做（crate 内部面） | OpenAPI 3.0 布尔 exclusiveMinimum/Maximum → JSON Schema 数值边界转换——导入方向在 rmcp-openapi crate 内部（先例判例族）；桌面 openapi_schema.rs 是反向导出（JSON Schema → OpenAPI），不涉及 |
+| 5 | 01ee9845 | #2004 | ✅ 做 → **T21.5**（**初判有误，用户指正后修正**） | OpenAPI 3.0 布尔 exclusiveMinimum/Maximum → JSON Schema 数值边界转换——**桌面有真实落点**：openapi_schema.rs:354 `from_openapi_schema` 是 origin #1482 `fromOpenApiSchema` 的镜像（OpenAPI 服务器导入时 spec 参数 schema → 工具 inputSchema），非 crate 内部面；桌面实现处理了 nullable 但缺布尔边界转换 |
 | 6 | 06ec214f | #2008 | ✅ 做 → **T21.1** | catalog +vimplement-mcp-toolkit（hosted Streamable HTTP）——桌面无该键 |
 | 7 | c6a296ef | #2009 | ⛔ 不做 | docker compose 健康检查文档——纯上游文档 |
 | 8 | 1c245846 | #2011 | ⛔ 不做 | discovery install 类型不存在时列出可用类型——桌面无该端点 |
-| 9 | 193025b3 | #2012 | ⛔ 关卡（桌面无 template 后端面） | 模板导出保留 credentialTemplate 槽位 + perSessionClient/startOnDemand/idleTimeoutMs/cookieSession——桌面**无 /templates/export\|import 后端路由**（前端 TemplateExportForm/TemplateImportForm 调用的路由在 Rust 侧不存在，属既有缺口非本轮引入；补齐属独立特性卡，不随上游同步） |
+| 9 | 193025b3 | #2012 | ✅ 做 → **T21.6**（**用户裁定：完整实现导入导出**） | 模板导出保留 credentialTemplate 槽位 + perSessionClient/startOnDemand/idleTimeoutMs/cookieSession——桌面**无 /templates/export\|import 后端路由**（前端表单一直 404，既有缺口）；用户裁定补齐整个后端（UI 已存在无需改），#2012 语义随卡落地 |
 | 10 | 8ed4f899 | #2013 | ✅ 做 → **T21.2**（UI） | **UI**：DynamicForm integer 输入 parseInt → Number（保留大整数全位；parseInt 截断 + 已有 findUnsafeIntegerLiterals 警告但值已损）。桌面 DynamicForm.tsx:394/:672 同款 parseInt |
 | 11 | d734bfa1 | #2016 | ✅ 做 → **T21.3** | smart routing 丢弃索引陈旧行（工具已从服务器消失但索引未 prune；服务器无工具列表时保留）——桌面 smart_routing/search.rs filter_disabled 只查 disabled 配置，不校验 pool 当前工具列表 |
 | 12 | 4688cbd9 | #2006 | ✅ 做 → **T21.4** | GraphQL 4xx 时透出 body 的 errors 数组（GraphQL over HTTP 用 4xx 表达校验/变量错误）——桌面 graphql/executor.rs:409 非 2xx 直接 Err(ExecHttp) 丢弃 body |
@@ -203,13 +203,26 @@
 
 ## 批次 B21 —— 增量十六（2026-12-25 晚立项）
 
-> 建议顺序：T21.1（数据）→ T21.3（Rust 小卡）→ T21.4（Rust 小卡）→ T21.2（UI 小卡）。
+> 建议顺序：T21.1（数据）→ T21.3（Rust 小卡）→ T21.4（Rust 小卡）→ T21.2（UI 小卡）。T21.5/T21.6 已于 2026-12-25 完成（见卡内记录）。
 
 ### T21.1 ⬜ catalog 并入 4 条目（#1993/#2008，数据卡）
 - **目标**：从上游 `servers/` 逐字节拷贝 4 个单文件到 `src-tauri/runtimes/servers/`：3 个 x402 hosted 服务器（EU Procurement/Brreg、Global SEC/FDA/Trials、Nordic Tender Dossiers，#1993）+ vimplement-mcp-toolkit（#2008）。目录总数 417 → **421**。
 - **前置**：无（T20.9 结构已落位，纯拷文件 + cargo build 重聚合）。
 - **验收**：目录计数 421；逐文件与上游 diff identical；聚合产物 JSON 校验；Market 页四卡可见、hosted HTTP 安装默认值正确。
 - **回归**：cargo test --lib market + vitest marketInstallation。
+
+### T21.5 ✅ OpenAPI 3.0 布尔 exclusive 边界转换（#2004，Rust 小卡）——2026-12-25 完成
+- **实现**：`openapi_schema.rs` from_openapi_schema_depth 在 nullable 处理后追加边界规范化——`exclusiveX: true` + 数值 `x` → `exclusiveX: <数值>`（旧 x 删除）；孤立布尔删除；`exclusiveX: false` 删除（3.0 专属关键字）；3.1 数值形态原样透传；递归覆盖 properties/items/additionalProperties/not/allOf/anyOf/oneOf。
+- **测试**：4 单测（布尔→数值、孤立布尔删除、数值透传、嵌套递归）。
+- **验证**：cargo test --lib 全绿。
+
+### T21.6 ✅ 配置模板导出/导入后端（#2012 语义 + 补齐既有缺口，Rust 中卡）——2026-12-25 完成
+- **实现**：新增 `services/config_template.rs` + http_server 两条 admin 门禁路由（POST /templates/export、/templates/import；user key 须 admin 角色，server key 拒绝）：
+  - **导出**：服务器收集（groupIds 过滤 → 组成员；includeDisabledServers 门）；脱敏——env/headers 值占位符化（**安全缺省 = 无 visibleValues 全脱敏**，对齐上游 visibleServerValueKeys 缺省空数组；显式点名的键保留独立 `${VAR}` 引用并收集变量名）、proxy.password、oauth clientSecret/accessToken/refreshToken（clientId/scopes/endpoints 明文可 diff）；**#2012 字段原样保留**：credentialTemplate 槽位声明、perSessionClient/startOnDemand/idleTimeoutMs、openapi.cookieSession；requiredEnvVars 收集；组导出（name/description/servers）。
+  - **导入**：逐服务器创建（已存在跳过；占位符保持字面量由用户填写）、逐组创建（同名跳过）；返回 TemplateImportResult（camelCase，与前端 TemplateImportForm 期望匹配）。
+- **测试**：3 单测（脱敏覆盖 + #2012 字段保留、显式 visibleValues 引用保留、占位符提取）。
+- **验证**：cargo test --lib **907 passed / 0 failed**。
+- **未移植**（上游有、桌面无对应面）：oauth revocationEndpoint（ServerOauthConfig 无该字段）、openapi security 深脱敏（桌面 openapi 配置无 security 子结构）。
 
 ### T21.2 ⬜ DynamicForm integer 输入保真（#2013，UI 小卡）
 - **目标**：`frontend/src/components/ui/DynamicForm.tsx` 两处 integer 输入转换 parseInt → Number（:394/:672 附近，T20.8 改动后的现行行号以 grep 为准）：`parseInt(e.target.value, 10)` / `parseInt(e.target.value)` → `Number(e.target.value)`——parseInt 截断大整数（>2^31 行为异常、>2^53 丢精度），Number 保留全位（配合既有 findUnsafeIntegerLiterals 大数警告）。
