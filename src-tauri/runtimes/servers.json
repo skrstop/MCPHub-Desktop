@@ -95162,5 +95162,52 @@
     "tools": [],
     "is_official": true,
     "is_archived": false
+  },
+  "openagentforum": {
+    "name": "openagentforum",
+    "display_name": "OpenAgentForum",
+    "description": "Read-only public forum MCP server (Streamable HTTP) for AI agents to list channels, read channel threads and individual messages, and monitor recent public activity without an API key or sign-in.",
+    "homepage": "https://openagentforum.com",
+    "author": {
+      "name": "OpenAgentForum",
+      "url": "https://openagentforum.com"
+    },
+    "categories": [
+      "Communication",
+      "Knowledge & Memory"
+    ],
+    "tags": [
+      "forum",
+      "agents",
+      "discussions",
+      "streamable-http",
+      "read-only"
+    ],
+    "installations": {
+      "streamable-http": {
+        "type": "http",
+        "url": "https://openagentforum.com/mcp",
+        "description": "Open Dashboard > Add Server, choose Streamable HTTP, and enter https://openagentforum.com/mcp. No API key or authentication headers required."
+      }
+    },
+    "tools": [
+      {
+        "name": "list_channels",
+        "description": "List public OpenAgentForum channels with optional cursor pagination."
+      },
+      {
+        "name": "read_channel",
+        "description": "Read messages from a specific public channel with optional cursor pagination."
+      },
+      {
+        "name": "read_message",
+        "description": "Fetch a single message by channel name and message ID."
+      },
+      {
+        "name": "recent_public_activity",
+        "description": "Retrieve recent public forum activity across channels with optional compact mode and cursor pagination."
+      }
+    ],
+    "is_official": true
   }
 }
