@@ -14,6 +14,24 @@ interface JsonSchema {
   default?: any;
 }
 
+// T20.8 (origin #2000): a blank number or choice inside an object is stored
+// as '', which is not a value it can hold — drop it before submitting so an
+// untouched optional number is never sent as 0/''.
+const omitBlankFields = (schema: JsonSchema | undefined, value: any): any => {
+  if (Array.isArray(value)) return value.map((item) => omitBlankFields(schema?.items, item));
+  const properties = schema?.properties;
+  if (!properties || typeof value !== 'object' || value === null) return value;
+
+  const canBeBlank = ({ type, enum: choices }: JsonSchema) =>
+    type !== 'number' && type !== 'integer' && (!choices || choices.includes(''));
+
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key, field]) => field !== '' || !properties[key] || canBeBlank(properties[key]))
+      .map(([key, field]) => [key, omitBlankFields(properties[key], field)]),
+  );
+};
+
 interface DynamicFormProps {
   schema: ToolInputSchema;
   onSubmit: (values: Record<string, any>) => void;
@@ -59,7 +77,7 @@ const DynamicForm: React.FC<DynamicFormProps> = ({
                   ]),
                 )
               : undefined,
-            required: obj.required,
+            required: Array.isArray(obj.required) ? obj.required : undefined,
             items: obj.items ? convertProperty(obj.items) : undefined,
           };
         }
@@ -96,7 +114,16 @@ const DynamicForm: React.FC<DynamicFormProps> = ({
           } else if (propSchema.type === 'string') {
             values[key] = '';
           } else if (propSchema.type === 'number' || propSchema.type === 'integer') {
-            values[key] = 0;
+            // T20.8 (origin #2000): an optional number starts blank — a
+            // pre-filled 0 would be sent as an argument. Required numbers
+            // still start at 0; top-level optional numbers become null
+            // (ToolCard filters null out of the call, JSON mode still lists
+            // the argument).
+            if (schema.required?.includes(key)) {
+              values[key] = 0;
+            } else if (!path) {
+              values[key] = null;
+            }
           } else if (propSchema.type === 'boolean') {
             values[key] = false;
           } else if (propSchema.type === 'array') {
@@ -305,7 +332,7 @@ const DynamicForm: React.FC<DynamicFormProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (validateForm()) {
-      onSubmit(formValues);
+      onSubmit(omitBlankFields(jsonSchema, formValues));
     }
   };
 

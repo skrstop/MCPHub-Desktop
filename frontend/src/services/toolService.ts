@@ -60,9 +60,18 @@ export const callTool = async (
       };
     }
 
+    // T20.7 (origin #1999): a tool reports its own failure as `isError` in a
+    // successful HTTP response — surface it as a failure. And like
+    // `mcphub call`, show the structured output when there are no content
+    // blocks.
+    const content = response?.content || [];
+
     return {
-      success: true,
-      content: response?.content || [],
+      success: response?.isError !== true,
+      content:
+        content.length === 0 && response?.structuredContent !== undefined
+          ? [{ type: 'text', text: JSON.stringify(response.structuredContent) }]
+          : content,
     };
   } catch (error) {
     console.error('Error calling tool', { toolName: request.toolName, server, error });

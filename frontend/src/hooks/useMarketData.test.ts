@@ -21,6 +21,13 @@ import { useMarketData } from './useMarketData';
 const servers = Array.from({ length: 12 }, (_, i) => ({ name: `srv${i}`, installations: {} }));
 const ok = <T,>(data: T) => ({ success: true, data });
 
+// T20.2 (origin #1995)：带 categories 的数据集，验证逐类计数与全量计数。
+const categorizedServers = [
+  { name: 'a', installations: {}, categories: ['Communication', 'Dev Tools'] },
+  { name: 'b', installations: {}, categories: ['Communication'] },
+  { name: 'c', installations: {}, categories: ['Dev Tools', 'Dev Tools'] }, // 去重后计 1
+];
+
 beforeEach(() => {
   vi.clearAllMocks();
   window.localStorage.clear();
@@ -47,8 +54,17 @@ describe('useMarketData', () => {
     expect(result.current.isServerInstalled('srv2')).toBe(false);
   });
 
-  it('fetchMarketServers 返回非法数据 → 设置 fetchError', async () => {
+  it('T20.2：totalCatalogCount 为全量数、categoryCounts 按类去重累计', async () => {
     apiMocks.apiGet.mockImplementation((url: string) =>
+      url === '/market/servers' ? Promise.resolve(ok(categorizedServers)) : Promise.resolve(ok([])),
+    );
+    const { result } = renderHook(() => useMarketData());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.totalCatalogCount).toBe(3);
+    expect(result.current.categoryCounts).toEqual({ Communication: 2, 'Dev Tools': 2 });
+  });
+
+  it('fetchMarketServers 返回非法数据 → 设置 fetchError', async () => {    apiMocks.apiGet.mockImplementation((url: string) =>
       url === '/market/servers' ? Promise.resolve({ success: true, data: 'bad' }) : Promise.resolve(ok([])),
     );
     const { result } = renderHook(() => useMarketData());

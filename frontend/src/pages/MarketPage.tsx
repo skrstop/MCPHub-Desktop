@@ -44,6 +44,8 @@ const LegacyMarket: React.FC<{ embedded?: boolean }> = ({ embedded = false }) =>
   const {
     servers: localServers,
     allServers: allLocalServers,
+    totalCatalogCount: localTotalCatalogCount,
+    categoryCounts: localCategoryCounts,
     categories: localCategories,
     loading: localLoading,
     error: localError,
@@ -400,7 +402,9 @@ const LegacyMarket: React.FC<{ embedded?: boolean }> = ({ embedded = false }) =>
               >
                 <span>{t('common.all')}</span>
                 <span className="hub-mono" style={{ fontSize: 11, color: 'var(--hub-ink-3)' }}>
-                  {allLocalServers.length}
+                  {/* T20.2 (origin #1995): the All count stays the unfiltered
+                      catalog size even while a filter is active. */}
+                  {localTotalCatalogCount ?? allLocalServers.length}
                 </span>
               </button>
               {categories.map((cat) => (
@@ -418,6 +422,9 @@ const LegacyMarket: React.FC<{ embedded?: boolean }> = ({ embedded = false }) =>
                   }}
                 >
                   <span className="truncate">{cat}</span>
+                  <span className="hub-mono" style={{ fontSize: 11, color: 'var(--hub-ink-3)' }}>
+                    {localCategoryCounts[cat]}
+                  </span>
                 </button>
               ))}
             </div>

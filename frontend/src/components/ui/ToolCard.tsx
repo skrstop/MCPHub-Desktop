@@ -361,9 +361,13 @@ const ToolCard = ({ tool, server, isNew = false, readOnly = false, onToggle, onD
   const handleRunTool = async (arguments_: Record<string, any>) => {
     setIsRunning(true);
     try {
-      // filter empty values
+      // T20.8 (origin #2000): filter empty values, but send a required object
+      // even when it is empty.
       arguments_ = Object.fromEntries(
-        Object.entries(arguments_).filter(([_, v]) => !isEmptyValue(v)),
+        Object.entries(arguments_).filter(
+          ([key, v]) =>
+            !isEmptyValue(v) || (requiredParams.includes(key) && JSON.stringify(v) === '{}'),
+        ),
       );
       const result = await callTool(
         {
