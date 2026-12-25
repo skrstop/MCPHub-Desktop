@@ -948,6 +948,18 @@ async fn schedule_idle(server_name: &str, idle_ms: u64) {
 /// Idle-timer callback: shut the server down (disconnect process, keep cached
 /// tools) unless a newer call reset `last_used` since this timer was armed.
 pub async fn shutdown_on_demand_idle(server_name: &str, snapshot: Instant) {
+    // T20.10（origin #1965 on-demand hold）：该服务器有活跃的资源订阅时，
+    // 闲置关停必须跳过——上游订阅随进程存活，拆掉 entry 会把健康的订阅
+    // 静默杀掉。跳过路径走下方既有的 re-arm 分支（订阅全部退订后，下一次
+    // idle 触发自然回收）。
+    let sub_held =
+        crate::services::resource_subscription_forward::has_active_subscriptions(server_name).await;
+    if sub_held {
+        log::debug!(
+            "[on-demand] Idle shutdown for '{}' skipped (active resource subscriptions hold the entry)",
+            server_name
+        );
+    }
     // Re-check last_used under the write lock. If it changed, a newer call
     // arrived after this timer was armed - abort the shutdown. A call in
     // flight (`in_flight`) also blocks removal: it may legally outlast
@@ -956,7 +968,7 @@ pub async fn shutdown_on_demand_idle(server_name: &str, snapshot: Instant) {
     let client_to_disconnect = {
         let mut map = store().write().await;
         let remove = match map.get(server_name) {
-            Some(entry) => entry.last_used == snapshot && entry.in_flight == 0,
+            Some(entry) => entry.last_used == snapshot && entry.in_flight == 0 && !sub_held,
             None => false,
         };
         if remove {
@@ -1047,6 +1059,10 @@ pub async fn shutdown_on_demand_lifecycle(server_name: &str) {
 /// and is abandoned without disconnect (orphaned stdio grandchildren). The
 /// map is bounded by the server count; reuse across re-enables is harmless.
 async fn tear_down_on_demand_client(server_name: &str) -> Option<Arc<Mutex<McpClient>>> {
+    // T20.10：显式生命周期拆除（disable/delete）时上游订阅随进程消失，
+    // 清空引用计数——后续重新订阅会发全新请求（区别于意外断连：那条路
+    // 保留计数，由重连后的 resubscribe_server 恢复）。
+    crate::services::resource_subscription_forward::clear_server(server_name).await;
     let removed = {
         let mut map = store().write().await;
         map.remove(server_name).map(|e| e.client)

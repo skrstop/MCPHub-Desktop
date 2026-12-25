@@ -131,6 +131,17 @@ pub async fn resubscribe_server(server_name: &str) {
     }
 }
 
+/// T20.10（on-demand hold）：该服务器是否存在活跃的资源订阅（引用数 > 0）。
+/// on_demand 的 idle 关停据此跳过拆除——上游订阅随进程存活，闲置关停会把
+/// 健康的订阅静默杀掉。订阅全部退订后，下一次 idle 触发自然回收。
+pub async fn has_active_subscriptions(server_name: &str) -> bool {
+    subs()
+        .read()
+        .await
+        .keys()
+        .any(|(s, _)| s == server_name)
+}
+
 /// 断连/驱逐时清空该服务器的计数（上游订阅随连接消失；重连后由
 /// resubscribe_server 恢复——调用方须在清空后重连成功时调用它）。
 pub async fn clear_server(server_name: &str) {
@@ -187,5 +198,29 @@ mod tests {
                 .await
                 .contains_key(&("rs-no-such-srv".to_string(), "file:///a".to_string()))
         );
+    }
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::*;
+
+    /// T20.10 on-demand hold：has_active_subscriptions 随引用计数升降。
+    #[tokio::test]
+    async fn hold_tracks_refcount() {
+        subs().write().await.clear();
+        assert!(!has_active_subscriptions("od-hold-srv").await);
+
+        // 手动置一个计数（不触网络）——hold 生效。
+        subs().write().await.insert(
+            ("od-hold-srv".to_string(), "file:///hold".to_string()),
+            1,
+        );
+        assert!(has_active_subscriptions("od-hold-srv").await);
+        assert!(!has_active_subscriptions("od-hold-other").await);
+
+        // 清空（显式生命周期拆除路径）→ hold 解除。
+        clear_server("od-hold-srv").await;
+        assert!(!has_active_subscriptions("od-hold-srv").await);
     }
 }
