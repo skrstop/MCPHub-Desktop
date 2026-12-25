@@ -747,6 +747,13 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
                 };
                 log::info!("{}", conn_msg);
                 app_logger::log_to_db("info", &conn_msg);
+                // T20.10（origin #1965 reconnect re-subscribe）：重连成功后
+                // 重发该服务器的活跃资源订阅（fire-and-forget，失败仅告警）。
+                let resub_name = name.clone();
+                tokio::spawn(async move {
+                    crate::services::resource_subscription_forward::resubscribe_server(&resub_name)
+                        .await;
+                });
                 // For npx/uvx servers: signal download done, then run a
                 // background "update available" check (only on start, never
                 // scheduled) comparing the running version to the registry.

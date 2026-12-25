@@ -44,6 +44,8 @@ struct BridgeClientHandler {
     elicitation: crate::mcp::elicitation::ElicitationSlot,
     /// Connection-lifetime URL-mode completion forwarder (survives the call).
     elicitation_notify: crate::mcp::elicitation::ElicitNotifySlot,
+    /// T20.10：上游资源更新通知归属的服务器名（on_resource_updated 用）。
+    server_name: String,
 }
 
 impl BridgeClientHandler {
@@ -54,10 +56,12 @@ impl BridgeClientHandler {
     fn new(
         elicitation: crate::mcp::elicitation::ElicitationSlot,
         elicitation_notify: crate::mcp::elicitation::ElicitNotifySlot,
+        server_name: String,
     ) -> Self {
         Self {
             elicitation,
             elicitation_notify,
+            server_name,
         }
     }
 }
@@ -101,6 +105,23 @@ impl rmcp::ClientHandler for BridgeClientHandler {
                 )),
                 Some(relay) => relay.forward(request).await,
             }
+        }
+    }
+
+    /// T20.10（origin #1965）：上游 `notifications/resources/updated` 接收 →
+    /// subscription_hub（复用既有下游扇出：legacy registry + subscriptions/listen）。
+    fn on_resource_updated(
+        &self,
+        params: rmcp::model::ResourceUpdatedNotificationParam,
+        _context: rmcp::service::NotificationContext<RoleClient>,
+    ) -> impl std::future::Future<Output = ()> + Send + '_ {
+        let server = self.server_name.clone();
+        let uri = params.uri.to_string();
+        async move {
+            crate::services::resource_subscription_forward::handle_upstream_resource_updated(
+                &server, &uri,
+            )
+            .await;
         }
     }
 
@@ -469,7 +490,7 @@ impl McpTransport for RmcpStdioTransport {
 
         // rmcp runs the initialize handshake inside `serve_client`.
         let service = rmcp::service::serve_client(
-            BridgeClientHandler::new(self.elicitation_slot.clone(), self.elicitation_notify_slot.clone()),
+            BridgeClientHandler::new(self.elicitation_slot.clone(), self.elicitation_notify_slot.clone(), self.server_name.clone()),
             child_transport,
         )
             .await

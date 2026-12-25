@@ -45,6 +45,8 @@ struct BridgeClientHandler {
     /// 上游 #1787：initialize 时向 upstream 广告 skills 扩展（仅
     /// streamable-http + proxySkills !== false + auto 协商的共享连接）。
     advertise_skills: bool,
+    /// T20.10：上游资源更新通知归属的服务器名（on_resource_updated 用）。
+    server_name: String,
 }
 
 impl BridgeClientHandler {
@@ -56,11 +58,13 @@ impl BridgeClientHandler {
         elicitation: crate::mcp::elicitation::ElicitationSlot,
         elicitation_notify: crate::mcp::elicitation::ElicitNotifySlot,
         advertise_skills: bool,
+        server_name: String,
     ) -> Self {
         Self {
             elicitation,
             elicitation_notify,
             advertise_skills,
+            server_name,
         }
     }
 }
@@ -108,6 +112,23 @@ impl rmcp::ClientHandler for BridgeClientHandler {
                 )),
                 Some(relay) => relay.forward(request).await,
             }
+        }
+    }
+
+    /// T20.10（origin #1965）：上游 `notifications/resources/updated` 接收 →
+    /// subscription_hub（复用既有下游扇出：legacy registry + subscriptions/listen）。
+    fn on_resource_updated(
+        &self,
+        params: rmcp::model::ResourceUpdatedNotificationParam,
+        _context: rmcp::service::NotificationContext<RoleClient>,
+    ) -> impl std::future::Future<Output = ()> + Send + '_ {
+        let server = self.server_name.clone();
+        let uri = params.uri.to_string();
+        async move {
+            crate::services::resource_subscription_forward::handle_upstream_resource_updated(
+                &server, &uri,
+            )
+            .await;
         }
     }
 
@@ -323,6 +344,7 @@ impl RmcpHttpTransport {
                 self.elicitation_slot.clone(),
                 self.elicitation_notify_slot.clone(),
                 self.advertise_skills,
+                self.server_name.clone(),
             ),
             transport,
             lifecycle,

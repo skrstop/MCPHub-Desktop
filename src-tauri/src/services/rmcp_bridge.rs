@@ -1273,6 +1273,17 @@ impl HubBridge {
     /// naturally excluded: rmcp's SEP-2260 enforcement rejects
     /// server-initiated requests outside the originating handler scope, and
     /// origin likewise does not support modern multi-round-trip elicitation.
+    ///
+    /// Origin #1959 (stateless form elicitation) is NOT mirrored here, and
+    /// deliberately so: rmcp 3.15's stateless request path rejects client
+    /// Response POSTs outright ("A stateless request has no pending
+    /// server-to-client request to answer", tower.rs), so a downstream answer
+    /// to a forwarded elicitation can never complete the round trip — forcing
+    /// a Form relay would advertise a capability the client cannot fulfil and
+    /// stall the tool call until the 600s forward timeout. Blocked on the SDK
+    /// gaining stateless server-request correlation (crate-internal face,
+    /// precedent #1902/#1895); until then stateless elicitation fails fast
+    /// with "Elicitation requires an active tool call".
     fn downstream_elicitation_relay(
         context: &RequestContext<RoleServer>,
     ) -> Option<crate::mcp::elicitation::ElicitationRelay> {
@@ -2534,10 +2545,70 @@ impl ServerHandler for HubBridge {
                 None => false,
             };
             if !visible {
-                return Err(Self::invalid_params(format!(
-                    "Resource '{}' not found",
-                    uri
-                )));
+                // T20.10（origin #1965）：非内建资源 → 探测上游候选并转发订阅
+                // （resolveResourceSubscriptionTarget 语义）。探测序对齐
+                // read_resource 的 ui:// 探针：scope 过滤 + 资源策略门控 +
+                // 已连接服务器；首个订阅成功者胜出。on-demand 睡眠服务器
+                // 暂不参与（hold 机制未移植，见 runbook T20.10 未移植项）。
+                if smart_scope {
+                    return Err(Self::invalid_params(format!(
+                        "Resource '{}' not found",
+                        uri
+                    )));
+                }
+                let filters = self.scope_filters(&scope, bearer.as_ref()).await;
+                let all = crate::services::server_service::list_all()
+                    .await
+                    .unwrap_or_default();
+                let mut forwarded = false;
+                for f in &filters {
+                    let name = &f.name;
+                    if *name == crate::rag::service::BUILTIN_SERVER_NAME {
+                        continue;
+                    }
+                    if all
+                        .iter()
+                        .find(|s| s.name == *name)
+                        .map(|s| s.enabled)
+                        .unwrap_or(true)
+                        == false
+                    {
+                        continue;
+                    }
+                    if let Some(allowed) = &f.resources {
+                        if !allowed.iter().any(|s| s == &uri) {
+                            continue;
+                        }
+                    }
+                    if let Ok(Some(cfg)) = crate::services::server_tool_config_service::get_config(
+                        name, "resource", &uri,
+                    )
+                    .await
+                    {
+                        if !cfg.enabled {
+                            continue;
+                        }
+                    }
+                    let Some(st) = crate::mcp::pool::get_status(name).await else {
+                        continue;
+                    };
+                    if !st.connected {
+                        continue;
+                    }
+                    if crate::services::resource_subscription_forward::upstream_subscribe(name, &uri)
+                        .await
+                        .is_ok()
+                    {
+                        forwarded = true;
+                        break;
+                    }
+                }
+                if !forwarded {
+                    return Err(Self::invalid_params(format!(
+                        "Resource '{}' not found",
+                        uri
+                    )));
+                }
             }
         }
         legacy_resource_subscribe(context.peer.clone(), uri).await;
@@ -2550,6 +2621,11 @@ impl ServerHandler for HubBridge {
         context: RequestContext<RoleServer>,
     ) -> Result<(), rmcp::ErrorData> {
         legacy_resource_unsubscribe(&context.peer, request.uri.as_ref()).await;
+        // T20.10：下游退订 → 上游引用计数递减（归零才向上游发退订）。
+        crate::services::resource_subscription_forward::upstream_unsubscribe_any(
+            request.uri.as_ref(),
+        )
+        .await;
         Ok(())
     }
 
