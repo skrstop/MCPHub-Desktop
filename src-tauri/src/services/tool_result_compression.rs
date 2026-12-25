@@ -361,6 +361,9 @@ static REGEX_PATTERNS: &[&str] = &[
     r#"(?i)\b(ERROR|FAIL|FAILED|FATAL|CRITICAL|WARN|WARNING)\b|Traceback \(most recent call last\)|^\s*at\s+[\w.$]+\(|^\s*File \".*\", line \d+|^=+\s*(FAILURES|ERRORS|short test summary info)|^[-=]{5,}$"#,
     r"^(diff --git|diff --combined |diff --cc |index |--- |\+\+\+ |@@|Binary files|new file mode|deleted file mode)",
     r"^[+-](?![+-])",
+    // T20.4 #1988: combined-diff hunk header — capture group length decides
+    // how many marker columns to inspect.
+    r"^(@@+) ",
 ];
 
 static CACHE_ONCE: std::sync::OnceLock<std::collections::HashMap<&'static str, fancy_regex::Regex>> =
@@ -528,8 +531,12 @@ fn compress_search(text: &str) -> TextCompressionResult {
 
     let mut output: Vec<String> = passthrough.into_iter().take(10).collect();
     let mut omitted = 0u64;
-    let total_files = by_file.len() as u64;
-    for (file, matches) in by_file.iter().take(20) {
+    // T20.4 #1990: count the matches of omitted files too, and announce them —
+    // a bare file count hides how much content was dropped.
+    let all_files: Vec<(&String, &Vec<SearchLine>)> = by_file.iter().collect();
+    let files = &all_files[..all_files.len().min(20)];
+    let omitted_files = &all_files[files.len()..];
+    for (file, matches) in files {
         let kept: Vec<&SearchLine> = if matches.len() <= 6 {
             matches.iter().collect()
         } else {
@@ -546,7 +553,14 @@ fn compress_search(text: &str) -> TextCompressionResult {
             output.push(format!("[... {more} more matches in {file}]"));
         }
     }
-    omitted += total_files.saturating_sub(20);
+    if !omitted_files.is_empty() {
+        let count: usize = omitted_files.iter().map(|(_, m)| m.len()).sum();
+        omitted += count as u64;
+        output.push(format!(
+            "[... {count} more matches in {} more files]",
+            omitted_files.len()
+        ));
+    }
 
     TextCompressionResult {
         text: output.join("\n"),
@@ -561,11 +575,23 @@ fn compress_search(text: &str) -> TextCompressionResult {
 fn compress_diff(text: &str) -> TextCompressionResult {
     let lines: Vec<&str> = text.lines().collect();
     let header_re = re(r"^(diff --git|diff --combined |diff --cc |index |--- |\+\+\+ |@@|Binary files|new file mode|deleted file mode)");
-    let delta_re = re(r"^[+-](?![+-])");
+    let hunk_re = re(r"^(@@+) ");
+    // T20.4 #1988: only the marker columns decide — the changed text can
+    // itself start with + or -, e.g. the added list item `+- name: app` or
+    // the removed SQL comment `--- note`. One marker column, or one per
+    // parent in a combined diff (`@@@ ... @@@`).
 
     let mut keep = HashSet::new();
+    let mut marker_columns = 1usize;
     for (index, line) in lines.iter().enumerate() {
-        if header_re.is_match(line).unwrap() || delta_re.is_match(line).unwrap() {
+        if let Some(hunk) = hunk_re.captures(line).unwrap() {
+            marker_columns = hunk.get(1).map(|m| m.as_str().len()).unwrap_or(2) - 1;
+        }
+        let marker_hit = line
+            .char_indices()
+            .take(marker_columns)
+            .any(|(_, ch)| ch == '+' || ch == '-');
+        if header_re.is_match(line).unwrap() || marker_hit {
             let start = index.saturating_sub(2);
             let end = std::cmp::min(lines.len() - 1, index + 2);
             for i in start..=end {
@@ -680,15 +706,27 @@ fn fit_to_token_budget(text: &str, max_output_tokens: u64) -> String {
         tail_count = next_tail;
     }
 
-    let max_chars = (max_output_tokens * 4) as usize;
-    let head_chars = (max_chars as f64 * 0.65) as usize;
-    let tail_chars = (max_chars as f64 * 0.25) as usize;
-    let head: String = text.chars().take(head_chars).collect();
-    let tail: String = text
-        .chars()
-        .skip(text.chars().count().saturating_sub(tail_chars))
-        .collect();
-    format!("{head}\n[... content omitted to fit output budget]\n{tail}")
+    // T20.4 #1989: four characters per token holds for English prose; Chinese,
+    // Japanese, digits or minified code need more tokens for the same length,
+    // so shrink the cut until the result really fits.
+    let total_chars = text.chars().count();
+    let mut max_chars = (max_output_tokens * 4) as usize;
+    loop {
+        let head_chars = (max_chars as f64 * 0.65) as usize;
+        let tail_chars = (max_chars as f64 * 0.25) as usize;
+        let head: String = text.chars().take(head_chars).collect();
+        let tail: String = text
+            .chars()
+            .skip(total_chars.saturating_sub(tail_chars))
+            .collect();
+        let candidate = format!("{head}\n[... content omitted to fit output budget]\n{tail}");
+        let tokens = count_tokens(&candidate);
+        if tokens <= max_output_tokens || max_chars < 1 {
+            return candidate;
+        }
+        max_chars = ((max_chars as f64) * (0.9f64).min(max_output_tokens as f64 / tokens as f64))
+            as usize;
+    }
 }
 
 fn compress_text_block(text: &str, config: &ToolResultCompressionConfig) -> BlockOutcome {
@@ -1320,5 +1358,81 @@ mod tests {
         let many: Vec<String> = (0..300).map(|i| format!("s{i}")).collect();
         let got = normalize_excluded_servers(Some(&json!(many)));
         assert_eq!(got.len(), MAX_EXCLUDED_SERVERS);
+    }
+}
+
+/// T20.4（origin #1988/#1989/#1990）：压缩三连修回归。
+#[cfg(test)]
+mod t20_compression_fixes_tests {
+    use super::{compress_diff, compress_search, fit_to_token_budget};
+
+    #[test]
+    fn diff_keeps_changed_lines_whose_text_starts_with_marker() {
+        // #1988：变更文本本身以 +/- 开头（`+- name: app`、`--- note`）必须保留。
+        let text = "\
+diff --git a/x.yaml b/x.yaml
+@@ -1,3 +1,4 @@
+ context
++- name: app
++  image: x
+ context2
+--- note removed
+ context3";
+        let got = compress_diff(text);
+        assert!(
+            got.text.contains("+- name: app"),
+            "added line whose text starts with '-' must be kept: {}",
+            got.text
+        );
+        assert!(
+            got.text.contains("--- note removed"),
+            "removed line whose text starts with '--' must be kept: {}",
+            got.text
+        );
+    }
+
+    #[test]
+    fn diff_combined_marker_columns() {
+        // #1988：combined diff（@@@）每 parent 一列 marker。
+        let text = "\
+diff --cc a/x b/x
+@@@ -1,2 -1,2 +1,3 @@@
+ context
+++ added in both
+ context2";
+        let got = compress_diff(text);
+        assert!(got.text.contains("++ added in both"), "{}", got.text);
+    }
+
+    #[test]
+    fn fit_budget_cjk_shrinks_until_it_fits() {
+        // #1989：CJK 文本 4 chars/token 失真——循环收缩后必须真的 ≤ 预算。
+        let body: String = "中文内容测试".repeat(500);
+        let fitted = fit_to_token_budget(&body, 100);
+        assert!(
+            super::count_tokens(&fitted) <= 100,
+            "fitted text must fit the budget: {} tokens",
+            super::count_tokens(&fitted)
+        );
+    }
+
+    #[test]
+    fn search_counts_and_announces_omitted_file_matches() {
+        // #1990：被省略文件的匹配数计入 omittedMatches 并输出公告行。
+        let mut text = String::new();
+        for f in 0..25 {
+            for i in 0..3 {
+                text.push_str(&format!("src/file{f}.rs:{i}:match body {f}-{i}\n"));
+            }
+        }
+        let got = compress_search(&text);
+        assert!(
+            got.text.contains("more matches in 5 more files"),
+            "omitted-file announcement missing: {}",
+            got.text
+        );
+        let omitted = got.metadata.omitted_matches.unwrap_or(0);
+        // 5 个被省略文件 × 3 匹配 = 15；前 20 文件无内部省略。
+        assert_eq!(omitted, 15, "omitted matches must count omitted files' matches");
     }
 }

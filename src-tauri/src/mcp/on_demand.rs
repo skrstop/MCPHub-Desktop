@@ -783,6 +783,26 @@ async fn run_prompt_get(
 }
 
 
+/// T20.3 (origin #1996 spirit): a transient tools/list failure must not blank
+/// the tool face when a good snapshot exists. Restore the last-known list
+/// (the snapshot loader verifies the launch fingerprint, so a stale config's
+/// tools are never advertised); the freshness record stays None either way,
+/// and the next successful reconnect refreshes for real.
+async fn tools_or_snapshot(cfg: &crate::models::server::ServerConfig, list_error: &str) -> Vec<Tool> {
+    match crate::services::capability_snapshot_service::load_snapshot(cfg).await {
+        Some(snapshot) if !snapshot.is_empty() => {
+            log::warn!(
+                "[on-demand] '{}' tools/list failed ({}) — advertising {} tool(s) from the last-known capability snapshot",
+                cfg.name,
+                list_error,
+                snapshot.len()
+            );
+            snapshot
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// Build a client from config, connect it within `CONNECT_TIMEOUT`, and fetch
 /// its tool list + server version. On ANY failure (handshake error or timeout)
 /// the half-built client is explicitly `disconnect()`-ed before returning the
@@ -811,7 +831,7 @@ async fn build_and_connect(
                 Ok(Err(e)) => {
                     log::warn!("[on-demand] '{}' tools/list failed: {}", cfg.name, e);
                     crate::services::list_freshness::record(&cfg.name, "tools", None);
-                    Vec::new()
+                    tools_or_snapshot(cfg, &e.to_string()).await
                 }
                 Err(_) => {
                     log::warn!(
@@ -1236,5 +1256,80 @@ mod exit_watcher_tests {
             0,
             "in_flight must be cleared after the prompt get completes"
         );
+    }
+}
+
+/// T20.3（origin #1996 spirit）：冷启动 tools/list 失败时的快照兜底。
+#[cfg(test)]
+mod snapshot_fallback_tests {
+    use super::tools_or_snapshot;
+    use crate::models::server::{ServerConfig, Tool};
+
+    fn test_cfg(name: &str) -> ServerConfig {
+        serde_json::from_value(serde_json::json!({
+            "name": name, "serverType": "stdio", "command": "node",
+        }))
+        .expect("cfg")
+    }
+
+    fn tool(name: &str) -> Tool {
+        serde_json::from_value(serde_json::json!({
+            "name": name,
+            "description": format!("{} desc", name),
+            "inputSchema": {"type": "object"},
+            "serverName": "od-snap-srv"
+        }))
+        .expect("tool from json")
+    }
+
+    #[tokio::test]
+    async fn list_failure_restores_last_known_snapshot() {
+        crate::db::ensure_test_pool().await;
+        let cfg = test_cfg("od-snap-srv");
+        sqlx::query("DELETE FROM capability_snapshots WHERE server_name = 'od-snap-srv'")
+            .execute(crate::db::pool())
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM servers WHERE name = 'od-snap-srv'")
+            .execute(crate::db::pool())
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO servers (id, name) VALUES ('od-snap-srv-id', 'od-snap-srv')")
+            .execute(crate::db::pool())
+            .await
+            .unwrap();
+
+        // 无快照 → 空列表（现状语义不变）。
+        let empty = tools_or_snapshot(&cfg, "boom").await;
+        assert!(empty.is_empty(), "no snapshot must stay empty");
+
+        // 落一份快照（fingerprint 由 launch_fingerprint 生成，与 load 校验配对）。
+        let fp = crate::services::capability_snapshot_service::launch_fingerprint(&cfg);
+        crate::services::capability_snapshot_service::save_snapshot(
+            "od-snap-srv",
+            &fp,
+            &[tool("alpha"), tool("beta")],
+        )
+        .await
+        .unwrap();
+
+        let restored = tools_or_snapshot(&cfg, "boom").await;
+        assert_eq!(restored.len(), 2, "snapshot tools must be advertised");
+        assert_eq!(restored[0].name, "alpha");
+
+        // 指纹不匹配（配置变更后）→ 不得使用旧快照。
+        let mut drifted = cfg.clone();
+        drifted.args = Some(vec!["--changed".to_string()]);
+        let stale = tools_or_snapshot(&drifted, "boom").await;
+        assert!(stale.is_empty(), "stale-fingerprint snapshot must not be used");
+
+        sqlx::query("DELETE FROM capability_snapshots WHERE server_name = 'od-snap-srv'")
+            .execute(crate::db::pool())
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM servers WHERE name = 'od-snap-srv'")
+            .execute(crate::db::pool())
+            .await
+            .unwrap();
     }
 }
