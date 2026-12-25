@@ -1,6 +1,6 @@
 # MCPHub Desktop — 人工验证 / 冒烟清单（全量版）
 
-> 更新日期：2026-12-21。覆盖上游同步 **T0.1～T16.9 全部任务卡**（含 B13 技能历史、验收修复八项、市场双页头修复、B14 十卡、B15/B16/B16.5 全部卡、T15.9 + T16.3 插件市场）与**用户直接指令任务**（U1 冒烟清单本体、模型总开关/资源占用/分块策略）中「单测无法覆盖、需真机/GUI/外网验证」的项目。
+> 更新日期：2026-12-25。覆盖上游同步 **T0.1～T16.9 全部任务卡**（含 B13 技能历史、验收修复八项、市场双页头修复、B14 十卡、B15/B16/B16.5 全部卡、T15.9 + T16.3 插件市场）与**用户直接指令任务**（U1 冒烟清单本体、模型总开关/资源占用/分块策略）中「单测无法覆盖、需真机/GUI/外网验证」的项目。
 > 每项含：操作步骤 → 预期结果。全部通过后，本次上游同步即可收口。
 > 建议顺序：先「环境准备」，再按区块依次执行；标注 🔴 的为高风险/必做项。
 > 历史批次（B0–B13）的详细步骤全部保留；新增批次（B14 起）追加在对应区块尾部。
@@ -529,13 +529,67 @@
 4. 用户表：窄卡 email 列隐藏（@580px），宽卡恢复；用户组表：窄卡描述列隐藏（@700px）。
 5. i18n：10 语下活动表头「调用/来源」显示正常（抽查 en/zh/ar）。
 
+
+## 20. B20 批次人工冒烟（2026-12-25：T20.1–T20.10）🔴
+
+> 自动化已覆盖：Rust 900 passed（含 T20.3 快照兜底 / T20.4 压缩 / T20.5 分类器 / T20.10 订阅新增 8 测试）、tsc 0 error、vitest 150 files / 2870（含 T20.2 计数 / T20.7 toolService / T20.8 omitBlankFields 新增 10 测试）。以下为自动化无法覆盖的 UI/运行时行为。
+> 本轮 i18n 零键变更，无 i18n 冒烟项。
+
+### 20.1 T20.9+T20.1 catalog 拆分与 7 新条目 🔴
+1. 启动应用 → 市场页本地 tab：总数 **417**（分类侧栏 All 计数 417）。
+2. 搜索并确认 7 张新卡可见：Publora、battle.training、OpenAgentForum、ExhibitView Legaltech Intelligence、FeedMCP、SeedTopic、Roam Virtual Office。
+3. **OpenAgentForum 卡点开安装**：默认安装方式为 **npm stdio**（`@openagentforum/mcp`，全功能版）——不是只读 HTTP 简版（PR #5 旧内容已被上游权威版替换）。
+4. 任选一条新条目走完安装 → 工具列表与上游 servers/<name>.json 的 tools 一致。
+5. 改动 `src-tauri/runtimes/servers/` 任一文件后重新 `cargo build` → 聚合产物更新（市场页反映改动）；`git status` 不出现 `runtimes/servers.json`（构建产物已 gitignore）。
+
+### 20.2 T20.2 Market 逐类计数 🔴
+1. 市场本地 tab 分类侧栏：每个分类右侧显示计数（hub-mono 小字）。
+2. 点选某分类筛选 → **All 计数保持 417 不变**（不被筛选污染）；再清空筛选恢复。
+3. 搜索关键词后 All 计数仍为全量数。
+
+### 20.3 T20.7 工具调用失败态 + structuredContent 兜底 🔴
+1. 调用一个返回 `isError:true`（HTTP 200 内工具级失败）的工具 → dashboard 显示**失败态**（非成功）。
+2. 调用一个 content 为空、仅返回 structuredContent 的工具 → 结果区显示 JSON 文本（`{"...":...}`），非空白。
+
+### 20.4 T20.8 工具表单可选 number 不发 0 🔴
+1. 找一个带可选 number/integer 参数的工具（如分页 limit 类）打开表单：该输入框**初始为空**（非预填 0）。
+2. 不填该参数直接运行 → 上游收到的参数中**不含**该字段（可用 echo 类工具或上游日志确认）。
+3. 填入具体值运行 → 字段正常发送。
+4. required 的 number 参数仍预填 0 且正常发送（回归）。
+5. required 的空 object 参数：留空运行 → 请求仍包含该空对象 `{}`（ToolCard 放行）。
+
+### 20.5 T20.5 OAuth 过期无 refresh 重授权 🔴
+1. 准备一个 OAuth 上游：完成授权后**手动清掉其 refresh token**（DB oauth_upstream_tokens 行内 credentials_json 移除 refresh_token 字段）并令 access token 过期（或等过期）。
+2. 重连该服务器 → **不**出现裸连接错误；应用自动打开浏览器进入重新授权流程（日志出现 `[oauth] re-authorization flow started`）。
+3. 浏览器完成授权 → 重连成功，token 恢复可用。
+4. 回归：正常有 refresh token 的服务器，过期后静默刷新，无浏览器弹出。
+
+### 20.6 T20.10 资源订阅转发 🔴
+1. 用 MCP Inspector（或任意支持 resources/subscribe 的 legacy 客户端）连桌面网关，订阅一个**上游服务器**的资源（非内建、非 ui://）。
+2. 在上游侧修改该资源内容（或触发其变更通知）→ 下游客户端收到 `notifications/resources/updated`。
+3. 断开该上游服务器再重连 → 订阅自动恢复（日志出现 `[resource-sub] resubscribed N uri(s)`），再次变更仍能收到通知。
+4. 多个下游客户端订阅同一 uri → 上游仅收到一次 subscribe（日志 `[resource-sub] upstream '<name>' subscribed` 仅一条）；全部退订后上游收到 unsubscribe。
+5. 订阅内建资源（回归）：行为不变（本地 CRUD 触发通知）。
+
+### 20.7 T20.3 冷启动快照兜底（可选，需构造 list 失败）🟡
+1. on-demand stdio 服务器正常冷启动一次（快照落库）→ idle 关闭。
+2. 构造 tools/list 失败（如临时替换上游为握手成功但 tools/list 报错的脚本）→ 冷启动。
+3. 预期：服务器广告**上次快照的工具列表**（日志 `[on-demand] '<name>' tools/list failed — advertising N tool(s) from the last-known capability snapshot`），而非 0 工具；按名调用仍可执行。
+
+### 20.8 T20.4 压缩三连修（可选，需构造输出）🟡
+1. 调用返回 diff 的工具，diff 含变更文本以 +/- 开头的行（如新增 `+- name: app`）→ 压缩结果**保留**该行（旧版会丢）。
+2. 调用返回超长中文文本的工具（触发 fit_to_token_budget）→ 返回内容 token 数不超预算（旧版 CJK 会超）。
+3. 调用返回 >20 文件搜索结果的工具 → 末尾出现 `[... N more matches in M more files]` 公告行。
+
 ## 附：快速回归命令（冒烟前先跑一遍确认基线）
 
 ```bash
 # Rust
-cd mcphub-desktop/src-tauri && ORT_SKIP_DOWNLOAD=1 cargo test --lib   # 869 passed / 0 failed
+cd mcphub-desktop/src-tauri && ORT_SKIP_DOWNLOAD=1 cargo test --lib   # 900 passed / 0 failed
 # 前端
-cd mcphub-desktop/frontend && npx tsc --noEmit && npx vitest run      # 148 files / 2847 tests
-# i18n（10 语）
-cd mcphub-desktop && for l in en zh es fr tr vi ru pt-BR uk ar; do node scripts/i18n-check.mjs $l | tail -1; done   # 2829 keys PASS
+cd mcphub-desktop/frontend && npx tsc --noEmit && npx vitest run      # 150 files / 2870 tests
+# i18n（10 语，B20 零键变更，基线不变）
+cd mcphub-desktop && for l in en zh es fr tr vi ru pt-BR uk ar; do node scripts/i18n-check.mjs $l | tail -1; done   # 2831 keys PASS
+# catalog 键数（T20.9 后为目录真源）
+ls mcphub-desktop/src-tauri/runtimes/servers/*.json | wc -l          # 417
 ```
