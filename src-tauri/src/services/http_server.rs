@@ -1086,6 +1086,104 @@ async fn rag_reindex_all_route(headers: HeaderMap) -> Response {
         .into_response()
 }
 
+/// T21.6（origin #2012 语义）：配置模板导出。admin 专用（user key 一律 403
+/// ——模板是跨部署配置分发面，普通用户凭据面不参与）。
+async fn template_export_route(
+    headers: HeaderMap,
+    body: axum::extract::Json<Value>,
+) -> Response {
+    let bearer_key = match check_bearer_auth(&headers).await {
+        Ok(k) => k,
+        Err(r) => return r,
+    };
+    let principal = match admin_template_principal(bearer_key.as_ref()).await {
+        Some(p) => p,
+        None => {
+            return (StatusCode::FORBIDDEN, Json(json!({
+                "success": false,
+                "message": "template export requires an admin key",
+            }))).into_response();
+        }
+    };
+    let options: crate::services::config_template::TemplateExportOptions =
+        match serde_json::from_value(body.0) {
+            Ok(o) => o,
+            Err(e) => {
+                return (StatusCode::BAD_REQUEST, Json(json!({
+                    "success": false,
+                    "message": format!("invalid export options: {e}"),
+                }))).into_response();
+            }
+        };
+    match crate::services::config_template::export_template(&options, &principal).await {
+        Ok(template) => Json(json!({ "success": true, "data": template })).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({
+            "success": false,
+            "message": e,
+        }))).into_response(),
+    }
+}
+
+/// T21.6：配置模板导入。admin 专用。
+async fn template_import_route(
+    headers: HeaderMap,
+    body: axum::extract::Json<Value>,
+) -> Response {
+    let bearer_key = match check_bearer_auth(&headers).await {
+        Ok(k) => k,
+        Err(r) => return r,
+    };
+    let principal = match admin_template_principal(bearer_key.as_ref()).await {
+        Some(p) => p,
+        None => {
+            return (StatusCode::FORBIDDEN, Json(json!({
+                "success": false,
+                "message": "template import requires an admin key",
+            }))).into_response();
+        }
+    };
+    match crate::services::config_template::import_template(&body.0, &principal).await {
+        Ok(result) => Json(json!({ "success": true, "data": result })).into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({
+            "success": false,
+            "message": e,
+        }))).into_response(),
+    }
+}
+
+/// 模板路由的 admin 主体：user key → 其 owner（须为 admin 角色）；admin/
+/// skipAuth key → admin。普通 server key 无 owner 概念，拒绝。
+async fn admin_template_principal(
+    key: Option<&BearerKey>,
+) -> Option<crate::services::data_scope::DataPrincipal> {
+    let key = key?;
+    if key.kind == "user" {
+        // user key 必须属于 admin 角色用户（role 查库判定）。
+        if !matches!(
+            crate::services::user_service::find_by_username(&key.owner).await,
+            Ok(Some(u)) if u.role == crate::models::user::UserRole::Admin
+        ) {
+            return None;
+        }
+        let user_groups = crate::services::user_service::user_groups_of(&key.owner)
+            .await
+            .unwrap_or_default();
+        return Some(crate::services::data_scope::DataPrincipal {
+            username: key.owner.clone(),
+            is_admin: true,
+            user_groups,
+        });
+    }
+    if key.kind == "admin" || key.kind == "skipAuth" {
+        return Some(crate::services::data_scope::DataPrincipal {
+            username: "admin".to_string(),
+            is_admin: true,
+            user_groups: Vec::new(),
+        });
+    }
+    None
+}
+
 async fn list_servers(headers: HeaderMap) -> Response {
     let bearer_key = match check_bearer_auth(&headers).await {
         Ok(k) => k,
@@ -4819,6 +4917,10 @@ fn build_router(body_limit_bytes: usize, sdk_cancel: tokio_util::sync::Cancellat
         .route("/servers/{server}/oauth/disconnect", post(server_oauth_disconnect))
         .route("/servers/{server}/oauth/status", get(server_oauth_status))
         .route("/servers", get(list_servers))
+        // T21.6（origin #2012 语义）：配置模板导出/导入（admin 专用——模板
+        // 是跨部署的配置分发面，普通用户凭据面不参与）。
+        .route("/templates/export", post(template_export_route))
+        .route("/templates/import", post(template_import_route))
         // Legacy REST API (moved to /rest prefix to avoid wildcard conflict)
         .route("/rag/reindex-all", post(rag_reindex_all_route))
         .route("/rest/{server}/tools", get(list_server_tools))

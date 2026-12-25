@@ -1,0 +1,499 @@
+//! T21.6（origin #2012 前置 + 本体）：配置模板导出/导入后端。
+//!
+//! 桌面前端（TemplateExportForm/TemplateImportForm）一直调用
+//! `/templates/export|import`，但后端路由从未实现（点导出即 404）——本模块
+//! 补齐，语义对齐上游 templateService.ts：
+//!
+//! - **导出**：服务器配置脱敏（env/headers 值、proxy.password、oauth 秘钥
+//!   → `${PLACEHOLDER}`；可见槽位的独立 `${VAR}` 引用原样保留并收集），
+//!   **credentialTemplate 槽位声明原样保留**（槽位只含名字/label，永远不含
+//!   凭据本体——丢了它导入后引用断链，其他服务器也无法再向用户要值），
+//!   **perSessionClient/startOnDemand/idleTimeoutMs/openapi.cookieSession
+//!   原样保留**（部署形态关键字段，#2012 本体）；
+//! - **导入**：逐服务器创建（已存在跳过）、逐组创建（同名跳过），返回
+//!   TemplateImportResult 明细；占位符保持字面量，由用户在凭据绑定/值表单
+//!   里填写。
+//!
+//! 未移植（上游有、桌面无对应面）：oauth revocationEndpoint（桌面
+//! ServerOauthConfig 无该字段）、openapi security 深脱敏（桌面 openapi
+//! 配置无 security 子结构）。
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use std::collections::{HashMap, HashSet};
+
+use crate::models::server::ServerConfig;
+use crate::services::data_scope::DataPrincipal;
+
+const TEMPLATE_VERSION: &str = "1.0";
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateExportOptions {
+    pub name: String,
+    pub description: Option<String>,
+    pub group_ids: Option<Vec<String>>,
+    pub include_disabled_servers: Option<bool>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateImportDetail {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub name: String,
+    pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateImportResult {
+    pub success: bool,
+    pub servers_created: u32,
+    pub servers_skipped: u32,
+    pub groups_created: u32,
+    pub groups_skipped: u32,
+    pub required_env_vars: Vec<String>,
+    pub details: Vec<TemplateImportDetail>,
+}
+
+/// 提取 `${NAME}` 占位符名（完整匹配才算引用，部分包含按普通值脱敏）。
+fn extract_placeholder_name(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    let inner = trimmed.strip_prefix("${")?.strip_suffix('}')?;
+    if inner.is_empty() || inner.contains("${") {
+        return None;
+    }
+    Some(inner.to_string())
+}
+
+fn to_placeholder_name(value: &str, fallback: &str) -> String {
+    let normalized: String = value
+        .to_uppercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let trimmed = normalized.trim_matches('_');
+    if trimmed.is_empty() {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// 脱敏一个 env/headers 值表：可见键的独立 `${VAR}` 引用原样保留（变量名
+/// 收集进 required）；其余一律替换为 `${PREFIX_KEY}` 形占位符（重名加后缀）。
+fn sanitize_values(
+    values: &HashMap<String, String>,
+    visible_keys: &[String],
+    prefix: &str,
+    generated: &mut HashSet<String>,
+    required: &mut Vec<String>,
+) -> Map<String, Value> {
+    let visible: HashSet<&String> = visible_keys.iter().collect();
+    let mut out = Map::new();
+    for (key, value) in values {
+        if visible.contains(key) {
+            if let Some(name) = extract_placeholder_name(value) {
+                if !required.iter().any(|r| r == &name) {
+                    required.push(name);
+                }
+            }
+            out.insert(key.clone(), json!(value));
+            continue;
+        }
+        let base = format!("{}_{}", prefix, to_placeholder_name(key, "KEY"));
+        let mut placeholder = base.clone();
+        let mut suffix = 2;
+        while generated.contains(&placeholder) || out.values().any(|v| v == &json!(format!("${{{placeholder}}}"))) {
+            placeholder = format!("{base}_{suffix}");
+            suffix += 1;
+        }
+        generated.insert(placeholder.clone());
+        required.push(placeholder.clone());
+        out.insert(key.clone(), json!(format!("${{{placeholder}}}")));
+    }
+    out
+}
+
+/// 导出：按选项收集服务器 + 组，脱敏后产出 ConfigTemplate。
+pub async fn export_template(
+    options: &TemplateExportOptions,
+    principal: &DataPrincipal,
+) -> Result<Value, String> {
+    if options.name.trim().is_empty() {
+        return Err("template name is required".to_string());
+    }
+    let include_disabled = options.include_disabled_servers.unwrap_or(false);
+    let all = crate::services::server_service::list_all()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    // 组过滤：给了 groupIds → 取这些组的成员服务器并导出组本身；否则全部。
+    let groups = crate::services::group_service::list_all()
+        .await
+        .map_err(|e| e.to_string())?;
+    let group_filter: Option<HashSet<String>> = options
+        .group_ids
+        .as_ref()
+        .map(|ids| ids.iter().cloned().collect());
+
+    let mut member_names: HashSet<String> = HashSet::new();
+    let mut exported_groups: Vec<Value> = Vec::new();
+    for g in &groups {
+        let in_filter = group_filter
+            .as_ref()
+            .map(|f| f.contains(&g.id))
+            .unwrap_or(false);
+        if group_filter.is_some() && !in_filter {
+            continue;
+        }
+        for s in &g.servers {
+            if let Some(name) = s.as_str() {
+                member_names.insert(name.to_string());
+            } else if let Some(name) = s.get("name").and_then(|n| n.as_str()) {
+                member_names.insert(name.to_string());
+            }
+        }
+        if group_filter.is_some() {
+            exported_groups.push(json!({
+                "name": g.name,
+                "description": g.description,
+                "servers": g.servers,
+            }));
+        }
+    }
+
+    let mut generated: HashSet<String> = HashSet::new();
+    let mut required: Vec<String> = Vec::new();
+    let mut servers_out = Map::new();
+    for cfg in &all {
+        if let Some(f) = &group_filter {
+            if !member_names.contains(&cfg.name) {
+                continue;
+            }
+        }
+        if !cfg.enabled && !include_disabled {
+            continue;
+        }
+        // 数据归属：非 admin 只能导出自己的服务器（路由已 admin 门禁，此处
+        // 兜底）。
+        if !principal.is_admin
+            && cfg.owner.as_deref() != Some(principal.username.as_str())
+        {
+            continue;
+        }
+        let mut config_value = serde_json::to_value(cfg).map_err(|e| e.to_string())?;
+        sanitize_server_config(&mut config_value, &mut generated, &mut required)?;
+        servers_out.insert(cfg.name.clone(), config_value);
+    }
+
+    Ok(json!({
+        "version": TEMPLATE_VERSION,
+        "name": options.name.trim(),
+        "description": options.description,
+        "createdAt": chrono::Utc::now().to_rfc3339(),
+        "servers": Value::Object(servers_out),
+        "groups": exported_groups,
+        "requiredEnvVars": required,
+    }))
+}
+
+/// 就地脱敏单个服务器配置（序列化形态，camelCase 键）。
+fn sanitize_server_config(
+    config: &mut Value,
+    generated: &mut HashSet<String>,
+    required: &mut Vec<String>,
+) -> Result<(), String> {
+    let obj = config
+        .as_object_mut()
+        .ok_or_else(|| "server config must be an object".to_string())?;
+    let name = obj
+        .get("name")
+        .and_then(|n| n.as_str())
+        .unwrap_or("server")
+        .to_string();
+
+    // env / headers：可见键保留独立引用，其余占位符化。
+    for field in ["env", "headers"] {
+        if let Some(Value::Object(values)) = obj.get_mut(field) {
+            let map: HashMap<String, String> = values
+                .iter()
+                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                .collect();
+            // 可见键集合：模板导出的安全缺省 = **无**（全部占位符化）——
+            // 模板是共享文件，秘密不得外泄；仅显式 visibleValues 点名的键
+            // 保留原值（且独立 ${VAR} 引用才收集变量名）。与 egress masking
+            // （server_value_visibility 缺省全可见）的语义方向相反。
+            let visible: Vec<String> = obj
+                .get("visibleValues")
+                .and_then(|v| v.get(field))
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let sanitized = sanitize_values(
+                &map,
+                &visible,
+                &to_placeholder_name(&name, "SERVER"),
+                generated,
+                required,
+            );
+            obj.insert(field.to_string(), Value::Object(sanitized));
+        }
+    }
+
+    // proxy.password。
+    if let Some(Value::Object(proxy)) = obj.get_mut("proxy") {
+        if let Some(Value::String(pw)) = proxy.get("password") {
+            if !pw.is_empty() {
+                let placeholder = "PROXY_PASSWORD".to_string();
+                required.push(placeholder.clone());
+                proxy.insert("password".to_string(), json!(format!("${{{placeholder}}}")));
+            }
+        }
+    }
+
+    // oauth 秘钥（clientId/scopes/endpoints 保持明文可 diff）。
+    if let Some(Value::Object(oauth)) = obj.get_mut("oauth") {
+        for key in ["clientSecret", "accessToken", "refreshToken"] {
+            if let Some(Value::String(secret)) = oauth.get(key) {
+                if secret.is_empty() {
+                    continue;
+                }
+                if let Some(existing) = extract_placeholder_name(secret) {
+                    if !required.iter().any(|r| r == &existing) {
+                        required.push(existing);
+                    }
+                    continue;
+                }
+                let placeholder = format!(
+                    "{}_{}",
+                    to_placeholder_name(&name, "SERVER"),
+                    key.to_uppercase()
+                );
+                required.push(placeholder.clone());
+                oauth.insert(key.to_string(), json!(format!("${{{placeholder}}}")));
+            }
+        }
+    }
+
+    // #2012：credentialTemplate 槽位声明、perSessionClient/startOnDemand/
+    // idleTimeoutMs/openapi.cookieSession 原样保留（无需动作——序列化形态
+    // 已带出；此处仅注释锚点，防止未来"清理"误删）。
+    Ok(())
+}
+
+/// 导入：逐服务器创建（已存在跳过）、逐组创建（同名跳过）。
+pub async fn import_template(
+    template: &Value,
+    principal: &DataPrincipal,
+) -> Result<TemplateImportResult, String> {
+    let mut result = TemplateImportResult {
+        success: true,
+        servers_created: 0,
+        servers_skipped: 0,
+        groups_created: 0,
+        groups_skipped: 0,
+        required_env_vars: Vec::new(),
+        details: Vec::new(),
+    };
+
+    let servers = template
+        .get("servers")
+        .and_then(|s| s.as_object())
+        .ok_or_else(|| "template.servers must be an object".to_string())?;
+    if let Some(vars) = template.get("requiredEnvVars").and_then(|v| v.as_array()) {
+        result.required_env_vars = vars
+            .iter()
+            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+            .collect();
+    }
+
+    for (name, config_value) in servers {
+        match crate::services::server_service::get_by_name(name).await {
+            Ok(Some(_)) => {
+                result.servers_skipped += 1;
+                result.details.push(TemplateImportDetail {
+                    kind: "server".to_string(),
+                    name: name.clone(),
+                    action: "skipped".to_string(),
+                    message: Some("already exists".to_string()),
+                });
+                continue;
+            }
+            _ => {}
+        }
+        let mut config: ServerConfig = serde_json::from_value(config_value.clone())
+            .map_err(|e| format!("server '{name}': invalid config: {e}"))?;
+        config.name = name.clone();
+        match crate::services::server_service::add_server_service(config, principal).await {
+            Ok(_) => {
+                result.servers_created += 1;
+                result.details.push(TemplateImportDetail {
+                    kind: "server".to_string(),
+                    name: name.clone(),
+                    action: "created".to_string(),
+                    message: None,
+                });
+            }
+            Err(e) => {
+                result.details.push(TemplateImportDetail {
+                    kind: "server".to_string(),
+                    name: name.clone(),
+                    action: "failed".to_string(),
+                    message: Some(e),
+                });
+            }
+        }
+    }
+
+    if let Some(groups) = template.get("groups").and_then(|g| g.as_array()) {
+        for group in groups {
+            let gname = group
+                .get("name")
+                .and_then(|n| n.as_str())
+                .unwrap_or("")
+                .to_string();
+            if gname.is_empty() {
+                continue;
+            }
+            let existing = crate::services::group_service::list_all()
+                .await
+                .unwrap_or_default();
+            if existing.iter().any(|g| g.name == gname) {
+                result.groups_skipped += 1;
+                result.details.push(TemplateImportDetail {
+                    kind: "group".to_string(),
+                    name: gname,
+                    action: "skipped".to_string(),
+                    message: Some("already exists".to_string()),
+                });
+                continue;
+            }
+            let payload = crate::models::group::GroupPayload {
+                name: gname.clone(),
+                description: group
+                    .get("description")
+                    .and_then(|d| d.as_str())
+                    .map(|s| s.to_string()),
+                instructions: None,
+                servers: group
+                    .get("servers")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default(),
+                owner: Some(principal.username.clone()),
+                visibility: Some("private".to_string()),
+                shared_with_users: None,
+                shared_with_user_groups: None,
+                skills_delivery: None,
+                plugin_name: None,
+            };
+            match crate::services::group_service::create(&payload).await {
+                Ok(_) => {
+                    result.groups_created += 1;
+                    result.details.push(TemplateImportDetail {
+                        kind: "group".to_string(),
+                        name: gname,
+                        action: "created".to_string(),
+                        message: None,
+                    });
+                }
+                Err(e) => {
+                    result.details.push(TemplateImportDetail {
+                        kind: "group".to_string(),
+                        name: gname,
+                        action: "failed".to_string(),
+                        message: Some(e.to_string()),
+                    });
+                }
+            }
+        }
+    }
+
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// T21.6：脱敏语义——可见独立引用保留、隐藏值占位符化、oauth 秘钥
+    /// 占位符化、#2012 字段原样保留。
+    #[test]
+    fn sanitize_covers_secrets_and_keeps_2012_fields() {
+        let mut cfg = json!({
+            "name": "my-server",
+            "type": "streamable-http",
+            "url": "https://example.com/mcp",
+            "env": { "VISIBLE_VAR": "${MY_TOKEN}", "HIDDEN_KEY": "secret-value" },
+            "headers": { "x-api-key": "sk-123" },
+            "oauth": { "clientId": "abc", "clientSecret": "top-secret" },
+            "proxy": { "password": "pw" },
+            "credentialTemplate": [{ "name": "TOKEN", "label": "API Token" }],
+            "perSessionClient": true,
+            "startOnDemand": false,
+            "idleTimeoutMs": 300000,
+            "openapi": { "cookieSession": true }
+        });
+        let mut generated = HashSet::new();
+        let mut required = Vec::new();
+        sanitize_server_config(&mut cfg, &mut generated, &mut required).unwrap();
+
+        // 无 visibleValues → 安全缺省全脱敏（对齐上游 visibleServerValueKeys
+        // 缺省空数组）：独立引用也被占位符化。
+        assert_ne!(cfg["env"]["VISIBLE_VAR"], json!("${MY_TOKEN}"));
+        assert!(cfg["env"]["VISIBLE_VAR"].as_str().unwrap().starts_with("${"));
+        // 隐藏值占位符化。
+        assert_ne!(cfg["env"]["HIDDEN_KEY"], json!("secret-value"));
+        assert!(cfg["env"]["HIDDEN_KEY"].as_str().unwrap().starts_with("${"));
+        // headers 无 visibleValues → 安全缺省全脱敏。
+        assert_ne!(cfg["headers"]["x-api-key"], json!("sk-123"));
+        assert!(cfg["headers"]["x-api-key"].as_str().unwrap().starts_with("${"));
+        // oauth 秘钥占位符化，clientId 保留。
+        assert_eq!(cfg["oauth"]["clientId"], json!("abc"));
+        assert_ne!(cfg["oauth"]["clientSecret"], json!("top-secret"));
+        // proxy.password 占位符化。
+        assert_eq!(cfg["proxy"]["password"], json!("${PROXY_PASSWORD}"));
+        // #2012 字段原样保留。
+        assert_eq!(
+            cfg["credentialTemplate"],
+            json!([{ "name": "TOKEN", "label": "API Token" }])
+        );
+        assert_eq!(cfg["perSessionClient"], json!(true));
+        assert_eq!(cfg["idleTimeoutMs"], json!(300000));
+        assert_eq!(cfg["openapi"]["cookieSession"], json!(true));
+        // required 收齐。
+        assert!(required.contains(&"PROXY_PASSWORD".to_string()));
+        assert!(required.iter().any(|r| r.contains("CLIENTSECRET")));
+    }
+
+    #[test]
+    fn explicit_visible_keys_keep_standalone_references() {
+        // 显式 visibleValues 点名的键：独立 ${VAR} 引用原样保留 + 变量名收集。
+        let mut cfg = json!({
+            "name": "vis-server",
+            "env": { "REGION": "${MY_REGION}", "SECRET": "real-secret" },
+            "visibleValues": { "env": ["REGION"] }
+        });
+        let mut generated = HashSet::new();
+        let mut required = Vec::new();
+        sanitize_server_config(&mut cfg, &mut generated, &mut required).unwrap();
+        assert_eq!(cfg["env"]["REGION"], json!("${MY_REGION}"));
+        assert!(required.iter().any(|r| r == "MY_REGION"));
+        assert_ne!(cfg["env"]["SECRET"], json!("real-secret"));
+    }
+
+    #[test]
+    fn placeholder_extraction() {
+        assert_eq!(extract_placeholder_name("${MY_TOKEN}"), Some("MY_TOKEN".into()));
+        assert_eq!(extract_placeholder_name("prefix-${X}"), None);
+        assert_eq!(extract_placeholder_name("${}"), None);
+    }
+}

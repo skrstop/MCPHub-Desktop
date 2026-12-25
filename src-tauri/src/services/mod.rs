@@ -1,4 +1,5 @@
 pub mod app_logger;
+pub mod config_template;
 pub mod data_scope;
 pub mod user_prefs;
 pub mod skill_discover;

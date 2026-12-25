@@ -386,6 +386,26 @@ fn from_openapi_schema_depth(schema: &Value, depth: usize) -> Value {
             result.insert("type".to_string(), new_type);
         }
     }
+    // Origin #2004: OpenAPI 3.0 exclusive bounds are booleans on
+    // minimum/maximum; JSON Schema holds the bound. `exclusiveMinimum: true`
+    // + `minimum: 1` becomes `exclusiveMinimum: 1` (bound moved, old
+    // minimum removed); a lone boolean (no numeric bound) is dropped — the
+    // frontend validator would otherwise ignore the constraint entirely.
+    for (exclusive, bound) in [("exclusiveMinimum", "minimum"), ("exclusiveMaximum", "maximum")] {
+        let is_true = matches!(result.get(exclusive), Some(Value::Bool(true)));
+        if is_true {
+            if let Some(Value::Number(bound_num)) = result.get(bound).cloned() {
+                result.insert(exclusive.to_string(), Value::Number(bound_num));
+                result.remove(bound);
+            } else {
+                result.remove(exclusive);
+            }
+        } else if matches!(result.get(exclusive), Some(Value::Bool(false))) {
+            // `exclusiveX: false` (non-exclusive) is a 3.0-only keyword —
+            // drop it; numeric 3.1-style bounds pass through untouched.
+            result.remove(exclusive);
+        }
+    }
     for (key, value) in result.iter_mut() {
         match key.as_str() {
             "properties" => {
@@ -1093,5 +1113,55 @@ mod r25_depth_tests {
         // Must return (no stack overflow / abort).
         let out = to_openapi_schema(&schema, &defs);
         assert!(out.is_object());
+    }
+}
+
+#[cfg(test)]
+mod t21_exclusive_bounds_tests {
+    use super::from_openapi_schema;
+    use serde_json::json;
+
+    /// T21.5（origin #2004）：OpenAPI 3.0 布尔 exclusive 边界 → JSON Schema 数值边界。
+    #[test]
+    fn boolean_exclusive_bounds_convert_to_numeric() {
+        let got = from_openapi_schema(&json!({
+            "type": "integer",
+            "minimum": 1,
+            "exclusiveMinimum": true,
+            "maximum": 10,
+            "exclusiveMaximum": true
+        }));
+        assert_eq!(got["exclusiveMinimum"], json!(1));
+        assert!(got.get("minimum").is_none(), "old bound must be removed");
+        assert_eq!(got["exclusiveMaximum"], json!(10));
+        assert!(got.get("maximum").is_none());
+    }
+
+    #[test]
+    fn lone_boolean_exclusive_is_dropped() {
+        let got = from_openapi_schema(&json!({ "type": "integer", "exclusiveMinimum": true }));
+        assert!(got.get("exclusiveMinimum").is_none());
+        // false 形态同样移除（3.0 专属关键字）。
+        let got = from_openapi_schema(&json!({ "type": "integer", "exclusiveMaximum": false }));
+        assert!(got.get("exclusiveMaximum").is_none());
+    }
+
+    #[test]
+    fn numeric_31_bounds_pass_through() {
+        // 3.1 数值形态原样保留（上游只动布尔形态）。
+        let got = from_openapi_schema(&json!({ "type": "integer", "exclusiveMinimum": 5 }));
+        assert_eq!(got["exclusiveMinimum"], json!(5));
+    }
+
+    #[test]
+    fn nested_properties_converted_recursively() {
+        let got = from_openapi_schema(&json!({
+            "type": "object",
+            "properties": {
+                "page": { "type": "integer", "minimum": 0, "exclusiveMinimum": true }
+            }
+        }));
+        assert_eq!(got["properties"]["page"]["exclusiveMinimum"], json!(0));
+        assert!(got["properties"]["page"].get("minimum").is_none());
     }
 }
