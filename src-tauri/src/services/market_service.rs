@@ -2,8 +2,10 @@ use crate::models::market::MarketServer;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-// Embed the community servers.json catalog at compile time.
-const SERVERS_JSON: &str = include_str!("../../runtimes/servers.json");
+// Embed the community servers catalog at compile time. T20.9 (origin #1994
+// mirror): the source of truth is runtimes/servers/*.json (one file per
+// server); build.rs aggregates them into OUT_DIR/servers.json at build time.
+const SERVERS_JSON: &str = include_str!(concat!(env!("OUT_DIR"), "/servers.json"));
 
 static SERVERS: OnceLock<Vec<MarketServer>> = OnceLock::new();
 

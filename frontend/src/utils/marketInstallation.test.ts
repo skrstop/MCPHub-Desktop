@@ -1,10 +1,20 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { getMarketInstallConfig } from './marketInstallation';
 import type { MarketServer, MarketServerInstallation } from '../types';
 
-const catalog: Record<string, MarketServer> = JSON.parse(
-  readFileSync(new URL('../../../src-tauri/runtimes/servers.json', import.meta.url), 'utf8'),
+// T20.9 (origin #1994): the catalog source of truth is one file per server in
+// src-tauri/runtimes/servers/ — aggregate it here the same way build.rs does.
+const serversDir = path.resolve(__dirname, '../../../src-tauri/runtimes/servers');
+const catalog: Record<string, MarketServer> = Object.fromEntries(
+  readdirSync(serversDir)
+    .filter((file) => file.endsWith('.json'))
+    .sort((a, b) => a.localeCompare(b))
+    .map((file) => [
+      file.slice(0, -'.json'.length),
+      JSON.parse(readFileSync(path.join(serversDir, file), 'utf8')) as MarketServer,
+    ]),
 );
 
 describe('marketInstallation (T11.7)', () => {

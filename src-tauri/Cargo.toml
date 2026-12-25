@@ -19,6 +19,7 @@ path = "src/main.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+serde_json = "1"
 
 [dependencies]
 tauri = { version = "2", features = [
@@ -112,6 +113,7 @@ env_logger = "0.11"
 thiserror = "2"
 anyhow = "1"
 sha2 = "0.11"
+aes-gcm = "0.11"
 hex = "0.4"
 
 # OS keychain (secure credential storage)
@@ -147,7 +149,7 @@ futures-util = "0.3"
 # Archive extraction for bundled runtime installation
 flate2 = "1"
 tar = "0.4"
-rmcp-openapi = "0.32"
+rmcp-openapi = "0.32.7"
 
 # Official MCP SDK (replaces hand-written dispatch_mcp on /mcp; POC verified
 # in AGENTS.md §3.9.2). Macros feature required for rmcp's derive ecosystem;
@@ -181,6 +183,11 @@ pinyin = { version = "0.11", features = ["plain"] }
 # `default-features = false` avoids the esaxx C++ dependency (the macOS CLT
 # C++ headers are incomplete); BPE tokenization only needs fancy-regex.
 tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex", "progressbar"] }
+# NLU (GraphRAG 信息抽取): ONNX Runtime 推理 RexUniNLU-base（M1，见
+# doc/upstream-sync-26.12.2/GRAPHRAG_DEV_PLAN.md §2/§6）。版本与参考实现
+# nlu-reference 一致（=rc.12，避免 rc 间 API 漂移）；CPU-only，与 candle
+# 后端策略一致（macOS/Linux/Windows 均 CPU EP）。
+ort = "=2.0.0-rc.12"
 # Tool call guard (#1299 parity): linear high-confidence dangerous-payload rules.
 fancy-regex = "0.14"
 lancedb = "0.42"

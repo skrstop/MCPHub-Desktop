@@ -32,7 +32,7 @@ mod tests {
     /// T13.1 增量七：追加 alphaosint 一条（#1859）。
     #[test]
     fn bundled_servers_json_parses_with_new_entries() {
-        let raw = include_str!("../../runtimes/servers.json");
+        let raw = include_str!(concat!(env!("OUT_DIR"), "/servers.json"));
         let map: HashMap<String, MarketServer> =
             serde_json::from_str(raw).expect("bundled servers.json must parse");
         for key in [

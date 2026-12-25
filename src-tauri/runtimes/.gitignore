@@ -2,5 +2,9 @@
 # Run scripts/download-runtimes.sh to populate this directory.
 *
 !.gitignore
-# Bundled market catalog (compile-time include_str!, keep tracked).
-!servers.json
+# T20.9 (origin #1994): per-server catalog files are the tracked source of
+# truth; servers.json itself is a build-time aggregation into OUT_DIR and
+# must NOT be tracked.
+!servers/
+!servers/**
+# !servers.json

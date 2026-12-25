@@ -16,3 +16,6 @@ doc/test
 # generated tauri config override (gen-model-resources.mjs)
 src-tauri/tauri.models.json
 __pycache__/
+
+# T20.9 (origin #1994): aggregated catalog artifact — source of truth is src-tauri/runtimes/servers/*.json
+src-tauri/runtimes/servers.json
