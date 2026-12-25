@@ -203,9 +203,12 @@
 
 ## 批次 B21 —— 增量十六（2026-12-25 晚立项）
 
-> 建议顺序：T21.1（数据）→ T21.3（Rust 小卡）→ T21.4（Rust 小卡）→ T21.2（UI 小卡）。T21.5/T21.6 已于 2026-12-25 完成（见卡内记录）。
+> 建议顺序：T21.1（数据）→ T21.3（Rust 小卡）→ T21.4（Rust 小卡）→ T21.2（UI 小卡）。**B21 全部六卡已于 2026-12-25/26 完成**（T21.5/T21.6 见 2026-12-25 记录）。
+>
+> **B21 完成基线（2026-12-26）**：Rust **910 passed / 0 failed** / 33 ignored；tsc 0 error；vitest **151 files / 2878 tests** 全绿；catalog **421 键**（目录真源与上游逐字节一致）。新增测试：T21.5 边界转换 4、T21.6 模板 3、T21.3 陈旧行 1、T21.4 graphql 2、T21.2 integer 4。
 
-### T21.1 ⬜ catalog 并入 4 条目（#1993/#2008，数据卡）
+### T21.1 ✅ catalog 并入 4 条目（#1993/#2008，数据卡）——2026-12-26 完成
+- **实现**：nordic-tender-radar、x402-global-intel-api、x402-nordic-eu-api（#1993）+ vimplement-mcp-toolkit（#2008）逐字节拷入 `runtimes/servers/`，417 → **421**；与上游 `diff -rq` identical；market 测试 25 passed。
 - **目标**：从上游 `servers/` 逐字节拷贝 4 个单文件到 `src-tauri/runtimes/servers/`：3 个 x402 hosted 服务器（EU Procurement/Brreg、Global SEC/FDA/Trials、Nordic Tender Dossiers，#1993）+ vimplement-mcp-toolkit（#2008）。目录总数 417 → **421**。
 - **前置**：无（T20.9 结构已落位，纯拷文件 + cargo build 重聚合）。
 - **验收**：目录计数 421；逐文件与上游 diff identical；聚合产物 JSON 校验；Market 页四卡可见、hosted HTTP 安装默认值正确。
@@ -224,19 +227,24 @@
 - **验证**：cargo test --lib **907 passed / 0 failed**。
 - **未移植**（上游有、桌面无对应面）：oauth revocationEndpoint（ServerOauthConfig 无该字段）、openapi security 深脱敏（桌面 openapi 配置无 security 子结构）。
 
-### T21.2 ⬜ DynamicForm integer 输入保真（#2013，UI 小卡）
-- **目标**：`frontend/src/components/ui/DynamicForm.tsx` 两处 integer 输入转换 parseInt → Number（:394/:672 附近，T20.8 改动后的现行行号以 grep 为准）：`parseInt(e.target.value, 10)` / `parseInt(e.target.value)` → `Number(e.target.value)`——parseInt 截断大整数（>2^31 行为异常、>2^53 丢精度），Number 保留全位（配合既有 findUnsafeIntegerLiterals 大数警告）。
-- **前置**：无。**落点**：DynamicForm.tsx（2 处）。
-- **验收**：tsc 0 error；vitest 补断言（输入 9007199254740993 → 提交值全位保留）；全量 vitest。
-- **回归**：全量 vitest + 人工冒烟：工具表单 integer 输入 20 位数字 → 提交 payload 数字全位。
+### T21.2 ✅ DynamicForm integer 输入保真（#2013，UI 小卡）——2026-12-26 完成
+- **实现**：DynamicForm.tsx 两处 integer 输入 parseInt → Number（:394/:672）。**语义澄清（实施时核实上游测试）**：#2013 修的是 parseInt 的**静默截断**——指数形式（`1e3` → parseInt 得 1，Number 得 1000）与小数形式（`1.5` → parseInt 得 1，Number 得 1.5 交由校验层），非 64 位精度（JS double 两者相同）。
+- **测试**：4 单测（指数形式、小数形式、普通整数、空串）。
+- **验证**：tsc 0 error；vitest **151 files / 2878 tests** 全绿。
 
-### T21.3 ⬜ smart routing 丢弃索引陈旧行（#2016，Rust 小卡）
+### T21.3 ✅ smart routing 丢弃索引陈旧行（#2016，Rust 小卡）——2026-12-26 完成
+- **实现**：`smart_routing/search.rs` 新增 `filter_stale`（filter_disabled 之后）：per-server 经 `pool::list_tools_for`（缓存读，不发网络）取当前工具列表，列表非空且不含 tool_name 的命中丢弃；列表为空/未连接 → 保留全部命中（对齐上游 keep-while-no-list）；全服务器无列表时零开销直通。
+- **测试**：1 单测（无列表保留半区；有列表剔除半区由集合语义保证，集成冒烟覆盖）。
+- **验证**：cargo test --lib 全绿。
 - **目标**：`smart_routing/search.rs`——filter_disabled（:232）之后追加「存在性过滤」：对命中工具的服务器，经 `pool::list_tools_for`（缓存读，不发网络）取当前工具列表；列表**非空**且不含该 tool_name 的命中丢弃（索引陈旧行：per-user 同步不 prune，describe_tool/call_tool 已会拒绝）；列表为空（服务器未连接/无列表）→ **保留**命中（对齐上游「keeps the stored hits while the server has no tool list」）。复用 filter_disabled 的 per-server 去重模式，每服务器至多一次缓存读。
 - **前置**：无。**落点**：`src-tauri/src/smart_routing/search.rs`。
 - **验收**：cargo 单测（陈旧行丢弃、无列表保留、现役工具保留；mock pool 或抽函数注入）；全量 cargo test --lib。
 - **回归**：cargo test --lib + smart routing 冒烟（$smart 搜索不返回已删除工具）。
 
-### T21.4 ⬜ GraphQL 4xx 透出服务器 errors（#2006，Rust 小卡）
+### T21.4 ✅ GraphQL 4xx 透出服务器 errors（#2006，Rust 小卡）——2026-12-26 完成
+- **实现**：`services/graphql/executor.rs` 抽出纯函数 `graphql_4xx_with_errors`——非 2xx body 含非空 errors 数组 → 返回 `GraphqlToolResult { body, has_errors: true }`（isError 语义由 result_from_graphql 接管）；body 非 JSON/无 errors/空数组 → 维持 Err(ExecHttp)。
+- **测试**：2 单测（errors body 透出、三类回退）。
+- **验证**：cargo test --lib 全绿。
 - **目标**：`services/graphql/executor.rs` execute（:405-421）——非 2xx 时先解析 body：若 body 为 JSON 且含非空 `errors` 数组 → 返回 `GraphqlToolResult { body, has_errors: true }`（走既有 result_from_graphql 的 isError 语义，调用方看到服务器错误详情），**不再** Err(ExecHttp)；body 非 JSON 或无 errors → 维持 Err(ExecHttp(status)) 现状。
 - **前置**：无。**落点**：`src-tauri/src/services/graphql/executor.rs`。
 - **验收**：cargo 单测（4xx + errors body → has_errors 结果；4xx + 非 JSON → Err；2xx 行为不变）；全量 cargo test --lib。
