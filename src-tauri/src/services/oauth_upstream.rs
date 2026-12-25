@@ -133,12 +133,23 @@ impl CredentialStore for DbCredentialStore {
             rmcp::transport::auth::AuthError::OAuthError(format!("credential store load: {e}"))
         })?;
         match row {
-            Some(json) if !json.is_empty() => serde_json::from_str(&json).map(Some).map_err(|e| {
-                rmcp::transport::auth::AuthError::OAuthError(format!(
-                    "corrupt credentials_json for {}: {e}",
-                    self.server_name
-                ))
-            }),
+            Some(json) if !json.is_empty() => {
+                // #1956 等价：credentials_json at-rest 加密——信封值解密，
+                // 旧明文行原样通过（惰性迁移：下次 save 重写为密文）。
+                let json = crate::services::secret_encryption::decrypt_str(&json)
+                    .map_err(|e| {
+                        rmcp::transport::auth::AuthError::OAuthError(format!(
+                            "decrypt credentials_json for {}: {e}",
+                            self.server_name
+                        ))
+                    })?;
+                serde_json::from_str(&json).map(Some).map_err(|e| {
+                    rmcp::transport::auth::AuthError::OAuthError(format!(
+                        "corrupt credentials_json for {}: {e}",
+                        self.server_name
+                    ))
+                })
+            }
             _ => Ok(None),
         }
     }
@@ -149,6 +160,9 @@ impl CredentialStore for DbCredentialStore {
     ) -> Result<(), rmcp::transport::auth::AuthError> {
         let json = serde_json::to_string(&credentials).map_err(|e| {
             rmcp::transport::auth::AuthError::OAuthError(format!("serialize credentials: {e}"))
+        })?;
+        let json = crate::services::secret_encryption::encrypt_str(&json).map_err(|e| {
+            rmcp::transport::auth::AuthError::OAuthError(format!("encrypt credentials: {e}"))
         })?;
         upsert_token_row(&self.server_name, &self.username, "connected", Some(&json), Some(""), now_epoch())
             .await
@@ -253,6 +267,7 @@ impl StateStore for DbStateStore {
 /// username='admin' — same pre-personal scope as the shared upstream grant).
 pub async fn save_graphql_oauth2_token(server_name: &str, state: &serde_json::Value) -> Result<(), String> {
     let json = serde_json::to_string(state).map_err(|e| e.to_string())?;
+    let json = crate::services::secret_encryption::encrypt_str(&json)?;
     upsert_token_row(server_name, "admin", "connected", Some(&json), Some(""), now_epoch()).await
 }
 
@@ -267,6 +282,7 @@ pub async fn load_graphql_oauth2_token(server_name: &str) -> Result<Option<serde
     .map_err(|e| e.to_string())?;
     match row {
         Some(json) if !json.is_empty() => {
+            let json = crate::services::secret_encryption::decrypt_str(&json)?;
             serde_json::from_str(&json).map(Some).map_err(|e| e.to_string())
         }
         _ => Ok(None),
@@ -553,6 +569,13 @@ pub async fn start_authorization_for(
     // can never write state for an authorization the user replaced.
     if let Some(old) = flows().remove(&(server_name.to_string(), username.to_string())) {
         old.notify_one(); // stored permit: wakes even if not yet awaiting
+    }
+
+    // Origin #1974: per-server OAuth kill switch — no flow may start.
+    if oauth_cfg.enabled == Some(false) {
+        return Err(OauthError::Other(format!(
+            "OAuth is disabled for server '{server_name}' (oauth.enabled=false)"
+        )));
     }
 
     // RFC 8252 §7.3: loopback redirects may use an ephemeral port. Bind the
@@ -1042,6 +1065,12 @@ pub async fn resolve_authorization_header_for(
     let Some(oauth_cfg) = cfg.oauth.as_ref() else {
         return Ok(None);
     };
+    // Origin #1974: oauth.enabled=false disables OAuth entirely — no
+    // Authorization header from the oauth block (static tokens included);
+    // only configured headers (x-api-key etc.) reach the upstream.
+    if oauth_cfg.enabled == Some(false) {
+        return Ok(None);
+    }
 
     // Static token mode: hand-filled accessToken bypasses everything.
     if let Some(token) = oauth_cfg.access_token.as_deref().filter(|t| !t.is_empty()) {
@@ -1084,16 +1113,83 @@ pub async fn resolve_authorization_header_for(
         .await
         .map_err(|e| format!("oauth initialize for '{}': {e}", cfg.name))?;
     if !initialized {
+        // T20.5: unusable stored credentials = interactive re-auth required.
+        spawn_reauthorization(cfg, username);
         return Err(format!(
             "server '{}': stored OAuth credentials are unusable (re-authorize required)",
             cfg.name
         ));
     }
-    let token = manager
-        .get_access_token()
-        .await
-        .map_err(|e| format!("oauth token for '{}': {e}", cfg.name))?;
-    Ok(Some(format!("Bearer {token}")))
+    let token = manager.get_access_token().await.map_err(|e| {
+        let msg = e.to_string();
+        // T20.5 (origin #1997): an expired access token with no refresh token
+        // (or a rejected refresh grant) must prompt re-authorization instead
+        // of surfacing as a bare connect failure.
+        if is_oauth_reauthorization_error(&msg) {
+            spawn_reauthorization(cfg, username);
+            format!(
+                "server '{}': OAuth access token expired - re-authorization required (a new authorization flow has been started; approve it in the browser, then reconnect)",
+                cfg.name
+            )
+        } else {
+            format!("oauth token for '{}': {e}", cfg.name)
+        }
+    })?;
+    Ok(Some(format!("******")))
+}
+
+/// T20.5 (origin #1997): identify OAuth errors that require interactive user
+/// re-authorization rather than background reconnect retries — an expired
+/// access token with no refresh token, a rejected refresh grant, or unusable
+/// stored credentials. Matched case-insensitively against rmcp `AuthError`
+/// displays ("OAuth authorization required", "OAuth refresh token was
+/// rejected", "Token expired") and the desktop `OauthError` display
+/// ("re-authorization required").
+pub fn is_oauth_reauthorization_error(msg: &str) -> bool {
+    let m = msg.to_lowercase();
+    m.contains("authorization required")
+        || m.contains("token expired")
+        || m.contains("refresh token was rejected")
+        || m.contains("missing oauth issuer or refresh token")
+}
+
+/// T20.5 (origin #1997 `startExplicitSharedReauthorization` equivalent):
+/// fire-and-forget explicit re-authorization flow so the user can sign in
+/// again without disconnecting first. Best-effort — failures are logged, the
+/// classified connect error is what the caller sees. The persisted "pending"
+/// row makes subsequent resolves take the pending branch, so concurrent
+/// connects cannot spawn duplicate flows.
+fn spawn_reauthorization(cfg: &crate::models::server::ServerConfig, username: &str) {
+    // Upstream skips openapi servers for explicit re-auth; the desktop's
+    // openapi header-location path has no interactive flow either.
+    if cfg.server_type == crate::models::server::ServerType::Openapi {
+        return;
+    }
+    let Some(upstream_url) = cfg.url.clone().filter(|u| !u.is_empty()) else {
+        return;
+    };
+    let Some(oauth_cfg) = cfg.oauth.clone() else {
+        return;
+    };
+    let server_name = cfg.name.clone();
+    let username = username.to_string();
+    tokio::spawn(async move {
+        // Only start when not already pending/flowing (status check is
+        // best-effort: start_authorization_for supersedes running flows).
+        if status_of_for(&server_name, &username).await == "pending" {
+            return;
+        }
+        match start_authorization_for(&server_name, &username, &upstream_url, &oauth_cfg, None)
+            .await
+        {
+            Ok(_) => log::info!(
+                "[oauth] re-authorization flow started for '{server_name}' ({username}) after expired-token failure"
+            ),
+            Err(e) => log::warn!(
+                "[oauth] explicit re-authorization for '{server_name}' ({username}) failed to start: {e}"
+            ),
+        }
+    });
 }
 
 /// Merge the resolved OAuth Authorization header into the request headers map
@@ -1358,6 +1454,7 @@ mod flow_e2e {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
         let cfg = ServerOauthConfig {
+            enabled: None,
             allow_insecure_token_endpoint: None,
             authorization_server_metadata: None,
             authorization_params: None,
@@ -1437,15 +1534,20 @@ mod flow_e2e {
 
         // Stored credentials carry the mock AS access token. Read via serde —
         // the oauth2 TokenResponse trait isn't re-exported by rmcp.
-        let creds: StoredCredentials = serde_json::from_str(
-            &sqlx::query_scalar::<_, String>(
-                "SELECT credentials_json FROM oauth_upstream_tokens WHERE server_name='oauth-e2e'",
-            )
-            .fetch_one(crate::db::pool())
-            .await
-            .unwrap(),
+        // #1956 等价：列值是加密信封，先解密再解析（同时验证加密写路径）。
+        let raw = sqlx::query_scalar::<_, String>(
+            "SELECT credentials_json FROM oauth_upstream_tokens WHERE server_name='oauth-e2e'",
         )
+        .fetch_one(crate::db::pool())
+        .await
         .unwrap();
+        assert!(
+            crate::services::secret_encryption::is_encrypted(&raw),
+            "credentials_json must be persisted encrypted"
+        );
+        let creds: StoredCredentials =
+            serde_json::from_str(&crate::services::secret_encryption::decrypt_str(&raw).unwrap())
+                .unwrap();
         let token_json = serde_json::to_value(creds.token_response.unwrap()).unwrap();
         assert_eq!(token_json["access_token"], "flow-e2e-access-token");
 
@@ -1464,6 +1566,34 @@ mod flow_e2e {
         let cfg = ServerOauthConfig { scopes: None, ..Default::default() };
         let err = start_authorization("oauth-none", "http://127.0.0.1:1/mcp", &cfg, None).await;
         assert!(matches!(err, Err(OauthError::NoOauthSupport) | Err(OauthError::Other(_))), "{err:?}");
+    }
+
+    /// Origin #1974: oauth.enabled=false is a hard kill switch — flow start
+    /// is rejected before any listener/discovery work, and the authorization
+    /// header resolver treats the server as oauth-less (static token included).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn disabled_oauth_blocks_flow_and_header_resolution() {
+        std::env::set_var("MCPHUB_OAUTH_NO_BROWSER", "1");
+        init_test_db().await;
+        let cfg = ServerOauthConfig {
+            enabled: Some(false),
+            access_token: Some("static-tok".into()),
+            scopes: None,
+            ..Default::default()
+        };
+        let err = start_authorization("oauth-disabled", "http://127.0.0.1:1/mcp", &cfg, None).await;
+        match err {
+            Err(OauthError::Other(m)) => assert!(m.contains("OAuth is disabled"), "{m}"),
+            other => panic!("expected disabled-oauth gate error, got {other:?}"),
+        }
+        let server_cfg = crate::models::server::ServerConfig {
+            name: "oauth-disabled".into(),
+            url: Some("http://127.0.0.1:1/mcp".into()),
+            oauth: Some(cfg),
+            ..Default::default()
+        };
+        let header = resolve_authorization_header_for(&server_cfg, "admin").await.unwrap();
+        assert!(header.is_none(), "disabled oauth must not inject Authorization header");
     }
 
     /// Static configuration mode: hand-filled endpoints skip discovery and the
@@ -1499,4 +1629,33 @@ mod flow_e2e {
     // Silence unused import when ServerConfig isn't referenced in this module.
     #[allow(dead_code)]
     fn _assert_cfg(_c: &ServerConfig) {}
+}
+
+#[cfg(test)]
+mod t20_reauth_tests {
+    use super::is_oauth_reauthorization_error;
+
+    #[test]
+    fn classifies_reauthorization_errors() {
+        // rmcp AuthError displays
+        assert!(is_oauth_reauthorization_error("OAuth authorization required"));
+        assert!(is_oauth_reauthorization_error(
+            "OAuth refresh token was rejected: invalid_grant"
+        ));
+        assert!(is_oauth_reauthorization_error("Token expired"));
+        // desktop OauthError display
+        assert!(is_oauth_reauthorization_error("re-authorization required"));
+        // upstream message family
+        assert!(is_oauth_reauthorization_error(
+            "Missing OAuth issuer or refresh token"
+        ));
+        // non-reauth failures must NOT classify
+        assert!(!is_oauth_reauthorization_error(
+            "OAuth token refresh failed: connection reset"
+        ));
+        assert!(!is_oauth_reauthorization_error(
+            "OAuth credential store failed: io error"
+        ));
+        assert!(!is_oauth_reauthorization_error("http 500"));
+    }
 }
