@@ -8,6 +8,7 @@
 
 use anyhow::{anyhow, Result};
 use serde::Serialize;
+use std::collections::{HashMap, HashSet};
 
 use super::models;
 use super::store::SmartHit;
@@ -43,7 +44,7 @@ pub fn merge_hits(
     threshold: f32,
     limit: usize,
 ) -> Vec<SmartSearchResult> {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     let terms: Vec<String> = query
         .split_whitespace()
@@ -210,7 +211,9 @@ pub async fn search(
 
     // Enabled-state drift filter: a tool disabled AFTER indexing must not be
     // served. One config read per distinct server (tiny table).
-    let hits = filter_disabled(vec_hits, kw_hits).await;
+    // T21.3：禁用态过滤后再剔除索引陈旧行（工具已不存在于服务器当前列表）。
+    let (vec_hits, kw_hits) = filter_disabled(vec_hits, kw_hits).await;
+    let hits = filter_stale(vec_hits, kw_hits).await;
 
     // merge_limit lets the caller keep ALL fetched candidates through the
     // merge (instead of truncating to `limit`) when it intends to apply its
@@ -258,6 +261,51 @@ async fn filter_disabled(
     }
     let keep = |h: &super::store::SmartHit| {
         h.content_type != "tool" || !disabled.contains(&(h.server_name.clone(), h.tool_name.clone()))
+    };
+    (
+        vec_hits.into_iter().filter(keep).collect(),
+        kw_hits.into_iter().filter(keep).collect(),
+    )
+}
+
+/// T21.3（origin #2016）：丢弃索引陈旧行——工具已从服务器消失但索引未
+/// prune（per-user 同步从不删除旧行），describe_tool/call_tool 会拒绝这些
+/// 名字，搜索结果必须同样剔除。服务器**无工具列表**（未连接/列表为空）时
+/// 保留命中（对齐上游「keeps the stored hits while the server has no tool
+/// list」——离线服务器的历史结果仍有导航价值）。每服务器至多一次缓存读
+/// （list_tools_for 读池缓存，不发网络）。
+async fn filter_stale(
+    vec_hits: Vec<super::store::SmartHit>,
+    kw_hits: Vec<super::store::SmartHit>,
+) -> (Vec<super::store::SmartHit>, Vec<super::store::SmartHit>) {
+    let mut servers: Vec<String> = Vec::new();
+    for h in vec_hits.iter().chain(kw_hits.iter()) {
+        if h.content_type == "tool" && !servers.iter().any(|s| s == &h.server_name) {
+            servers.push(h.server_name.clone());
+        }
+    }
+    // (server, 现役工具名集合)；None = 服务器无列表（保留全部命中）。
+    let mut live: HashMap<String, Option<HashSet<String>>> = HashMap::new();
+    for s in &servers {
+        let names = match crate::mcp::pool::list_tools_for(s).await {
+            Ok(tools) if !tools.is_empty() => {
+                Some(tools.into_iter().map(|t| t.name).collect::<HashSet<_>>())
+            }
+            _ => None,
+        };
+        live.insert(s.clone(), names);
+    }
+    if live.values().all(|v| v.is_none()) {
+        return (vec_hits, kw_hits);
+    }
+    let keep = |h: &super::store::SmartHit| {
+        if h.content_type != "tool" {
+            return true;
+        }
+        match live.get(&h.server_name) {
+            Some(Some(names)) => names.contains(&h.tool_name),
+            _ => true,
+        }
     };
     (
         vec_hits.into_iter().filter(keep).collect(),
@@ -637,5 +685,32 @@ mod edge_tests {
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].tool_name, "mid"); // 1.0 (matches both terms)
         assert_eq!(out[1].tool_name, "high"); // 0.5, byte-order tiebreak over "low"
+    }
+}
+
+/// T21.3（origin #2016）：索引陈旧行过滤。
+#[cfg(test)]
+mod t21_stale_tests {
+    use super::filter_stale;
+    use crate::smart_routing::store::SmartHit;
+
+    fn hit(server: &str, tool: &str) -> SmartHit {
+        SmartHit {
+            content_type: "tool".to_string(),
+            content_id: format!("{server}:{tool}"),
+            server_name: server.to_string(),
+            tool_name: tool.to_string(),
+            text_content: "t".to_string(),
+            metadata: None,
+            distance: 0.2,
+        }
+    }
+
+    /// 服务器无工具列表（未连接）→ 命中全保留（对齐上游 keep-while-no-list）。
+    #[tokio::test]
+    async fn keeps_hits_when_server_has_no_tool_list() {
+        let hits = vec![hit("t21-no-such-srv", "old_tool"), hit("t21-no-such-srv", "kept")];
+        let (v, _k) = filter_stale(hits, Vec::new()).await;
+        assert_eq!(v.len(), 2, "no tool list must keep all stored hits");
     }
 }

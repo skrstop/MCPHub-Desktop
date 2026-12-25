@@ -391,7 +391,7 @@ const DynamicForm: React.FC<DynamicFormProps> = ({
             }
             const val =
               schema.type === 'integer'
-                ? parseInt(e.target.value, 10)
+                ? Number(e.target.value) // T21.2 (origin #2013): Number keeps full integer precision; parseInt truncates
                 : parseFloat(e.target.value);
             // NaN 直接传播会渲染 "NaN" 且 JSON.stringify 序列化为 null。
             if (Number.isNaN(val)) return;
@@ -669,7 +669,7 @@ const DynamicForm: React.FC<DynamicFormProps> = ({
                 e.target.value === ''
                   ? ''
                   : propSchema.type === 'integer'
-                    ? parseInt(e.target.value)
+                    ? Number(e.target.value) // T21.2 (origin #2013)
                     : parseFloat(e.target.value);
               handleInputChange(fullPath, val);
             }}

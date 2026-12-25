@@ -407,6 +407,13 @@ impl GraphqlExecutor {
             return Err(GraphqlError::ExecRedirect.to_string());
         }
         if !(200..300).contains(&status.as_u16()) {
+            // T21.4（origin #2006）：GraphQL over HTTP 用 4xx 表达校验/变量
+            // 错误，body 是常规 GraphQL 响应——含非空 errors 数组时透出
+            // （isError 语义由 result_from_graphql 接管），不再丢成裸状态码。
+            let body: serde_json::Value = resp.json().await.unwrap_or(serde_json::Value::Null);
+            if let Some(result) = graphql_4xx_with_errors(&body) {
+                return Ok(result);
+            }
             return Err(GraphqlError::ExecHttp(status.as_u16()).to_string());
         }
         let body: serde_json::Value = resp
@@ -420,6 +427,20 @@ impl GraphqlExecutor {
             .unwrap_or(false);
         Ok(GraphqlToolResult { body, has_errors })
     }
+}
+
+/// T21.4（origin #2006）：4xx body 含非空 errors 数组 → 透出为 has_errors
+/// 结果（None = 按 HTTP 错误处理）。
+fn graphql_4xx_with_errors(body: &serde_json::Value) -> Option<GraphqlToolResult> {
+    let has_errors = body
+        .get("errors")
+        .and_then(|e| e.as_array())
+        .map(|a| !a.is_empty())
+        .unwrap_or(false);
+    has_errors.then(|| GraphqlToolResult {
+        body: body.clone(),
+        has_errors: true,
+    })
 }
 
 fn graphql_source(
@@ -481,5 +502,29 @@ pub fn security_kind(security: &OpenApiSecurity) -> &'static str {
         "oauth2" => "oauth2",
         "openIdConnect" => "openIdConnect",
         _ => "none",
+    }
+}
+
+#[cfg(test)]
+mod t21_graphql_4xx_tests {
+    use super::graphql_4xx_with_errors;
+
+    /// T21.4（origin #2006）：4xx + errors body → 透出为 has_errors 结果。
+    #[test]
+    fn surfaces_server_errors_on_4xx() {
+        let body = serde_json::json!({
+            "errors": [{ "message": "Variable '$limit' of required type 'Int!' was not provided." }]
+        });
+        let got = graphql_4xx_with_errors(&body).expect("errors body must surface");
+        assert!(got.has_errors);
+        assert_eq!(got.body["errors"][0]["message"], body["errors"][0]["message"]);
+    }
+
+    #[test]
+    fn non_json_or_errorless_body_falls_back_to_http_error() {
+        assert!(graphql_4xx_with_errors(&serde_json::Value::Null).is_none());
+        assert!(graphql_4xx_with_errors(&serde_json::json!({"data": null})).is_none());
+        // 空 errors 数组不算。
+        assert!(graphql_4xx_with_errors(&serde_json::json!({"errors": []})).is_none());
     }
 }
