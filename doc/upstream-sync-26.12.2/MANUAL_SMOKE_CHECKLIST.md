@@ -581,15 +581,38 @@
 2. 调用返回超长中文文本的工具（触发 fit_to_token_budget）→ 返回内容 token 数不超预算（旧版 CJK 会超）。
 3. 调用返回 >20 文件搜索结果的工具 → 末尾出现 `[... N more matches in M more files]` 公告行。
 
+## 21. B21 批次人工冒烟（2026-12-26：T21.1–T21.6）🔴
+
+### 21.1 T21.1 catalog 4 新条目 🔴
+1. Market 页搜索 nordic-tender-radar / x402-global-intel-api / x402-nordic-eu-api / vimplement-mcp-toolkit → 四卡可见；hosted HTTP 条目安装默认值正确。
+
+### 21.2 T21.2 DynamicForm integer 输入保真 🔴
+1. 服务器表单 integer 字段输入 `1e3` → 保存值 1000（旧版 parseInt 得 1）；输入 `1.5` → 交由校验层（旧版静默截断为 1）。
+
+### 21.3 T21.3 smart routing 陈旧行过滤 🟡
+1. 服务器 A 暴露工具 t1 并被 $smart 索引 → 从 A 删除 t1（不重建索引）→ $smart 搜索 t1 → 不再命中（旧版命中后调用 -32603）。
+
+### 21.4 T21.4 GraphQL 4xx 错误透出 🟡
+1. GraphQL 服务器用错误变量调用工具（上游返回 400 + errors body）→ 工具结果 isError 且消息含服务器 errors 详情（旧版仅 "HTTP 400"）。
+
+### 21.5 T21.5 OpenAPI 布尔 exclusive 边界 🟡
+1. 导入含 `exclusiveMinimum: true, minimum: 5` 的 OpenAPI 3.0 spec → 生成工具 inputSchema 中该参数为 `exclusiveMinimum: 5`（数值形态）。
+
+### 21.6 T21.6+T22.1 模板导出/导入（含 #2020 组语义）🔴
+1. 设置 → 模板导出（选含 instructions/alias/pinnedTools 的组）→ 导出 JSON 含组 `instructions`、成员 `alias`/`pinnedTools`；空值字段不出现。
+2. 导出 JSON 中 env/headers 值均为 `${...}` 占位符；requiredEnvVars 列出全部占位符名。
+3. 清空环境后导入该模板 → 服务器/组重建，组 instructions 生效（组路由 initialize 带 instructions）、$smart/<group> pinned tools 生效。
+4. 手改模板 instructions 为对象 → 导入 → 该组 failed，其余不受影响。
+
 ## 附：快速回归命令（冒烟前先跑一遍确认基线）
 
 ```bash
 # Rust
-cd mcphub-desktop/src-tauri && ORT_SKIP_DOWNLOAD=1 cargo test --lib   # 900 passed / 0 failed
+cd mcphub-desktop/src-tauri && ORT_SKIP_DOWNLOAD=1 cargo test --lib   # 912 passed / 0 failed
 # 前端
-cd mcphub-desktop/frontend && npx tsc --noEmit && npx vitest run      # 150 files / 2870 tests
-# i18n（10 语，B20 零键变更，基线不变）
+cd mcphub-desktop/frontend && npx tsc --noEmit && npx vitest run      # 151 files / 2878 tests
+# i18n（10 语，B20/B21 零键变更，基线不变）
 cd mcphub-desktop && for l in en zh es fr tr vi ru pt-BR uk ar; do node scripts/i18n-check.mjs $l | tail -1; done   # 2831 keys PASS
-# catalog 键数（T20.9 后为目录真源）
-ls mcphub-desktop/src-tauri/runtimes/servers/*.json | wc -l          # 417
+# catalog 键数（T20.9 后为目录真源；PR #6 合并后 422）
+ls mcphub-desktop/src-tauri/runtimes/servers/*.json | wc -l          # 422
 ```

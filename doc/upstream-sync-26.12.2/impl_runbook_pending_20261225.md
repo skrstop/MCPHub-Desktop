@@ -241,6 +241,14 @@
 - **验收**：cargo 单测（陈旧行丢弃、无列表保留、现役工具保留；mock pool 或抽函数注入）；全量 cargo test --lib。
 - **回归**：cargo test --lib + smart routing 冒烟（$smart 搜索不返回已删除工具）。
 
+### T22.1 ✅ 模板导出/导入保留组 instructions 与成员暴露配置（#2020，Rust 中卡）——2026-12-26 完成
+- **实现**：`services/config_template.rs`——
+  - **导出**：exported_groups 追加 `instructions`（空串 omit）；成员对象按白名单键序（name/alias/preserveToolNames/tools/prompts/resources/pinnedTools）重建并 omit 空值（alias 空串、preserveToolNames ≠ true、pinnedTools 空数组），对齐上游 exportTemplate 语义。
+  - **导入**：instructions 字符串回填 GroupPayload（空串 → None）；非字符串（对象/数字等）→ 该组 failed + success=false，不创建（对齐上游 validateTemplate）。
+- **测试**：2 单测（导出保留 + 空值 omit + instructions 空串 omit；导入 instructions 校验分支）。
+- **验证**：cargo test --lib **912 passed / 0 failed** / 33 ignored。
+- **回归**：模板冒烟——导出含 instructions 的组 → 导入后组路由 initialize 带 instructions；$smart/<group> pinned tools 生效。
+
 ### T21.4 ✅ GraphQL 4xx 透出服务器 errors（#2006，Rust 小卡）——2026-12-26 完成
 - **实现**：`services/graphql/executor.rs` 抽出纯函数 `graphql_4xx_with_errors`——非 2xx body 含非空 errors 数组 → 返回 `GraphqlToolResult { body, has_errors: true }`（isError 语义由 result_from_graphql 接管）；body 非 JSON/无 errors/空数组 → 维持 Err(ExecHttp)。
 - **测试**：2 单测（errors body 透出、三类回退）。
