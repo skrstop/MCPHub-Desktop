@@ -5,6 +5,7 @@ import TagInput from '../ui/TagInput';
 import { SERVER_NAME_MAX_LENGTH, SERVER_NAME_PATTERN } from '../../utils/serverName';
 import type { ServerType } from '../../utils/serverFormUi';
 import { GraphQLConnectionFields } from './GraphQLConnectionFields';
+import { RouteConnectionFields } from './RouteConnectionFields';
 import {
   ArgumentListEditor,
   FieldLabel,
@@ -111,6 +112,7 @@ interface ConnectionSectionProps {
   canInstallStdio: boolean;
   isAdmin: boolean;
   isEdit: boolean;
+  initialServerName?: string;
   enforceNamePattern: boolean;
   tagSuggestions: string[];
   envVars: EnvVar[];
@@ -136,6 +138,7 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
   canInstallStdio,
   isAdmin,
   isEdit,
+  initialServerName,
   enforceNamePattern,
   tagSuggestions,
   envVars,
@@ -269,7 +272,14 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
         </div>
 
         <div className="pt-3 border-t border-[var(--hub-line-2)] space-y-4">
-          {serverType === 'graphql' ? (
+          {serverType === 'route' ? (
+            <RouteConnectionFields
+              formData={formData}
+              setFormData={setFormData}
+              currentServerName={initialServerName}
+              onFieldMutated={onFieldMutated}
+            />
+          ) : serverType === 'graphql' ? (
             <GraphQLConnectionFields
               formData={formData}
               setFormData={setFormData}

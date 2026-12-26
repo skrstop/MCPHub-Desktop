@@ -55,6 +55,7 @@ struct RawServerConfig {
     options: Option<serde_json::Value>,
     openapi: Option<serde_json::Value>,
     graphql: Option<serde_json::Value>,
+    route: Option<serde_json::Value>,
     proxy: Option<serde_json::Value>,
     #[serde(alias = "per_session_client")]
     per_session_client: Option<bool>,
@@ -257,6 +258,13 @@ pub async fn import_from_json_with_principal(
                     Ok(v) => Some(v),
                     Err(e) => {
                         log::warn!("[import] server '{}': invalid graphql ({}), dropped", name, e);
+                        None
+                    }
+                }),
+                route: raw.route.and_then(|v| match serde_json::from_value(v) {
+                    Ok(v) => Some(v),
+                    Err(e) => {
+                        log::warn!("[import] server '{}': invalid route ({}), dropped", name, e);
                         None
                     }
                 }),

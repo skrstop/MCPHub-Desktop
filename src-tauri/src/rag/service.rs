@@ -2514,6 +2514,7 @@ pub async fn builtin_server_info() -> Option<crate::models::server::ServerInfo> 
     Some(ServerInfo {
         config: ServerConfig {
             graphql: None,
+            route: None,
             id: String::new(),
             name: BUILTIN_SERVER_NAME.to_string(),
             server_type: ServerType::Builtin,
@@ -2561,12 +2562,14 @@ pub async fn builtin_server_info() -> Option<crate::models::server::ServerInfo> 
             last_connected: None,
             server_version: None,
             protocol_version: None,
+            server_info_name: None,
         },
         tools,
         prompts,
         resources,
         recovery: None,
         hidden_values: None,
+        route_status: None,
     })
 }
 
@@ -4176,6 +4179,8 @@ async fn write_doc_and_index(
     if let Err(e) = upsert_doc_sql(&meta).await {
         rag_log("warn", format!("upsert_doc_sql for '{}' failed: {}", meta.name, e));
     }
+    // NLU 联动（§10.10）：导入/更新 = 仅入队（未开启则忽略）。
+    crate::nlu::hooks::on_doc_upserted(&meta.id, &meta.name, true).await;
     Ok(chunk_count)
 }
 
@@ -5492,6 +5497,8 @@ pub async fn update_doc(
     if let Err(e) = upsert_doc_sql(&meta).await {
         rag_log("warn", format!("upsert_doc_sql for '{}' failed: {}", meta.name, e));
     }
+    // NLU 联动（§10.10）：导入/更新 = 仅入队（未开启则忽略）。
+    crate::nlu::hooks::on_doc_upserted(&meta.id, &meta.name, true).await;
     Ok(())
 }
 
@@ -6285,6 +6292,8 @@ pub async fn set_doc_tags(app: &AppHandle, id: &str, tags: Vec<String>) -> Resul
         match upsert_doc_sql(&meta).await {
             Ok(()) => {
                 last_err = None;
+                // NLU 联动（§10.10）：数据源更新 = 仅入队（未开启则忽略）。
+                crate::nlu::hooks::on_doc_upserted(&meta.id, &meta.name, true).await;
                 break;
             }
             Err(e) => {
@@ -6446,6 +6455,9 @@ pub async fn delete_doc(app: &AppHandle, id: &str) -> Result<()> {
     if let Err(e) = remove_doc_sql(id).await {
         rag_log("warn", format!("remove_doc_sql for {} failed: {}", id, e));
     }
+
+    // NLU 联动（§10.10）：移除解析队列条目 + 级联删图谱数据。
+    crate::nlu::hooks::on_doc_deleted(app, id).await;
 
     // Release META_LOCK before the git refcount section: it performs network
     // probes (canonicalize_url, up to 10s per spelling) that must never block

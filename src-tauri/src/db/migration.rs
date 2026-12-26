@@ -9,7 +9,7 @@ use anyhow::{anyhow, Result};
 use sqlx::{Row, SqlitePool};
 
 /// Current target schema version — bump this when adding new migrations.
-pub const TARGET_VERSION: i64 = 66;
+pub const TARGET_VERSION: i64 = 69;
 
 /// Check whether any migration is pending (schema version below target).
 /// Used by the pre-migration backup step in `db::initialize`.
@@ -384,6 +384,9 @@ async fn apply_migration(pool: &SqlitePool, version: i64) -> Result<()> {
         64 => migrate_v64(pool).await,
         65 => migrate_v65(pool).await,
         66 => migrate_v66(pool).await,
+        67 => migrate_v67(pool).await,
+        68 => migrate_v68(pool).await,
+        69 => migrate_v69(pool).await,
         _ => Err(anyhow!("Unknown migration version: {}", version)),
     }
 }
@@ -2491,6 +2494,105 @@ async fn migrate_v65(pool: &SqlitePool) -> Result<()> {
 
 /// T16.3（上游 #1883 / migration 0021）：groups +plugin_name 列（TEXT
 /// nullable）——Git 插件市场发布名；NULL = 派生自分组名。
+/// v67 — NLU 解析队列（GraphRAG M2，§10.10/§10.11）：持久化队列，
+/// 状态变更即写盘；启动恢复时 running 一律重置为 queued（先清后建，幂等）。
+async fn migrate_v67(pool: &SqlitePool) -> Result<()> {
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS nlu_queue (
+            doc_id TEXT PRIMARY KEY,
+            doc_name TEXT NOT NULL DEFAULT '',
+            state TEXT NOT NULL DEFAULT 'queued',
+            error TEXT,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            enqueued_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+        )",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_nlu_queue_state ON nlu_queue (state, enqueued_at)")
+        .execute(pool)
+        .await?;
+    log::info!("[db] migration v67: created nlu_queue table");
+    Ok(())
+}
+
+/// v67 → v68: NLU 图数据三张表 + 文档关系物化边（GraphRAG M3，§3.5）。
+/// - nlu_entity/nlu_relation/nlu_coref：抽取结果按文档落库（norm 用于跨文档合并）
+/// - nlu_doc_edge：两篇文档共享 ≥1 个 norm 实体即成边，边权 = 共享实体数；
+///   每次抽取完成后增量重算该文档相关边（先删后建，幂等）
+async fn migrate_v68(pool: &SqlitePool) -> Result<()> {
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS nlu_entity (
+            id INTEGER PRIMARY KEY,
+            doc_id TEXT NOT NULL,
+            type TEXT NOT NULL,
+            surface TEXT NOT NULL,
+            norm TEXT NOT NULL,
+            confidence REAL
+        )",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_nlu_entity_doc ON nlu_entity (doc_id)")
+        .execute(pool)
+        .await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_nlu_entity_norm ON nlu_entity (norm)")
+        .execute(pool)
+        .await?;
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS nlu_relation (
+            id INTEGER PRIMARY KEY,
+            doc_id TEXT NOT NULL,
+            head_norm TEXT NOT NULL,
+            head_surface TEXT NOT NULL,
+            rel TEXT NOT NULL,
+            tail_norm TEXT NOT NULL,
+            tail_surface TEXT NOT NULL,
+            confidence REAL
+        )",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_nlu_relation_doc ON nlu_relation (doc_id)")
+        .execute(pool)
+        .await?;
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS nlu_coref (
+            id INTEGER PRIMARY KEY,
+            doc_id TEXT NOT NULL,
+            pronoun TEXT NOT NULL,
+            antecedent_norm TEXT NOT NULL,
+            confidence REAL
+        )",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query("CREATE INDEX IF NOT EXISTS idx_nlu_coref_doc ON nlu_coref (doc_id)")
+        .execute(pool)
+        .await?;
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS nlu_doc_edge (
+            doc_a TEXT NOT NULL,
+            doc_b TEXT NOT NULL,
+            weight INTEGER NOT NULL DEFAULT 0,
+            shared_norms TEXT NOT NULL DEFAULT '[]',
+            PRIMARY KEY (doc_a, doc_b)
+        )",
+    )
+    .execute(pool)
+    .await?;
+    log::info!("[db] migration v68: created nlu_entity/nlu_relation/nlu_coref/nlu_doc_edge tables");
+    Ok(())
+}
+
+/// v68 → v69: route 服务器类型（上游 #1961/#2014）—— servers.route JSON 列。
+async fn migrate_v69(pool: &SqlitePool) -> Result<()> {
+    add_column_if_missing(pool, "servers", "route", "TEXT").await?;
+    log::info!("[db] migration v69: added servers.route column");
+    Ok(())
+}
+
 async fn migrate_v66(pool: &SqlitePool) -> Result<()> {
     let cols: Vec<String> =
         sqlx::query_scalar("SELECT name FROM pragma_table_info('groups')")

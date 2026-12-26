@@ -501,3 +501,121 @@ describe('graphql form (T8.2/T8.3)', () => {
     expect(validateServerForm({ formData: createGraphqlForm(), serverType: 'graphql' })).toBeNull();
   });
 });
+
+describe('validateServerForm route type (#2014)', () => {
+  const routeForm = (route: Partial<NonNullable<ServerFormData['route']>>): ServerFormData =>
+    createBaseForm({
+      type: 'route',
+      command: '',
+      route: {
+        primary: '',
+        requireIdentical: true,
+        defaultRoute: '',
+        members: [{ synonym: '', serverName: '' }],
+        ...route,
+      },
+    } as Partial<ServerFormData>);
+
+  it('requires at least one member', () => {
+    expect(
+      validateServerForm({ formData: routeForm({ members: [] }), serverType: 'route' }),
+    ).toEqual({
+      tab: 'connection',
+      messageKey: 'server.validationRouteMembersRequired',
+      focusId: 'route-member-synonym-0',
+    });
+  });
+
+  it('rejects incomplete members', () => {
+    expect(
+      validateServerForm({
+        formData: routeForm({ members: [{ synonym: 'eu', serverName: '' }] }),
+        serverType: 'route',
+      }),
+    ).toEqual({
+      tab: 'connection',
+      messageKey: 'server.validationRouteMemberIncomplete',
+      focusId: 'route-member-server-0',
+    });
+  });
+
+  it('rejects non-ASCII route keys', () => {
+    expect(
+      validateServerForm({
+        formData: routeForm({ members: [{ synonym: '欧', serverName: 'eu' }] }),
+        serverType: 'route',
+      }),
+    ).toEqual({
+      tab: 'connection',
+      messageKey: 'server.validationRouteInvalidSynonym',
+      focusId: 'route-member-synonym-0',
+    });
+  });
+
+  it('rejects duplicate synonyms', () => {
+    expect(
+      validateServerForm({
+        formData: routeForm({
+          members: [
+            { synonym: 'eu', serverName: 'eu' },
+            { synonym: 'eu', serverName: 'us' },
+          ],
+        }),
+        serverType: 'route',
+      }),
+    ).toEqual({
+      tab: 'connection',
+      messageKey: 'server.validationRouteDuplicateSynonym',
+      focusId: 'route-member-synonym-1',
+    });
+  });
+
+  it('requires the primary to be one of the member servers', () => {
+    expect(
+      validateServerForm({
+        formData: routeForm({
+          members: [{ synonym: 'eu', serverName: 'eu' }],
+          primary: 'us',
+        }),
+        serverType: 'route',
+      }),
+    ).toEqual({
+      tab: 'connection',
+      messageKey: 'server.validationRoutePrimaryRequired',
+      focusId: 'route-primary',
+    });
+  });
+
+  it('rejects a default route that is not a configured synonym', () => {
+    expect(
+      validateServerForm({
+        formData: routeForm({
+          members: [{ synonym: 'eu', serverName: 'eu' }],
+          primary: 'eu',
+          defaultRoute: 'us',
+        }),
+        serverType: 'route',
+      }),
+    ).toEqual({
+      tab: 'connection',
+      messageKey: 'server.validationRouteDefaultInvalid',
+      focusId: 'route-default',
+    });
+  });
+
+  it('accepts a valid route configuration', () => {
+    expect(
+      validateServerForm({
+        formData: routeForm({
+          members: [
+            { synonym: 'eu', serverName: 'eu' },
+            { synonym: 'us', serverName: 'us' },
+          ],
+          primary: 'eu',
+          defaultRoute: 'eu',
+        }),
+        serverType: 'route',
+      }),
+    ).toBeNull();
+  });
+});

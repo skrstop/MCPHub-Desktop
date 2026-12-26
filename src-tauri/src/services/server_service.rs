@@ -14,6 +14,7 @@ fn decode_server_type(s: &str) -> ServerType {
         "streamable-http" => ServerType::StreamableHttp,
         "openapi" => ServerType::Openapi,
         "graphql" => ServerType::Graphql,
+        "route" => ServerType::Route,
         _ => ServerType::Stdio,
     }
 }
@@ -25,6 +26,7 @@ fn encode_server_type(t: &ServerType) -> &'static str {
         ServerType::StreamableHttp => "streamable-http",
         ServerType::Openapi => "openapi",
         ServerType::Graphql => "graphql",
+        ServerType::Route => "route",
         // Builtin servers are virtual (never persisted), so this is never
         // written to the DB - but the match must be exhaustive.
         ServerType::Builtin => "builtin",
@@ -33,7 +35,7 @@ fn encode_server_type(t: &ServerType) -> &'static str {
 
 pub async fn list_all_enabled() -> Result<Vec<ServerConfig>> {
     let rows = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, graphql, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, proxy_skills, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, graphql, route, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, proxy_skills, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template
          FROM servers WHERE enabled = 1",
     )
     .fetch_all(db::pool())
@@ -43,7 +45,7 @@ pub async fn list_all_enabled() -> Result<Vec<ServerConfig>> {
 
 pub async fn list_all() -> Result<Vec<ServerConfig>> {
     let rows = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, graphql, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, proxy_skills, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, graphql, route, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, proxy_skills, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template
          FROM servers ORDER BY name",
     )
     .fetch_all(db::pool())
@@ -59,7 +61,7 @@ pub async fn search_configs(search_key: &str) -> Result<Vec<ServerConfig>> {
     let key = search_key.trim();
     if key.is_empty() {
         let rows = sqlx::query(
-            "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, graphql, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, proxy_skills, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template \
+            "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, graphql, route, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, proxy_skills, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template \
              FROM servers ORDER BY name",
         )
         .fetch_all(db::pool())
@@ -81,7 +83,7 @@ pub async fn search_configs(search_key: &str) -> Result<Vec<ServerConfig>> {
             let counts: std::collections::HashMap<String, i64> =
                 weighted.into_iter().collect();
             let all = sqlx::query(
-                "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, graphql, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, proxy_skills, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template \
+                "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, graphql, route, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, proxy_skills, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template \
                  FROM servers ORDER BY name",
             )
             .fetch_all(db::pool())
@@ -114,7 +116,7 @@ async fn like_search(key: &str) -> Result<Vec<ServerConfig>> {
             .replace('_', "\\_")
     );
     let rows = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, graphql, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, proxy_skills, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template \
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, graphql, route, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, proxy_skills, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template \
          FROM servers \
          WHERE LOWER(name) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(description, '')) LIKE ? ESCAPE '\\' \
          OR LOWER(COALESCE(tags, '[]')) LIKE ? ESCAPE '\\' \
@@ -130,7 +132,7 @@ async fn like_search(key: &str) -> Result<Vec<ServerConfig>> {
 
 pub async fn get_by_name(name: &str) -> Result<Option<ServerConfig>> {
     let row = sqlx::query(
-        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, graphql, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, proxy_skills, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template
+        "SELECT id, name, server_type, description, command, args, env, url, headers, options, openapi, graphql, route, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, proxy_skills, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template
          FROM servers WHERE name = ?",
     )
     .bind(name)
@@ -490,6 +492,147 @@ pub(crate) fn normalize_graphql(cfg: &mut ServerConfig) {
     }
 }
 
+/// 上游 #2014 `serverConfigPersistence.normalizeRoute`（桌面端口）：trim
+/// primary/defaultRoute/成员键值、丢空条目；type=route 时校验——primary 必填、
+/// members 非空、键为可打印 ASCII（X-MCP-Route 头值）、primary 必须在 members
+/// 中、defaultRoute 必须命中 members 键、成员不得引用自身或其他 route 服务器；
+/// 清空 stdio/http 专属字段。非 route 类型：route = None。
+pub(crate) async fn normalize_route_cfg(cfg: &mut ServerConfig) -> Result<()> {
+    if cfg.server_type != ServerType::Route {
+        cfg.route = None;
+        return Ok(());
+    }
+    let route = match cfg.route.as_mut() {
+        Some(r) => r,
+        None => return Err(anyhow!("Route server requires route configuration")),
+    };
+    route.primary = route.primary.trim().to_string();
+    if route.primary.is_empty() {
+        return Err(anyhow!("Route server requires route.primary"));
+    }
+    route.default_route = route
+        .default_route
+        .as_ref()
+        .map(|d| d.trim().to_string())
+        .filter(|d| !d.is_empty());
+    route.members.retain(|k, v| {
+        !k.trim().is_empty() && !v.trim().is_empty()
+    });
+    route.members = route
+        .members
+        .iter()
+        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+        .collect();
+    if route.members.is_empty() {
+        return Err(anyhow!(
+            "Route server requires at least one member in route.members"
+        ));
+    }
+    // The key is sent in the X-MCP-Route header, so it has to survive as a header value.
+    if let Some(bad) = route
+        .members
+        .keys()
+        .find(|k| !k.bytes().all(|b| (0x20..=0x7e).contains(&b)))
+    {
+        return Err(anyhow!(
+            "Route key '{bad}' must use printable ASCII characters only"
+        ));
+    }
+    if !route.members.values().any(|v| v == &route.primary) {
+        return Err(anyhow!(
+            "Route primary server '{}' must be listed in route.members",
+            route.primary
+        ));
+    }
+    if let Some(d) = &route.default_route {
+        if !route.members.contains_key(d) {
+            return Err(anyhow!(
+                "Route defaultRoute '{d}' must match a key in route.members"
+            ));
+        }
+    }
+    if route
+        .members
+        .values()
+        .any(|v| v.eq_ignore_ascii_case(&cfg.name))
+    {
+        return Err(anyhow!(
+            "Route member cannot reference the route server '{}' itself",
+            cfg.name
+        ));
+    }
+    // Members must exist and must not be other route servers (upstream
+    // validateRouteServerReferences). Visibility gating is the caller's job
+    // (data_scope at the command layer); existence + type here.
+    let all = list_all().await?;
+    for (synonym, target) in &route.members {
+        match all.iter().find(|s| &s.name == target) {
+            None => {
+                return Err(anyhow!(
+                    "Route member '{synonym}' references server '{target}' which is not found"
+                ));
+            }
+            Some(existing) if existing.server_type == ServerType::Route => {
+                return Err(anyhow!(
+                    "Route member '{synonym}' cannot reference another route server '{target}'"
+                ));
+            }
+            _ => {}
+        }
+    }
+    // Route servers carry no connection fields of their own.
+    cfg.url = None;
+    cfg.command = None;
+    cfg.args = None;
+    cfg.env = None;
+    cfg.headers = None;
+    cfg.passthrough_headers = None;
+    cfg.oauth = None;
+    cfg.enable_keep_alive = None;
+    cfg.keep_alive_interval = None;
+    cfg.openapi = None;
+    cfg.graphql = None;
+    Ok(())
+}
+
+/// 上游 #2014 `renameRouteReferences`（桌面端口）：服务器改名后，把其他
+/// route 服务器 members/primary 里的旧名改写为新名，并刷新其池内快照。
+pub async fn rename_route_references(old_name: &str, new_name: &str) -> Result<()> {
+    let all = list_all().await?;
+    for cfg in &all {
+        let Some(route) = &cfg.route else { continue };
+        let touches_primary = route.primary == old_name;
+        let touches_member = route.members.values().any(|v| v == old_name);
+        if !touches_primary && !touches_member {
+            continue;
+        }
+        let mut updated = route.clone();
+        if touches_primary {
+            updated.primary = new_name.to_string();
+        }
+        if touches_member {
+            updated.members = updated
+                .members
+                .iter()
+                .map(|(k, v)| {
+                    (
+                        k.clone(),
+                        if v == old_name { new_name.to_string() } else { v.clone() },
+                    )
+                })
+                .collect();
+        }
+        sqlx::query("UPDATE servers SET route=?, updated_at=datetime('now') WHERE name=?")
+            .bind(serde_json::to_string(&updated)?)
+            .bind(&cfg.name)
+            .execute(db::pool())
+            .await?;
+        // Refresh the live snapshot so the route's projected tools follow.
+        crate::services::route_server_service::refresh_route_entry(&cfg.name).await;
+    }
+    Ok(())
+}
+
 /// 上游 #1628：stdio 形配置判定（显式 stdio 类型、command/args、或无远程目标）。
 pub fn is_stdio_shaped(cfg: &ServerConfig) -> bool {
     cfg.server_type == ServerType::Stdio
@@ -544,6 +687,7 @@ pub async fn stdio_runtime_eligible(cfg: &ServerConfig) -> Result<()> {
 pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {
     let mut cfg = cfg.clone();
     normalize_graphql(&mut cfg);
+    normalize_route_cfg(&mut cfg).await?;
     // The name "RAG" is reserved for the builtin RAG server (see
     // rag::service::BUILTIN_SERVER_NAME). Reject custom servers using it so a
     // group referencing "RAG" always means the builtin, never a custom server.
@@ -578,6 +722,7 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {
     let options = cfg.options.as_ref().map(serde_json::to_string).transpose()?;
     let openapi = cfg.openapi.as_ref().map(serde_json::to_string).transpose()?;
     let graphql = cfg.graphql.as_ref().map(serde_json::to_string).transpose()?;
+    let route = cfg.route.as_ref().map(serde_json::to_string).transpose()?;
     let proxy = cfg.proxy.as_ref().map(serde_json::to_string).transpose()?;
     let enable_keep_alive = cfg.enable_keep_alive.map(|b| b as i64);
     let keep_alive_interval = cfg.keep_alive_interval.map(|v| v as i64);
@@ -586,11 +731,7 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {
         .as_ref()
         .map(serde_json::to_string)
         .transpose()?;
-    let oauth = cfg
-        .oauth
-        .as_ref()
-        .map(serde_json::to_string)
-        .transpose()?;
+    let oauth = oauth_persist_json(&cfg)?;
     let tags = tags_normalized_json(&cfg)?;
     let tags_json = tags.as_ref().map(|t| serde_json::to_string(t)).transpose()?;
     let server_type = encode_server_type(&cfg.server_type);
@@ -609,8 +750,8 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {
 
     let mut tx = db::pool().begin().await?;
     sqlx::query(
-        "INSERT INTO servers (id, name, server_type, description, command, args, env, url, headers, options, openapi, graphql, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, proxy_skills, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO servers (id, name, server_type, description, command, args, env, url, headers, options, openapi, graphql, route, per_session_client, start_on_demand, idle_timeout_ms, proxy, enable_keep_alive, keep_alive_interval, protocol_negotiation, proxy_skills, passthrough_headers, oauth, tags, repositoryUrl, documentationUrl, enabled, owner, visibility, shared_with_users, shared_with_user_groups, requires_stdio_owner_grant, visible_values, credential_template)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&cfg.name)
@@ -624,6 +765,7 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {
     .bind(&options)
     .bind(&openapi)
     .bind(&graphql)
+    .bind(&route)
     .bind(per_session_client)
     .bind(start_on_demand)
     .bind(idle_timeout_ms)
@@ -678,6 +820,7 @@ pub async fn create(cfg: &ServerConfig) -> Result<ServerConfig> {
 pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
     let mut cfg = cfg.clone();
     normalize_graphql(&mut cfg);
+    normalize_route_cfg(&mut cfg).await?;
     // Reject renaming TO the reserved builtin name (renaming FROM it is moot -
     // the builtin has no DB row to update).
     if cfg.name.eq_ignore_ascii_case(crate::rag::service::BUILTIN_SERVER_NAME) {
@@ -708,6 +851,7 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
     let options = cfg.options.as_ref().map(serde_json::to_string).transpose()?;
     let openapi = cfg.openapi.as_ref().map(serde_json::to_string).transpose()?;
     let graphql = cfg.graphql.as_ref().map(serde_json::to_string).transpose()?;
+    let route = cfg.route.as_ref().map(serde_json::to_string).transpose()?;
     let proxy = cfg.proxy.as_ref().map(serde_json::to_string).transpose()?;
     let enable_keep_alive = cfg.enable_keep_alive.map(|b| b as i64);
     let keep_alive_interval = cfg.keep_alive_interval.map(|v| v as i64);
@@ -716,11 +860,7 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
         .as_ref()
         .map(serde_json::to_string)
         .transpose()?;
-    let oauth = cfg
-        .oauth
-        .as_ref()
-        .map(serde_json::to_string)
-        .transpose()?;
+    let oauth = oauth_persist_json(&cfg)?;
     let tags = tags_normalized_json(&cfg)?;
     let tags_json = tags.as_ref().map(|t| serde_json::to_string(t)).transpose()?;
     let server_type = encode_server_type(&cfg.server_type);
@@ -737,7 +877,7 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
     let mut tx = db::pool().begin().await?;
     let result = sqlx::query(
         "UPDATE servers SET name=?, server_type=?, description=?, command=?, args=?, env=?, url=?,
-         headers=?, options=?, openapi=?, graphql=?, per_session_client=?, start_on_demand=?, idle_timeout_ms=?, proxy=?, enable_keep_alive=?, keep_alive_interval=?, protocol_negotiation=?, proxy_skills=?, passthrough_headers=?, oauth=?, tags=?, repositoryUrl=?, documentationUrl=?, enabled=?, owner=?, visibility=?, shared_with_users=?, shared_with_user_groups=?, requires_stdio_owner_grant=?, visible_values=?, credential_template=?, updated_at=datetime('now') WHERE name=?",
+         headers=?, options=?, openapi=?, graphql=?, route=?, per_session_client=?, start_on_demand=?, idle_timeout_ms=?, proxy=?, enable_keep_alive=?, keep_alive_interval=?, protocol_negotiation=?, proxy_skills=?, passthrough_headers=?, oauth=?, tags=?, repositoryUrl=?, documentationUrl=?, enabled=?, owner=?, visibility=?, shared_with_users=?, shared_with_user_groups=?, requires_stdio_owner_grant=?, visible_values=?, credential_template=?, updated_at=datetime('now') WHERE name=?",
     )
     .bind(&cfg.name)
     .bind(server_type)
@@ -750,6 +890,7 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
     .bind(&options)
     .bind(&openapi)
     .bind(&graphql)
+    .bind(&route)
     .bind(per_session_client)
     .bind(start_on_demand)
     .bind(idle_timeout_ms)
@@ -850,6 +991,15 @@ pub async fn update(name: &str, cfg: &ServerConfig) -> Result<ServerConfig> {
 
     for old_name in forget_after_commit {
         crate::mcp::pool::forget_connect_lock(&old_name).await;
+    }
+
+    // Upstream #2014 renameRouteReferences: route servers referencing the
+    // renamed server (as primary or member) must follow, and their pool
+    // snapshots re-project. Runs after commit (reads fresh rows).
+    if name != cfg.name {
+        if let Err(e) = rename_route_references(name, &cfg.name).await {
+            log::warn!("[servers] rename_route_references({} -> {}) failed: {}", name, cfg.name, e);
+        }
     }
 
     let out = get_by_name(&cfg.name).await?.ok_or_else(|| anyhow!("Server not found after update"));
@@ -1145,6 +1295,22 @@ pub async fn toggle_enabled(name: &str) -> Result<ServerConfig> {
 // ---------------------------------------------------------------------------
 // Row mapper (shared by all SELECT queries)
 // ---------------------------------------------------------------------------
+/// Serialize the oauth config for persistence with secret fields enveloped
+/// (#1956 等价：clientSecret/accessToken/refreshToken at-rest 加密)。
+fn oauth_persist_json(cfg: &ServerConfig) -> Result<Option<String>> {
+    match cfg.oauth.as_ref() {
+        None => Ok(None),
+        Some(o) => {
+            let enc = crate::services::secret_encryption::encrypt_oauth_config(o)
+                .map_err(|e| {
+                    log::error!("[servers] oauth secret encrypt failed, refusing plaintext persist: {e}");
+                    anyhow!("oauth secret encrypt failed: {e}")
+                })?;
+            serde_json::to_string(&enc).map(Some).map_err(Into::into)
+        }
+    }
+}
+
 /// R49: lenient JSON column read (tags/metadata-url parity) — one corrupted
 /// column must not fail the whole row (and through `list_all`'s collect, the
 /// entire server list). Parse failure logs a warning and yields None.
@@ -1182,6 +1348,7 @@ fn map_row(r: sqlx::sqlite::SqliteRow) -> Result<ServerConfig> {
     let options: Option<ServerOptions> = lenient_json_col(&r, "options");
     let openapi: Option<OpenApiConfig> = lenient_json_col(&r, "openapi");
     let graphql: Option<crate::models::server::GraphqlConfig> = lenient_json_col(&r, "graphql");
+    let route: Option<crate::models::server::RouteConfig> = lenient_json_col(&r, "route");
     let proxy: Option<ProxychainsConfig> = lenient_json_col(&r, "proxy");
     let enable_keep_alive = r
         .try_get::<Option<i64>, _>("enable_keep_alive")?
@@ -1192,7 +1359,11 @@ fn map_row(r: sqlx::sqlite::SqliteRow) -> Result<ServerConfig> {
     let protocol_negotiation = r.try_get::<Option<String>, _>("protocol_negotiation")?;
     let proxy_skills = r.try_get::<Option<i64>, _>("proxy_skills")?.map(|v| v != 0);
     let passthrough_headers: Option<Vec<String>> = lenient_json_col(&r, "passthrough_headers");
-    let oauth: Option<crate::models::server::ServerOauthConfig> = lenient_json_col(&r, "oauth");
+    let mut oauth: Option<crate::models::server::ServerOauthConfig> = lenient_json_col(&r, "oauth");
+    if let Some(o) = oauth.as_mut() {
+        // #1956 等价：信封字段解密（旧明文行原样通过），失败字段丢弃并告警。
+        crate::services::secret_encryption::decrypt_oauth_config_in_place(o);
+    }
     // Defensive read (origin readStoredServerTags parity): one row of bad
     // JSON must not make every server vanish from all lists.
     let tags: Option<Vec<String>> = r
@@ -1238,6 +1409,7 @@ fn map_row(r: sqlx::sqlite::SqliteRow) -> Result<ServerConfig> {
         options,
         openapi,
         graphql,
+        route,
         proxy,
         enable_keep_alive,
         keep_alive_interval,
@@ -1291,6 +1463,7 @@ mod protocol_negotiation_tests {
     fn cfg(server_type: ServerType, mode: Option<&str>) -> ServerConfig {
         ServerConfig {
             graphql: None,
+            route: None,
             proxy_skills: None,
             id: String::new(),
             name: "t".into(),
@@ -1596,6 +1769,7 @@ mod credential_template_tests {
         let name = format!("sv_tpl_{}", uuid::Uuid::new_v4().simple());
         let mut cfg = ServerConfig {
             graphql: None,
+            route: None,
             proxy_skills: None,
             id: String::new(),
             name: name.clone(),
@@ -1904,9 +2078,10 @@ pub async fn add_server_service(
         last_connected: None,
         server_version: None,
         protocol_version: None,
+        server_info_name: None,
     };
     let recovery_info = crate::mcp::recovery::get(&status.name).await;
-    Ok(egress(ServerInfo { config: saved, status, tools: vec![], prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None }))
+    Ok(egress(ServerInfo { config: saved, status, tools: vec![], prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None, route_status: None }))
 }
 
 pub async fn update_server_service(
@@ -2064,9 +2239,10 @@ async fn update_server_locked(
             last_connected: None,
             server_version: None,
             protocol_version: None,
+            server_info_name: None,
         };
         let recovery_info = crate::mcp::recovery::get(&status.name).await;
-        return Ok(egress(ServerInfo { config: saved, status, tools: vec![], prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None }));
+        return Ok(egress(ServerInfo { config: saved, status, tools: vec![], prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None, route_status: None }));
     }
 
     if needs_reconnect {
@@ -2087,6 +2263,7 @@ async fn update_server_locked(
                 last_connected: None,
                 server_version: None,
                 protocol_version: None,
+                server_info_name: None,
             },
             vec![],
         ));
@@ -2094,7 +2271,7 @@ async fn update_server_locked(
         .await
         .unwrap_or_default();
     let recovery_info = crate::mcp::recovery::get(&saved.name).await;
-    Ok(egress(ServerInfo { config: saved, status: live_status, tools, prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None }))
+    Ok(egress(ServerInfo { config: saved, status: live_status, tools, prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None, route_status: None }))
 }
 
 pub async fn delete_server_service(name: &str, principal: &DataPrincipal) -> Result<(), String> {
@@ -2146,6 +2323,7 @@ pub async fn reload_server_service(
         last_connected: None,
         server_version: None,
         protocol_version: None,
+        server_info_name: None,
     }))
 }
 

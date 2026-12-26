@@ -1,6 +1,6 @@
-import { useState, useCallback, useRef, useEffect } from 'react';
+import { useState, useCallback, useRef, useEffect, useId } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Tool } from '@/types';
+import type { RouteValidationStatus, Tool } from '@/types';
 import { Pin } from 'lucide-react';
 import {
   ChevronDown,
@@ -27,6 +27,7 @@ import { addToolTag, removeToolTag } from '@/utils/toolTags';
 import TagInput from './TagInput';
 import { useSettingsData } from '@/hooks/useSettingsData';
 import { useToast } from '@/contexts/ToastContext';
+import { Select } from '@/components/ui/Select';
 import { Switch } from './ToggleGroup';
 import DynamicForm from './DynamicForm';
 import ToolResult from './ToolResult';
@@ -34,6 +35,7 @@ import ResetDescriptionButton from './ResetDescriptionButton';
 import { formatTokens } from '@/utils/contextCost';
 import { getToolDescriptionInfo } from '@/utils/toolDescription';
 import { nextHiddenParams } from '@/utils/hiddenParams';
+import { getInitialRouteKey } from '@/utils/routeMembers';
 
 /** Smart Routing meta tools (only exposed via /mcp/$smart). */
 const SMART_META_TOOLS = ['smart_route_search', 'smart_route_describe', 'smart_route_call'];
@@ -43,6 +45,8 @@ const CODE_MODE_TOOLS = ['smart_code_execute', 'smart_code_execute_read'];
 interface ToolCardProps {
   server: string;
   tool: Tool;
+  /** Present on route servers: test runs have to name a member. */
+  routeStatus?: RouteValidationStatus;
   readOnly?: boolean;
   onToggle?: (toolName: string, enabled: boolean) => void;
   onDescriptionUpdate?: (
@@ -67,7 +71,7 @@ function isEmptyValue(value: any): boolean {
   return false;
 }
 
-const ToolCard = ({ tool, server, isNew = false, readOnly = false, onToggle, onDescriptionUpdate, pinned, onPinToggle, cost }: ToolCardProps) => {
+const ToolCard = ({ tool, server, routeStatus, isNew = false, readOnly = false, onToggle, onDescriptionUpdate, pinned, onPinToggle, cost }: ToolCardProps) => {
   const { t } = useTranslation();
   const { showToast } = useToast();
   const { nameSeparator, smartRoutingConfig } = useSettingsData();
@@ -76,6 +80,15 @@ const ToolCard = ({ tool, server, isNew = false, readOnly = false, onToggle, onD
   const [showRunForm, setShowRunForm] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
   const [result, setResult] = useState<ToolCallResult | null>(null);
+  const routeSelectId = useId();
+  const [selectedRoute, setSelectedRoute] = useState('');
+  const [resultRoute, setResultRoute] = useState('');
+  // A re-check can disable the chosen member while the form is open.
+  const routeKey = routeStatus?.members.some(
+    (member) => member.synonym === selectedRoute && member.status === 'ok',
+  )
+    ? selectedRoute
+    : getInitialRouteKey(routeStatus);
   const [isEditingDescription, setIsEditingDescription] = useState(false);
   // #1720 L2：工具级标签（自包含：挂载拉取 + 失败回滚同描述编辑模式）
   const [toolTags, setToolTags] = useState<string[]>([]);
@@ -375,8 +388,10 @@ const ToolCard = ({ tool, server, isNew = false, readOnly = false, onToggle, onD
           arguments: arguments_,
         },
         server,
+        routeKey,
       );
 
+      setResultRoute(routeKey);
       setResult(result);
       // Clear form data on successful submission
       // clearStoredFormData()
@@ -711,6 +726,33 @@ const ToolCard = ({ tool, server, isNew = false, readOnly = false, onToggle, onD
           {/* Run Form */}
           {showRunForm && (
             <div style={{ border: '1px solid var(--hub-line)', borderRadius: 8, padding: 14 }}>
+              {routeStatus && (
+                <div style={{ marginBottom: 12 }}>
+                  <label htmlFor={routeSelectId} className="hub-sect block" style={{ marginBottom: 4 }}>
+                    {t('tool.routeMember')}
+                  </label>
+                  <Select
+                    id={routeSelectId}
+                    size="sm"
+                    value={routeKey}
+                    onChange={setSelectedRoute}
+                    disabled={isRunning}
+                    placeholder={t('tool.noRouteMember')}
+                    options={routeStatus.members.map((member) => ({
+                      value: member.synonym,
+                      label: [
+                        member.synonym,
+                        member.serverName,
+                        member.isPrimary ? t('server.route.primaryBadge') : undefined,
+                        member.status !== 'ok' ? member.reason || member.status : undefined,
+                      ]
+                        .filter(Boolean)
+                        .join(' · '),
+                      disabled: member.status !== 'ok',
+                    }))}
+                  />
+                </div>
+              )}
               <DynamicForm
                 schema={tool.inputSchema || { type: 'object' }}
                 onSubmit={handleRunTool}
@@ -723,6 +765,11 @@ const ToolCard = ({ tool, server, isNew = false, readOnly = false, onToggle, onD
               />
               {result && (
                 <div style={{ marginTop: 12 }}>
+                  {resultRoute && (
+                    <div style={{ fontSize: 11.5, color: 'var(--hub-ink-3)', marginBottom: 4 }}>
+                      {t('tool.routeMember')}: <span className="hub-mono">{resultRoute}</span>
+                    </div>
+                  )}
                   <ToolResult result={result} onClose={handleCloseResult} />
                 </div>
               )}

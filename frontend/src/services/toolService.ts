@@ -23,6 +23,7 @@ export interface ToolCallResult {
 export const callTool = async (
   request: ToolCallRequest,
   server?: string,
+  routeKey?: string,
 ): Promise<ToolCallResult> => {
   try {
     // Construct the URL with optional server parameter

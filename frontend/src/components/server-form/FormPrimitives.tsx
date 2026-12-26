@@ -4,6 +4,7 @@ import {
   Eye,
   EyeOff,
   FileCode2,
+  GitBranch,
   Globe,
   Plus,
   Radio,
@@ -91,6 +92,9 @@ interface PasswordInputProps extends Omit<React.InputHTMLAttributes<HTMLInputEle
 export const PasswordInput: React.FC<PasswordInputProps> = ({
   inputClassName = FORM_CONTROL_CLASS,
   className = '',
+  // Origin #1972: default to new-password so browser credential autofill
+  // never targets non-login secret inputs; callers may override.
+  autoComplete = 'new-password',
   ...props
 }) => {
   const { t } = useTranslation();
@@ -100,6 +104,7 @@ export const PasswordInput: React.FC<PasswordInputProps> = ({
     <div className={`relative ${className}`}>
       <input
         {...props}
+        autoComplete={autoComplete}
         type={visible ? 'text' : 'password'}
         className={`${inputClassName} pr-9`}
       />
@@ -171,6 +176,7 @@ export const KeyValueListEditor: React.FC<KeyValueListEditorProps> = ({
             >
               <input
                 type="text"
+                autoComplete="off"
                 value={item.key}
                 readOnly={item.retain && item.hidden}
                 onChange={(e) => onChange(index, 'key', e.target.value)}
@@ -335,6 +341,14 @@ const SERVER_TYPE_OPTIONS: Array<{
     hintKey: 'server.typeGraphqlHint',
     fallbackHint: 'Predefined queries',
     icon: Share2,
+  },
+  {
+    type: 'route',
+    id: 'server-type-route',
+    labelKey: 'server.typeRoute',
+    hintKey: 'server.typeRouteHint',
+    fallbackHint: 'X-MCP-Route pool',
+    icon: GitBranch,
   },
 ];
 

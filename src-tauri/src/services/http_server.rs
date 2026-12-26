@@ -2356,6 +2356,30 @@ async fn server_oauth_status(Path(server): Path<String>, headers: HeaderMap) -> 
     (StatusCode::OK, Json(json!({"success": true, "data": {"status": s}}))).into_response()
 }
 
+/// Route server manual re-check (upstream #2014 `POST /servers/{name}/route-check`):
+/// refresh member states and return the validation status.
+async fn server_route_check(Path(server): Path<String>, headers: HeaderMap) -> Response {
+    let bearer = match hub_admin_gate(&headers).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    if let Err(r) = server_scope_gate(bearer.as_ref(), &server).await {
+        return r;
+    }
+    match crate::services::route_server_service::recheck_route_server(&server).await {
+        Some(status) => (
+            StatusCode::OK,
+            Json(json!({"success": true, "data": status, "message": format!("Route server {server} re-checked successfully")})),
+        )
+            .into_response(),
+        None => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"success": false, "message": format!("Server '{server}' is not a route server")})),
+        )
+            .into_response(),
+    }
+}
+
 /// RFC 8414 authorization-server metadata.
 async fn oauth_authorization_server_metadata(headers: HeaderMap) -> Response {
     let cfg = oauth_provider::provider_config().await;
@@ -4916,6 +4940,8 @@ fn build_router(body_limit_bytes: usize, sdk_cancel: tokio_util::sync::Cancellat
 .route("/servers/{server}/oauth/connect", post(server_oauth_connect))
         .route("/servers/{server}/oauth/disconnect", post(server_oauth_disconnect))
         .route("/servers/{server}/oauth/status", get(server_oauth_status))
+        // Route server manual re-check (upstream #2014 route-check parity).
+        .route("/servers/{server}/route-check", post(server_route_check))
         .route("/servers", get(list_servers))
         // T21.6（origin #2012 语义）：配置模板导出/导入（admin 专用——模板
         // 是跨部署的配置分发面，普通用户凭据面不参与）。

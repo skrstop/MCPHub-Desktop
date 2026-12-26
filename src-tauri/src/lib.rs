@@ -7,6 +7,7 @@ pub mod db;
 pub mod mcp;
 pub mod models;
 pub mod mv;
+pub mod nlu;
 pub mod rag;
 pub mod services;
 pub mod smart_routing;
@@ -216,6 +217,9 @@ pub fn run() {
 
             // Register session state
             app.manage(commands::auth::SessionState(tokio::sync::Mutex::new(None)));
+
+            // NLU 调度器（GraphRAG M2）：启动恢复 running→queued + 并发消费循环。
+            crate::nlu::scheduler::start(app.handle().clone());
 
             // Initialize bundled Node.js / Python runtimes.
             // In production, they live in the app's resource directory.
@@ -527,6 +531,20 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            // NLU (GraphRAG 信息抽取) — M1 模型基建
+            commands::nlu::nlu_list_models,
+            commands::nlu::nlu_download_model,
+            commands::nlu::nlu_download_status,
+            commands::nlu::nlu_self_test,
+            commands::nlu::nlu_queue_status,
+            commands::nlu::nlu_get_config,
+            commands::nlu::nlu_set_config,
+            commands::nlu::nlu_requeue_all,
+            commands::nlu::nlu_retry_all,
+            commands::nlu::nlu_fail_all,
+            commands::nlu::nlu_retry_one,
+            commands::nlu::nlu_doc_graph,
+            commands::nlu::nlu_doc_detail,
             // Tray/app-menu language switching
             tray::set_menu_language,
             // Open an external URL in the default browser (used by About dialog links)
@@ -551,6 +569,7 @@ pub fn run() {
             commands::servers::delete_server,
             commands::servers::toggle_server,
             commands::servers::reload_server,
+            commands::servers::recheck_route_server,
             commands::servers::reinstall_server,
             commands::servers::check_stdio_updates,
             commands::servers::check_server_update,

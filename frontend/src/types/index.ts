@@ -680,9 +680,38 @@ export interface ProxychainsConfig {
 }
 
 // Server config types
+export interface ServerRouteConfig {
+  primary: string;
+  requireIdentical?: boolean;
+  defaultRoute?: string;
+  members: Record<string, string>;
+}
+
+export type RouteMemberCheckStatus = 'ok' | 'error' | 'unavailable';
+
+export interface RouteMemberStatus {
+  synonym: string;
+  serverName?: string;
+  isPrimary: boolean;
+  status: RouteMemberCheckStatus;
+  reason?: string;
+  checkedAt: string;
+}
+
+export interface RouteValidationStatus {
+  status: 'ok' | 'error';
+  primary?: string;
+  primarySynonym?: string;
+  requireIdentical: boolean;
+  defaultRoute?: string;
+  reason?: string;
+  checkedAt: string;
+  members: RouteMemberStatus[];
+}
+
 export interface ServerConfig {
   id?: string;
-  type?: 'stdio' | 'sse' | 'streamable-http' | 'openapi' | 'graphql' | 'builtin';
+  type?: 'stdio' | 'sse' | 'streamable-http' | 'openapi' | 'graphql' | 'route' | 'builtin';
   description?: string;
   tags?: string[];
   /** Optional link to the server's source repository (origin #1495). */
@@ -734,6 +763,7 @@ export interface ServerConfig {
   proxy?: ProxychainsConfig;
   // OAuth authentication for upstream MCP servers
   oauth?: {
+    enabled?: boolean; // Origin #1974: false = OAuth fully off (headers only)
     allowInsecureTokenEndpoint?: boolean; // Admin-only HTTP token endpoint exception
     clientId?: string; // OAuth client ID
     clientSecret?: string; // OAuth client secret
@@ -796,6 +826,9 @@ export interface ServerConfig {
     security?: OpenAPISecurityConfig;
     passthroughHeaders?: string[];
   };
+  // Route-context configuration for selecting among identical MCP servers via
+  // X-MCP-Route (upstream #1961/#2014).
+  route?: ServerRouteConfig;
 }
 
 // One predefined GraphQL operation exposed as a tool (#1657). Exactly one of
@@ -851,6 +884,10 @@ export interface Server {
   recovery?: { attempts: number; lastAttemptAt?: string; nextAttemptAt?: string };
   /** Running version reported by the MCP handshake (stdio servers). */
   version?: string;
+  /** Upstream serverInfo.name reported during MCP initialization (#2014). */
+  serverInfoName?: string;
+  /** Live member validation state for type='route' servers (#2014). */
+  routeStatus?: RouteValidationStatus;
   // Resolved npx/uvx package version + registry update hint for stdio servers
   // (#1166). Runtime state at the top level, like `version`.
   packageVersion?: string;
@@ -941,7 +978,7 @@ export interface ServerFormData {
   command: string;
   arguments: string;
   args?: string[]; // Added explicit args field
-  type?: 'stdio' | 'sse' | 'streamable-http' | 'openapi' | 'graphql'; // Added type field with openapi support
+  type?: 'stdio' | 'sse' | 'streamable-http' | 'openapi' | 'graphql' | 'route'; // Added type field with openapi/graphql/route support
   env: EnvVar[];
   headers: EnvVar[];
   passthroughHeaders?: string;
@@ -977,6 +1014,7 @@ export interface ServerFormData {
   startOnDemand?: boolean;
   idleTimeoutMs?: number;
   oauth?: {
+    enabled?: boolean; // Origin #1974: false = OAuth fully off (headers only)
     allowInsecureTokenEndpoint?: boolean;
     clientId?: string;
     clientSecret?: string;
@@ -1060,6 +1098,16 @@ export interface ServerFormData {
     openIdConnectUrl?: string;
     openIdConnectToken?: string;
     passthroughHeaders?: string; // Comma-separated list of header names
+  };
+  // Route-context specific fields (#1961)
+  route?: {
+    primary: string;
+    requireIdentical: boolean;
+    defaultRoute: string;
+    members: Array<{
+      synonym: string;
+      serverName: string;
+    }>;
   };
 }
 

@@ -443,6 +443,10 @@ pub(crate) async fn build_client_for(cfg: &ServerConfig, username: &str) -> Resu
             let transport = crate::mcp::graphql_transport::GraphqlTransport::new(&name, executor);
             Ok(McpClient::new(name, Box::new(transport)))
         }
+        // Route servers are virtual (upstream #2014): no transport. Their
+        // pool entry is a synthetic snapshot maintained by
+        // route_server_service; reaching here is a logic error.
+        ServerType::Route => Err(anyhow!("route server '{}' has no transport", name)),
         // Builtin servers (RAG) are virtual - they have no transport and are
         // never connected to the pool. Their tools come from rag::service and
         // are aggregated separately. Reaching here is a logic error.
@@ -471,6 +475,27 @@ pub(crate) async fn pool_connect_lock(name: &str) -> std::sync::Arc<tokio::sync:
 
 pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
     let name = cfg.name.clone();
+    // Route servers (upstream #2014) are virtual: no transport, no connect
+    // flow. Evaluate members and upsert the synthetic snapshot entry.
+    if cfg.server_type == ServerType::Route {
+        crate::services::route_server_service::refresh_route_entry(&name).await;
+        let map = pool().read().await;
+        return map
+            .get(&name)
+            .map(|e| e.status.clone())
+            .unwrap_or(ServerStatus {
+                name,
+                connected: false,
+                starting: false,
+                start_on_demand: false,
+                tool_count: 0,
+                error: Some("route evaluation failed".into()),
+                last_connected: None,
+                server_version: None,
+                protocol_version: None,
+                server_info_name: None,
+            });
+    }
     let per_session_client = cfg.per_session_client.unwrap_or(false);
     // Remote (sse/streamable-http) servers recover via the background backoff
     // scheduler (origin #1385); cached on the entry so the scheduler can seed
@@ -511,6 +536,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
             last_connected: None,
             server_version: None,
             protocol_version: None,
+            server_info_name: None,
         };
         let mut map = pool().write().await;
         map.insert(name.clone(), PoolEntry { client: None, status: status.clone(), tools: vec![], prompts: Vec::new(), per_session_client, start_on_demand: cfg.start_on_demand.unwrap_or(false), is_remote });
@@ -563,6 +589,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
             last_connected: None,
             server_version: None,
             protocol_version: None,
+            server_info_name: None,
         };
         let mut map = pool().write().await;
         map.insert(name.clone(), PoolEntry {
@@ -595,6 +622,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
                 last_connected: None,
                 server_version: None,
                 protocol_version: None,
+                server_info_name: None,
             },
             tools: vec![],
             prompts: Vec::new(),
@@ -632,6 +660,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
                     last_connected: None,
                     server_version: None,
                     protocol_version: None,
+                    server_info_name: None,
                 };
                 let mut map = pool().write().await;
                 map.insert(name.clone(), PoolEntry { client: None, status: status.clone(), tools: vec![], prompts: Vec::new(), per_session_client, start_on_demand: false, is_remote });
@@ -729,6 +758,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
                     last_connected,
                     server_version: running_version.clone(),
                     protocol_version: running_protocol.clone(),
+                    server_info_name: None,
                 };
                 let mut map = pool().write().await;
                 map.insert(name.clone(), PoolEntry {
@@ -832,6 +862,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
                     last_connected: None,
                     server_version: None,
                     protocol_version: None,
+                    server_info_name: None,
                 };
                 let mut map = pool().write().await;
                 map.insert(name.clone(), PoolEntry { client: None, status: status.clone(), tools: vec![], prompts: Vec::new(), per_session_client, start_on_demand: false, is_remote });
@@ -861,6 +892,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
                     last_connected: None,
                     server_version: None,
                     protocol_version: None,
+                    server_info_name: None,
                 };
                 let mut map = pool().write().await;
                 map.insert(name.clone(), PoolEntry { client: None, status: status.clone(), tools: vec![], prompts: Vec::new(), per_session_client, start_on_demand: false, is_remote });
@@ -895,6 +927,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
         last_connected: None,
         server_version: None,
         protocol_version: None,
+        server_info_name: None,
     };
     let mut map = pool().write().await;
     map.insert(name.clone(), PoolEntry { client: None, status: status.clone(), tools: vec![], prompts: Vec::new(), per_session_client, start_on_demand: false, is_remote });
@@ -1201,6 +1234,43 @@ pub async fn call_prompt_for(
 pub async fn get_entry_info(name: &str) -> Option<(ServerStatus, Vec<Tool>)> {
     let map = pool().read().await;
     map.get(name).map(|e| (e.status.clone(), e.tools.clone()))
+}
+
+/// Upsert a route server's synthetic pool entry (upstream #2014): no client,
+/// status reflects the latest member evaluation, tools are the projected
+/// primary list. Called by route_server_service on every re-evaluation.
+pub async fn upsert_route_entry(
+    name: &str,
+    connected: bool,
+    error: Option<String>,
+    tools: Vec<Tool>,
+    start_on_demand: bool,
+) {
+    let status = ServerStatus {
+        name: name.to_string(),
+        connected,
+        starting: false,
+        start_on_demand,
+        tool_count: tools.len(),
+        error,
+        last_connected: None,
+        server_version: None,
+        protocol_version: None,
+        server_info_name: None,
+    };
+    let mut map = pool().write().await;
+    map.insert(
+        name.to_string(),
+        PoolEntry {
+            client: None,
+            status,
+            tools,
+            prompts: Vec::new(),
+            per_session_client: false,
+            start_on_demand,
+            is_remote: false,
+        },
+    );
 }
 
 /// 上游服务器的 resources/list（桥接聚合面用，rmcp peer 实时拉取）。
@@ -1895,6 +1965,7 @@ mod t181_prompt_tests {
             last_connected: None,
             server_version: None,
             protocol_version: None,
+            server_info_name: None,
         };
         pool().write().await.insert(
             name.to_string(),
@@ -2076,7 +2147,7 @@ mod t181_e2e_pool_tests {
         let prompts = client.lock().await.list_prompts().await.expect("list");
         let status = ServerStatus {
             name: name.clone(), connected: true, starting: false, start_on_demand: false,
-            tool_count: 0, error: None, last_connected: None, server_version: None, protocol_version: None,
+            tool_count: 0, error: None, last_connected: None, server_version: None, protocol_version: None, server_info_name: None,
         };
         pool().write().await.insert(name.clone(), PoolEntry {
             client: Some(client), status, tools: vec![], prompts,

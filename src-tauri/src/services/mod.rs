@@ -31,6 +31,7 @@ pub mod oauth_provider;
 pub mod openapi_schema;
 pub mod graphql;
 pub mod skill_revision;
+pub mod route_server_service;
 pub mod skill_service;
 pub mod fts_service;
 pub mod mcpb_service;

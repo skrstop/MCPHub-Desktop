@@ -1384,6 +1384,7 @@ impl HubBridge {
         strip_2024: bool,
         sep_2322: bool,
         elicitation: Option<crate::mcp::elicitation::ElicitationRelay>,
+        route_header: Option<String>,
     ) -> Result<CallToolResponse, ErrorData> {
         let scope = scope.to_string();
         let tool_name = tool_name.to_string();
@@ -1855,6 +1856,55 @@ impl HubBridge {
             Ok(false) => {}
         }
 
+        // Route server dispatch (upstream #2014): the target is a virtual
+        // route — resolve the member named by the X-MCP-Route header, strip
+        // the route prefix, and call the member through the shared pool.
+        // The activity log records the ROUTE name (caller-facing parity with
+        // origin, which attributes the call to the route server).
+        if crate::services::server_service::get_by_name(&sn)
+            .await
+            .ok()
+            .flatten()
+            .map(|c| crate::services::route_server_service::is_route(&c))
+            .unwrap_or(false)
+        {
+            let caller_visible = crate::services::http_server::get_allowed_servers(bearer).await;
+            let (member_name, raw_tool) = match crate::services::route_server_service::resolve_call_for_tool(
+                &sn,
+                &orig_name,
+                route_header.as_deref(),
+                caller_visible.as_ref(),
+            )
+            .await
+            {
+                Ok(hit) => hit,
+                Err(msg) => {
+                    let _ = crate::services::log_service::write_activity(
+                        &sn, &orig_name, Some(0), "error", Some(args.clone()), None,
+                        Some(&msg), source_ip.as_deref(),
+                    )
+                    .await;
+                    return Err(Self::invalid_params(msg));
+                }
+            };
+            // Route-level tool config/policy already applied above against the
+            // route name (projected tool); the member's own hidden params are
+            // stripped by the member's normal dispatch path.
+            let start = std::time::Instant::now();
+            let result = crate::mcp::time::timeout_tool_call(pool::call_tool_with_meta(
+                &member_name,
+                &raw_tool,
+                args.clone(),
+                Some(upstream_meta),
+            ))
+            .await;
+            let dur = start.elapsed().as_millis() as i64;
+            Self::log_call_activity(&sn, &orig_name, dur, &args, result.as_ref(), source_ip.as_deref(), bearer).await;
+            let result = result.map_err(|e| Self::err(e.to_string()))?;
+            let result = Self::maybe_compress_result(result, &sn, &orig_name).await;
+            return Ok(to_call_response(result, strip_2024, sep_2322));
+        }
+
         // RAG builtin server: local dispatch, no pool entry.
         if sn == crate::rag::service::BUILTIN_SERVER_NAME {
             let Some(app) = crate::mcp::progress::get_app_handle() else {
@@ -2301,6 +2351,9 @@ impl ServerHandler for HubBridge {
         let bearer = Self::bearer_from_ctx(&context).await?;
         let scope = Self::scope_from_ctx(&context);
         let scope_clean = scope.trim_start_matches('/').trim().to_string();
+        // Route servers (upstream #2014): re-evaluate member states before the
+        // listing so projected tools and availability reflect live members.
+        crate::services::route_server_service::revalidate_all_routes().await;
         // #1399: unified tool access policy for the listing face.
         let policy = crate::services::tool_policy::get_tool_policy(
             if scope_clean.is_empty() { None } else { Some(scope_clean.as_str()) },
@@ -2413,6 +2466,15 @@ impl ServerHandler for HubBridge {
                 .extensions
                 .get::<http::request::Parts>()
                 .and_then(|p| crate::services::http_server::client_ip_of(&p.headers));
+            let route_header_bg = context
+                .extensions
+                .get::<http::request::Parts>()
+                .and_then(|p| {
+                    p.headers
+                        .get(crate::services::route_server_service::ROUTE_HEADER_NAME)
+                        .and_then(|v| v.to_str().ok())
+                        .map(|s| s.to_string())
+                });
             let strip_2024_bg = strip_2024;
             let sep_2322_bg = Self::is_2026_session(&context);
             tokio::spawn(async move {
@@ -2420,7 +2482,7 @@ impl ServerHandler for HubBridge {
                 // the task stuck in `working` forever (with no TTL the sweeper
                 // would never reap it and the client would poll indefinitely).
                 let outcome = std::panic::AssertUnwindSafe(
-                    this.execute_tool_call(&scope, &tool_name, args, bearer_ref.as_ref(), upstream_meta, session_id_bg, source_ip_bg, strip_2024_bg, sep_2322_bg, None),
+                    this.execute_tool_call(&scope, &tool_name, args, bearer_ref.as_ref(), upstream_meta, session_id_bg, source_ip_bg, strip_2024_bg, sep_2322_bg, None, route_header_bg),
                 )
                 .catch_unwind()
                 .await
@@ -2498,6 +2560,15 @@ impl ServerHandler for HubBridge {
             strip_2024,
             Self::is_2026_session(&context),
             Self::downstream_elicitation_relay(&context),
+            context
+                .extensions
+                .get::<http::request::Parts>()
+                .and_then(|p| {
+                    p.headers
+                        .get(crate::services::route_server_service::ROUTE_HEADER_NAME)
+                        .and_then(|v| v.to_str().ok())
+                        .map(|s| s.to_string())
+                }),
         )
         .await
     }
@@ -3800,7 +3871,7 @@ mod t181_bridge_prompt_tests {
         assert_eq!(prompts.len(), 2, "fixture server has 2 prompts");
         let status = crate::models::server::ServerStatus {
             name: srv.clone(), connected: true, starting: false, start_on_demand: false,
-            tool_count: 0, error: None, last_connected: None, server_version: None, protocol_version: None,
+            tool_count: 0, error: None, last_connected: None, server_version: None, protocol_version: None, server_info_name: None,
         };
         crate::mcp::pool::pool().write().await.insert(
             srv.clone(),

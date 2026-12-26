@@ -15,6 +15,11 @@ pub enum ServerType {
     /// operations exposed as MCP tools. No process — the pool serves the
     /// tools from the configured schema + operation documents.
     Graphql,
+    /// Route server type (upstream #1961/#2014): a virtual server that
+    /// projects one primary member's tools and dispatches calls to members
+    /// selected by the X-MCP-Route header. No process — the pool entry is a
+    /// synthetic snapshot maintained by route_server_service.
+    Route,
     /// A virtual app-level server (no process / no DB row). Currently the RAG
     /// server, which exposes rag_search/rag_get/rag_tag_search. Builtin
     /// servers are injected into `list_servers` when their feature is enabled
@@ -155,6 +160,56 @@ pub struct GraphqlOperationConfig {
     pub description: Option<String>,
 }
 
+/// Route server configuration (upstream #1961/#2014, `ServerConfig.route`):
+/// select among identical MCP servers via the X-MCP-Route header.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteConfig {
+    /// Real server name whose tools/list and identity serve as the reference.
+    pub primary: String,
+    /// Strict identity check against primary (defaults to true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub require_identical: Option<bool>,
+    /// Default route synonym used when the X-MCP-Route header is omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_route: Option<String>,
+    /// Map of X-MCP-Route synonym -> real server name.
+    #[serde(default)]
+    pub members: HashMap<String, String>,
+}
+
+/// One member's live validation state inside a route (upstream RouteMemberStatus).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteMemberStatus {
+    pub synonym: String,
+    pub server_name: String,
+    pub is_primary: bool,
+    /// ok | error | unavailable
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub checked_at: String,
+}
+
+/// Live member validation state for a route server (upstream RouteValidationStatus).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteValidationStatus {
+    /// ok | error
+    pub status: String,
+    pub primary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_synonym: Option<String>,
+    pub require_identical: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_route: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub checked_at: String,
+    pub members: Vec<RouteMemberStatus>,
+}
+
 /// Proxychains4 proxy configuration for STDIO servers (upstream field kept for
 /// config round-tripping; the desktop runtime does not yet spawn proxychains).
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -184,6 +239,13 @@ pub struct ServerOauthConfig {
     /// for this upstream. Gated in `services::oauth_upstream`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_insecure_token_endpoint: Option<bool>,
+    /// Origin #1974: explicit per-server OAuth toggle. Default (omitted or
+    /// true) allows automatic 401-driven OAuth discovery; `false` disables
+    /// OAuth entirely for this server — no discovery, no Authorization header
+    /// from the oauth block (static tokens included), only configured
+    /// headers (e.g. x-api-key) are sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
     /// Origin #1390: explicit upstream authorization-server metadata (issuer +
     /// endpoints). Stored for config round-trip parity with origin deployments;
     /// the desktop flow uses the hand-filled `authorization_endpoint` /
@@ -263,6 +325,10 @@ pub struct ServerConfig {
     /// operations are exposed; mutations and subscriptions are rejected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graphql: Option<GraphqlConfig>,
+    /// Route-context configuration (upstream #1961/#2014): member selection
+    /// via the X-MCP-Route header. Only meaningful when server_type == Route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<RouteConfig>,
     /// When true, each downstream HTTP MCP session (`mcp-session-id`) gets its
     /// own dedicated upstream client/connection/process instead of sharing the
     /// pool's single client. Intended for stateful servers (e.g. Playwright).
@@ -504,6 +570,10 @@ pub struct ServerStatus {
     /// (origin #1379). Populated for rmcp stdio/streamable-http transports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocol_version: Option<String>,
+    /// Upstream serverInfo.name reported during MCP initialization
+    /// (upstream #2014 `serverInfoName`); used by route identity comparison.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_info_name: Option<String>,
 }
 
 /// A single MCP tool exposed by a server
@@ -616,6 +686,10 @@ pub struct ServerInfo {
     /// 填充；运行时内部始终使用未脱敏配置。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden_values: Option<crate::models::server::ServerValueKeys>,
+    /// Live member validation state for type='route' servers
+    /// (upstream #2014 `routeStatus`). Computed at read/serialization time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_status: Option<crate::models::server::RouteValidationStatus>,
 }
 
 /// A page of server-search results: the items on the current page + the total

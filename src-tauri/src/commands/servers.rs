@@ -20,6 +20,16 @@ fn mask_egress(mut info: ServerInfo) -> ServerInfo {
     info
 }
 
+/// Attach the live route validation status to a route server's info
+/// (upstream #2014 `routeStatus` in getServersInfo). Non-route configs pass
+/// through unchanged.
+async fn with_route_status(mut info: ServerInfo) -> ServerInfo {
+    if crate::services::route_server_service::is_route(&info.config) {
+        info.route_status = crate::services::route_server_service::refresh_route_entry(&info.config.name).await;
+    }
+    info
+}
+
 #[tauri::command]
 pub async fn list_servers(session: tauri::State<'_, SessionState>) -> Result<Vec<ServerInfo>, String> {
     // Admin-gated: ServerInfo carries the full ServerConfig (env/headers/
@@ -51,6 +61,7 @@ pub async fn list_servers(session: tauri::State<'_, SessionState>) -> Result<Vec
                 last_connected: None,
                 server_version: None,
                 protocol_version: None,
+                server_info_name: None,
             },
             vec![],
         ));
@@ -63,7 +74,7 @@ pub async fn list_servers(session: tauri::State<'_, SessionState>) -> Result<Vec
             }
         };
         let recovery_info = crate::mcp::recovery::get(&status.name).await;
-        result.push(mask_egress(ServerInfo { config: cfg, status, tools, prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None }));
+        result.push(with_route_status(mask_egress(ServerInfo { config: cfg, status, tools, prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None, route_status: None })).await);
     }
     // Append the "mcphub-desktop" builtin server (virtual, no DB row), which
     // bundles the RAG tools + builtin prompts + builtin resources as one
@@ -243,6 +254,7 @@ pub async fn search_servers(
                 last_connected: None,
                 server_version: None,
                 protocol_version: None,
+                server_info_name: None,
             },
             vec![],
         ));
@@ -254,7 +266,7 @@ pub async fn search_servers(
             }
         };
         let recovery_info = crate::mcp::recovery::get(&status.name).await;
-        infos.push(mask_egress(ServerInfo { config: cfg, status, tools, prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None }));
+        infos.push(with_route_status(mask_egress(ServerInfo { config: cfg, status, tools, prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None, route_status: None })).await);
     }
 
     // Builtin virtual server (RAG): include when the tab asks for it and the
@@ -348,6 +360,7 @@ pub async fn get_server(session: tauri::State<'_, SessionState>, name: String) -
                 last_connected: None,
                 server_version: None,
                 protocol_version: None,
+                server_info_name: None,
             },
             vec![],
         ));
@@ -360,7 +373,7 @@ pub async fn get_server(session: tauri::State<'_, SessionState>, name: String) -
             }
         };
         let recovery_info = crate::mcp::recovery::get(&status.name).await;
-        Ok(Some(mask_egress(ServerInfo { config: cfg, status, tools, prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None })))
+        Ok(Some(with_route_status(mask_egress(ServerInfo { config: cfg, status, tools, prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None, route_status: None })).await))
     } else {
         Ok(None)
     }
@@ -445,6 +458,19 @@ pub async fn reload_server(
         .map_err(|e| e.to_string())?
         .ok_or("Not authenticated")?;
     server_service::reload_server_service(&name, &principal).await
+}
+
+/// Route server manual re-check (upstream #2014 `POST /servers/:name/route-check`
+/// desktop port): refresh member states and return the validation status.
+#[tauri::command]
+pub async fn recheck_route_server(
+    session: State<'_, SessionState>,
+    name: String,
+) -> Result<crate::models::server::RouteValidationStatus, String> {
+    crate::commands::config::require_access(&session, "servers.manage").await?;
+    crate::services::route_server_service::recheck_route_server(&name)
+        .await
+        .ok_or_else(|| format!("Server '{name}' is not a route server"))
 }
 
 /// Resolve the npx package spec(s) from a server's args (origin #1182):

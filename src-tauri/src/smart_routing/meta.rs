@@ -1443,6 +1443,7 @@ mod tests {
             last_connected: None,
             server_version: None,
             protocol_version: None,
+            server_info_name: None,
         };
         // connected（无论有无历史 error）→ 广告
         assert!(should_advertise_server(&st(true, false, None)));
