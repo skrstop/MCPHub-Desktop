@@ -604,15 +604,30 @@
 3. 清空环境后导入该模板 → 服务器/组重建，组 instructions 生效（组路由 initialize 带 instructions）、$smart/<group> pinned tools 生效。
 4. 手改模板 instructions 为对象 → 导入 → 该组 failed，其余不受影响。
 
+## 22. B23 批次人工冒烟（2026-12-26：T23.1/T23.3）🔴
+
+### 22.1 T23.1 catalog（MartLLM 终版 + Depot）🔴
+1. Market 页搜索 MartLLM / Depot → 卡片可见，hosted 安装默认值正确。
+
+### 22.2 T23.3 route 服务器类型 🔴
+1. 服务器表单类型选择器出现「Route」；选中后连接区显示 Route Members 编辑器（synonym + 目标服务器下拉 + 添加/删除成员）。
+2. 配置两个成员（如 eu/us，同一上游镜像）+ primary=eu + defaultRoute=eu → 保存成功；留空 members 或 primary 不在成员中 → 表单校验拦截（对应文案）。
+3. 服务器卡片出现「Route Members」页签（ok 计数 n/n）；展开显示成员状态列表（Primary 徽标、→ 目标名、状态徽标、原因）。
+4. `/mcp/{route}` tools/list → 工具名带 `route-` 前缀（主成员工具投影）；不带 X-MCP-Route 头调用 → 使用 defaultRoute；带 `X-MCP-Route: us` 调用 → 路由到 us 成员（活动日志记 route 名）。
+5. 缺头且无 defaultRoute → 调用返回「Missing required X-MCP-Route header」+ 允许值列表；未知 synonym → 「Unknown X-MCP-Route」。
+6. 停掉主成员 → route 状态转 error（卡片红色徽标 + 原因），tools/list 不再投影该 route 工具；Re-check 按钮点击后状态刷新。
+7. 改名一个成员服务器 → route 的 members/primary 自动跟随（卡片状态仍 ok）。
+8. ToolCard 测试运行（route 服务器工具）→ 出现成员选择器，仅 ok 成员可选；结果区显示所用 route key。
+
 ## 附：快速回归命令（冒烟前先跑一遍确认基线）
 
 ```bash
 # Rust
-cd mcphub-desktop/src-tauri && ORT_SKIP_DOWNLOAD=1 cargo test --lib   # 912 passed / 0 failed
+cd mcphub-desktop/src-tauri && cargo test --lib   # 928 passed / 0 failed（注意：ORT_SKIP_DOWNLOAD=1 会使 ort-sys 链接失败）
 # 前端
-cd mcphub-desktop/frontend && npx tsc --noEmit && npx vitest run      # 151 files / 2878 tests
+cd mcphub-desktop/frontend && npx tsc --noEmit && npx vitest run      # 152 files / 2894 tests
 # i18n（10 语，B20/B21 零键变更，基线不变）
-cd mcphub-desktop && for l in en zh es fr tr vi ru pt-BR uk ar; do node scripts/i18n-check.mjs $l | tail -1; done   # 2831 keys PASS
+cd mcphub-desktop && for l in en zh es fr tr vi ru pt-BR uk ar; do node scripts/i18n-check.mjs $l | tail -1; done   # 2919 keys PASS
 # catalog 键数（T20.9 后为目录真源；PR #6 合并后 422）
-ls mcphub-desktop/src-tauri/runtimes/servers/*.json | wc -l          # 422
+ls mcphub-desktop/src-tauri/runtimes/servers/*.json | wc -l          # 423
 ```

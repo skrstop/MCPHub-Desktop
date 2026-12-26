@@ -289,6 +289,18 @@
 - **验证**：两文件 JSON 校验通过；cargo test --lib market **25 passed**。
 - **回归**：Market 页搜索 MartLLM/Depot → 卡片可见、hosted 安装默认值正确。
 
+### T23.3 ✅ route 服务器类型 + 授权修复（#2014+#2028，大卡）——2026-12-26 完成
+- **实现**（用户裁定全量移植）：
+  - **模型**：ServerType::Route + RouteConfig（primary/requireIdentical/defaultRoute/members）+ RouteMemberStatus/RouteValidationStatus；ServerStatus.server_info_name、ServerInfo.route_status。
+  - **持久化**：v69 migration（servers.route JSON 列）；SELECT/INSERT/UPDATE/map_row 全链路；normalize_route_cfg（trim/丢空成员/可打印 ASCII 键校验/primary∈members/defaultRoute∈members/禁自引用/禁嵌套 route/清连接字段，上游 serverConfigPersistence.normalizeRoute + validateRouteServerReferences 端口）；rename_route_references 改名级联（update 提交后刷新引用方池快照）。
+  - **运行时**：新 `services/route_server_service.rs`——evaluate_route（成员就绪判定：connected 或有缓存工具；requireIdentical 时版本 + 归一化工具列表逐项比对 description/inputSchema/outputSchema/annotations，canonicalizeJson 键序归一）；project_primary_tools（`{route}{sep}{raw}` 投影）；resolve_route_call_target（X-MCP-Route 头解析 → defaultRoute 兜底 → 成员可见性过滤 → 就绪复检；调用方文案不泄露不可见 primary 名）；connect_server Route 分支 + pool::upsert_route_entry 合成快照（client: None）；bridge tools/list 前 revalidate_all_routes；execute_tool_call route 分发（头提取 → 成员解析 → 剥前缀 → 成员池调用；活动日志记 route 名）；#2028 修复折入（recheck 刷新成员缓存 + 失败选择语义）。
+  - **端点**：REST `POST /servers/{server}/route-check`（admin 门禁 + scope gate）+ Tauri `recheck_route_server` 命令。
+  - **UI**：RouteConnectionFields（成员 synonym→server 编辑、primary/defaultRoute 选择、requireIdentical 开关）；ServerForm route 初始化/类型标签/runtime 门控；ConnectionSection 接线；ServerCard Route Members 面板（状态徽标/成员列表/re-check 按钮）+ 协议版本门控；ToolCard 测试运行成员选择器；serverFormPayload/serverFormUi（tabs/校验 7 分支）；routeMembers 工具。
+  - **i18n**：40 键 × 10 语（server.typeRoute/typeRouteHint + 6 validation + route.* 17 + tool.routeMember/noRouteMember），i18n-check 10 语 PASS（2919 键）。
+- **测试**：Rust 15 单测（canonicalize/投影/比对/版本不匹配/requireIdentical=false/primary 缺失 fail-closed/禁用成员/休眠唤醒就绪/头解析/defaultRoute/未知与不可见成员/失败路由隐藏 primary）；前端 12 测试（routeMembers 9 + 表单校验 7 组）。
+- **验证**：cargo test --lib **928 passed / 0 failed** / 33 ignored；tsc 0 error；vitest **152 files / 2894 tests** 全绿。
+- **桌面偏差（如实记录）**：①上游 per-owner `server.discover` 可见性过滤以桌面 data_scope 体系等价实现（bearer allowed_servers 集合传入 resolve；owner 维度由桌面归属模型承担）；②serverInfoName 比对折入 server_version 单字段（桌面 ServerStatus 仅一个版本槽）；③recheck 的成员工具缓存刷新走池缓存读（桌面无独立 list-changed 缓存写路径，语义由 revalidate 全量重评覆盖）。
+
 ### T23.2 Dashboard 透出上游能力徽标（#2019，中卡）
 - **目标**：
   - **Rust**：ServerInfo 序列化形态追加 `capabilitySummary`（连接初始化时从 rmcp `getServerCapabilities()` 的 extensions 摘要：skills（`io.modelcontextprotocol/skills` 扩展存在）/ apps（MCP App capability）/ events（`io.modelcontextprotocol/events` 扩展声明——桌面无 events 消费面，仅透出声明布尔，不做目录拉取））；断连/重置时清空。
