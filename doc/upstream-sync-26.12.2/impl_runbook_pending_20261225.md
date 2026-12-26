@@ -411,6 +411,7 @@
 - **前置**：无。**落点**：`src-tauri/src/services/oauth_provider.rs`（+ migration 如需列）。
 - **验收**：cargo 单测（code 重放 → family 撤销 + 正常兑换不受影响；宽限期内旧 token 放行/超窗撤销）；全量 cargo test --lib。
 - **回归**：cargo test --lib + OAuth 冒烟（正常授权/刷新流程不受影响；重放授权码 → 该 client token 全失效）。
+- **完成（2026-12-27）**：v70 migration（oauth_codes/oauth_tokens +consumed_at 列）；consume_code 重写（消费标记保留至过期，重放命中 → 撤销该 client 全部 token + warn + 返回 None，首次兑换语义不变）；refresh 轮换写 consumed_at；重放双探针（预检 + tx 内）加 30s 宽限期（REFRESH_REUSE_GRACE_SECS，窗口内 invalid_grant 不撤销，超窗维持 family 撤销）；新增 3 测试（code_replay_revokes_family / refresh_replay_grace_window / 既有 lifecycle 适配宽限语义），oauth_provider 11 测试全绿。
 
 ### T24.2 route 服务器支持模板/JSON 导入（#2036，Rust 中卡）
 - **目标**：
@@ -419,6 +420,7 @@
 - **前置**：T23.3。**落点**：`src-tauri/src/services/config_template.rs`、`src-tauri/src/services/settings_import.rs`。
 - **验收**：cargo 单测（混合导入排序、route 定义判定、模板导出含 route、导入后 route 可用）；全量 cargo test --lib。
 - **回归**：cargo test --lib + 冒烟（导出含 route 的配置 → 清库导入 → route 与成员全部就位且 route 状态 ok）。
+- **完成（2026-12-27）**：settings_import 导入排序 routesLast（isRouteDefinition：type=route 或 stdio 缺省带 route 块；parse_server_type +route 分支）；config_template import_template 同排序（route 定义最后建，成员先就位使 normalize_route_cfg 引用校验通过）；导出侧 route 成员服务器强制随模板导出（route.members 值 + primary，可越组过滤）；route 配置无秘密 sanitize 原样透出。新增 3 测试（template_import_orders_routes_last / route_config_passes_through_sanitize / import_orders_route_definitions_last）。
 
 ### T24.3 route 运行时补全：索引随动 + 成员可见性（#2030，Rust 中卡）
 - **目标**：
@@ -427,15 +429,20 @@
 - **前置**：T23.3。**落点**：`src-tauri/src/services/route_server_service.rs`、`src-tauri/src/smart_routing/index.rs`（如需增量接口）。
 - **验收**：cargo 单测（工具集变化触发索引同步、节流、owner 不可见成员被过滤）；全量 cargo test --lib。
 - **回归**：cargo test --lib + 冒烟（成员上下线 → $smart 搜索结果随动；非 admin owner 的 route 不解析其不可见成员）。
+- **完成（2026-12-27）**：member_snapshots 叠加 owner 可见性（owner None/admin → 全见；非 admin → data_scope::server_visible 过滤，不可见成员不进快照即评估/选路均不可达）；refresh_route_entry 重评后索引随动（sync_route_index_throttled：60s 节流对齐 ROUTE_INDEX_RETRY_MS，on_server_updated 内部 skip-check 使未变化工具集 no-op）。新增 2 测试（owner_visibility_gates_member_snapshots / route_index_sync_throttles_within_window），route_server_service 17 测试全绿。
 
 ### T24.4 UI：连接字段优先 + 可选元数据折叠（#2034，UI 中卡）
 - **目标**：`frontend/src/components/server-form/ConnectionSection.tsx` 重排——连接配置（URL/command/route）置顶，可选元数据（description/tags/repositoryUrl/documentationUrl）折叠为「可选元数据（n）」 disclosure（serverFormUi +countServerMetadataFields/hasServerMetadata）；FormPrimitives 微调。
 - **前置**：无。**落点**：`frontend/src/components/server-form/ConnectionSection.tsx`、`frontend/src/utils/serverFormUi.ts`。
 - **验收**：vitest（折叠计数、展开/收起、既有表单测试不回归）；tsc。
 - **回归**：vitest 全量 + 表单冒烟（新建/编辑服务器各 tab 正常）。
+- **完成（2026-12-27）**：serverFormUi +countServerMetadataFields/hasServerMetadata（description/tags/repositoryUrl/documentationUrl 四字段计数，空白忽略）；ConnectionSection 重排——name 置顶，元数据折叠为「可选元数据（n）」disclosure（编辑已有元数据默认展开，新建收起，aria-expanded）；+i18n 键 server.optionalMetadata ×10 语。新增 4 断言组（serverFormUi.test.ts 31 测试全绿）；ServerForm.test.tsx 未保存确认用例适配（先展开 disclosure 再改 description）。
 
 ### T24.5 UI：Market 能力徽标 + 筛选（#2035，UI 中卡）
 - **目标**：新 `frontend/src/components/CapabilityBadges.tsx`（apps/skills/events 徽标，label/图标双形态）；MarketServerCard/MarketServerDetail 接入；HostedMarket capability 筛选（registry.capability）；types +MarketServerCapability；2 i18n 键（server.mcpAppLabel、registry.capability）× 10 语。
 - **前置**：无。**落点**：`frontend/src/components/CapabilityBadges.tsx`（新）、`MarketServerCard.tsx`、`MarketServerDetail.tsx`、`HostedMarket.tsx`、`types/index.ts`、`locales/*.json`。
 - **验收**：vitest（徽标渲染、筛选）；i18n-check 10 语 PASS。
 - **回归**：vitest 全量 + Market 冒烟（带能力标记的条目显示徽标、筛选生效）。
+
+- **完成（2026-12-27）**：types +MarketServerCapability + MarketServer.capabilities；新 CapabilityBadges.tsx（apps/skills/events，icon/label 双形态，未知能力值忽略不崩）；MarketServerCard（icon 徽标）/MarketServerDetail（label 徽标）接入；HostedMarket capability 筛选（Select + URL 参数 + CatalogServer.capabilities 透传 + featured 条件同步）；后端 registry catalog_query_params/get_hosted_market_catalog +capability 参数透传（测试调用点适配 6 参）；2 i18n 键（server.mcpAppLabel、registry.capability）×10 语。新增 CapabilityBadges.test.tsx 4 测试。
+- **B24 全量验证（2026-12-27）**：cargo test --lib 976 passed / 0 failed（31 ignored）；tsc 0 error；vitest 156 files / 2950 tests 全绿；i18n 2930 键 ×10 语 PASS。测试报告见 TEST_REPORT_B24_20261227.md。

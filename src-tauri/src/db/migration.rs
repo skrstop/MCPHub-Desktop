@@ -9,7 +9,7 @@ use anyhow::{anyhow, Result};
 use sqlx::{Row, SqlitePool};
 
 /// Current target schema version — bump this when adding new migrations.
-pub const TARGET_VERSION: i64 = 69;
+pub const TARGET_VERSION: i64 = 70;
 
 /// Check whether any migration is pending (schema version below target).
 /// Used by the pre-migration backup step in `db::initialize`.
@@ -387,6 +387,7 @@ async fn apply_migration(pool: &SqlitePool, version: i64) -> Result<()> {
         67 => migrate_v67(pool).await,
         68 => migrate_v68(pool).await,
         69 => migrate_v69(pool).await,
+        70 => migrate_v70(pool).await,
         _ => Err(anyhow!("Unknown migration version: {}", version)),
     }
 }
@@ -2590,6 +2591,16 @@ async fn migrate_v68(pool: &SqlitePool) -> Result<()> {
 async fn migrate_v69(pool: &SqlitePool) -> Result<()> {
     add_column_if_missing(pool, "servers", "route", "TEXT").await?;
     log::info!("[db] migration v69: added servers.route column");
+    Ok(())
+}
+
+/// v69 → v70: OAuth 授权码重放撤销（上游 #2037）——oauth_codes.consumed_at
+/// 标记列（消费过的 code 保留至过期供重放检测）+ oauth_tokens.consumed_at
+/// （refresh 轮换时刻，供 30s 复用宽限期判定）。
+async fn migrate_v70(pool: &SqlitePool) -> Result<()> {
+    add_column_if_missing(pool, "oauth_codes", "consumed_at", "INTEGER").await?;
+    add_column_if_missing(pool, "oauth_tokens", "consumed_at", "INTEGER").await?;
+    log::info!("[db] migration v70: added oauth_codes.consumed_at + oauth_tokens.consumed_at");
     Ok(())
 }
 

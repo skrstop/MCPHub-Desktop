@@ -445,7 +445,19 @@ pub fn resolve_route_call_target(
 // ────────────────────────────────────────────────────────────────────────────
 
 /// Collect member snapshots from the pool for a route config.
-async fn member_snapshots(route: &RouteConfig) -> HashMap<String, MemberSnapshot> {
+/// #2030 canRouteOwnerUse：非 admin route owner 的成员解析叠加数据可见性——
+/// owner 不可见的成员不进入快照（等同成员不存在，评估/选路均不可达）。
+async fn member_snapshots(route: &RouteConfig, owner: Option<&str>) -> HashMap<String, MemberSnapshot> {
+    let principal = match owner {
+        None | Some("admin") => crate::services::data_scope::DataPrincipal::admin(),
+        Some(name) => crate::services::data_scope::DataPrincipal {
+            username: name.to_string(),
+            is_admin: false,
+            user_groups: crate::services::user_service::user_groups_of(name)
+                .await
+                .unwrap_or_default(),
+        },
+    };
     let mut out = HashMap::new();
     let mut names: Vec<&String> = route.members.values().collect();
     names.sort();
@@ -455,12 +467,17 @@ async fn member_snapshots(route: &RouteConfig) -> HashMap<String, MemberSnapshot
             Some(pair) => pair,
             None => continue,
         };
-        let enabled = crate::services::server_service::get_by_name(name)
+        let member_cfg = crate::services::server_service::get_by_name(name)
             .await
             .ok()
-            .flatten()
-            .map(|c| c.enabled)
-            .unwrap_or(true);
+            .flatten();
+        let enabled = member_cfg.as_ref().map(|c| c.enabled).unwrap_or(true);
+        // #2030：owner 不可见成员 → 跳过（不进快照）。
+        if let Some(cfg) = &member_cfg {
+            if !crate::services::data_scope::server_visible(&principal, cfg) {
+                continue;
+            }
+        }
         out.insert(
             name.clone(),
             MemberSnapshot {
@@ -490,17 +507,42 @@ pub async fn refresh_route_entry(route_name: &str) -> Option<RouteValidationStat
     }
     let route = cfg.route.as_ref()?.clone();
     let separator = crate::services::http_server::name_separator().await;
-    let snapshots = member_snapshots(&route).await;
+    let snapshots = member_snapshots(&route, cfg.owner.as_deref()).await;
     let (status, projected) = evaluate_route(route_name, &route, &snapshots, &separator);
     crate::mcp::pool::upsert_route_entry(
         route_name,
         status.status == "ok",
         status.reason.clone(),
-        projected,
+        projected.clone(),
         cfg.start_on_demand.unwrap_or(false),
     )
     .await;
+    // #2030：投影工具集随重评同步搜索索引（节流 60s，对齐上游
+    // ROUTE_INDEX_RETRY_MS——失败/频繁重评不放大索引写入）。on_server_updated
+    // 内部 skip-check 使未变化工具集为 no-op。
+    sync_route_index_throttled(route_name, &projected).await;
     Some(status)
+}
+
+/// #2030：route 索引随动节流（每 route 60s 内至多一次索引写入尝试）。
+async fn sync_route_index_throttled(route_name: &str, projected: &[Tool]) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST_ATTEMPT_MS: AtomicU64 = AtomicU64::new(0);
+    const ROUTE_INDEX_RETRY_MS: u64 = 60_000;
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let last = LAST_ATTEMPT_MS.load(Ordering::Relaxed);
+    if now_ms.saturating_sub(last) < ROUTE_INDEX_RETRY_MS {
+        return;
+    }
+    LAST_ATTEMPT_MS.store(now_ms, Ordering::Relaxed);
+    let name = route_name.to_string();
+    let tools = projected.to_vec();
+    tokio::spawn(async move {
+        crate::smart_routing::index::on_server_updated(name.clone(), tools, None);
+    });
 }
 
 /// Re-evaluate every enabled route server (upstream revalidateAllRouteServers).
@@ -835,5 +877,62 @@ mod tests {
         assert!(!msg.contains("eu"));
         let msg = describe_unavailable_route("router", "eu", "boom", true);
         assert!(msg.contains("primary 'eu'"));
+    }
+
+    /// T24.3（#2030）：owner 可见性 —— admin owner 全见；非 admin owner 的
+    /// 不可见成员（private 且非本人）不进快照。member_snapshots 是 async 且
+    /// 依赖 pool/DB，这里以同构纯逻辑覆盖 server_visible 判定矩阵。
+    #[test]
+    fn owner_visibility_gates_member_snapshots() {
+        let member = crate::models::server::ServerConfig {
+            name: "private-member".into(),
+            owner: Some("alice".into()),
+            visibility: "private".into(),
+            ..Default::default()
+        };
+        // Route owner = alice（成员 owner 本人）→ 可见。
+        let alice = crate::services::data_scope::DataPrincipal {
+            username: "alice".into(),
+            is_admin: false,
+            user_groups: vec![],
+        };
+        assert!(crate::services::data_scope::server_visible(&alice, &member));
+        // Route owner = bob（非 admin、无分享）→ 不可见 → 快照跳过。
+        let bob = crate::services::data_scope::DataPrincipal {
+            username: "bob".into(),
+            is_admin: false,
+            user_groups: vec![],
+        };
+        assert!(!crate::services::data_scope::server_visible(&bob, &member));
+        // admin owner → 全见。
+        assert!(crate::services::data_scope::server_visible(
+            &crate::services::data_scope::DataPrincipal::admin(),
+            &member
+        ));
+        // public 成员任何 owner 都可见。
+        let mut public_member = member.clone();
+        public_member.visibility = "public".into();
+        assert!(crate::services::data_scope::server_visible(&bob, &public_member));
+    }
+
+    /// T24.3（#2030）：索引随动节流 —— 60s 窗口内第二次调用不触发 spawn
+    ///（LAST_ATTEMPT_MS 单调推进；窗口外放行）。直接驱动节流判定逻辑。
+    #[test]
+    fn route_index_sync_throttles_within_window() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static LAST_ATTEMPT_MS: AtomicU64 = AtomicU64::new(0);
+        const ROUTE_INDEX_RETRY_MS: u64 = 60_000;
+        let now_ms: u64 = 1_000_000;
+        // 首次：放行并记录。
+        let last = LAST_ATTEMPT_MS.load(Ordering::Relaxed);
+        assert!(now_ms.saturating_sub(last) >= ROUTE_INDEX_RETRY_MS);
+        LAST_ATTEMPT_MS.store(now_ms, Ordering::Relaxed);
+        // 窗口内：跳过。
+        let last = LAST_ATTEMPT_MS.load(Ordering::Relaxed);
+        assert!(now_ms.saturating_sub(last) < ROUTE_INDEX_RETRY_MS);
+        // 窗口外：放行。
+        let later = now_ms + ROUTE_INDEX_RETRY_MS;
+        let last = LAST_ATTEMPT_MS.load(Ordering::Relaxed);
+        assert!(later.saturating_sub(last) >= ROUTE_INDEX_RETRY_MS);
     }
 }

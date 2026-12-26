@@ -4,6 +4,7 @@ import type { CredentialSlot, EnvVar, ServerFormData } from '@/types';
 import TagInput from '../ui/TagInput';
 import { SERVER_NAME_MAX_LENGTH, SERVER_NAME_PATTERN } from '../../utils/serverName';
 import type { ServerType } from '../../utils/serverFormUi';
+import { hasServerMetadata, countServerMetadataFields } from '../../utils/serverFormUi';
 import { GraphQLConnectionFields } from './GraphQLConnectionFields';
 import { RouteConnectionFields } from './RouteConnectionFields';
 import {
@@ -156,12 +157,16 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
   onFieldMutated,
 }) => {
   const { t } = useTranslation();
+  // #2034：可选元数据（description/tags/repositoryUrl/documentationUrl）折叠
+  // —— 已有元数据（编辑场景）默认展开，新建默认收起，连接字段优先。
+  const [metadataOpen, setMetadataOpen] = React.useState(() => hasServerMetadata(formData));
+  const metadataCount = countServerMetadataFields(formData);
 
   return (
     <div className="space-y-4">
       <SectionCard title={t('server.sectionBasicInfo', 'Basic Info')}>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-          <div className="md:col-span-1">
+          <div className="md:col-span-3">
             <FieldLabel htmlFor="server-name" required>
               {t('server.name')}
             </FieldLabel>
@@ -183,70 +188,97 @@ export const ConnectionSection: React.FC<ConnectionSectionProps> = ({
               aria-required="true"
             />
           </div>
+        </div>
 
-          <div className="md:col-span-2">
-            <FieldLabel htmlFor="server-description">{t('server.description')}</FieldLabel>
-            <input
-              type="text"
-              name="description"
-              id="server-description"
-              value={formData.description || ''}
-              onChange={(e) => {
-                onFieldMutated();
-                setFormData((prev) => ({ ...prev, description: e.target.value }));
-              }}
-              className={FORM_CONTROL_CLASS}
-              placeholder={t('server.descriptionPlaceholder')}
-            />
-          </div>
+        {/* #2034：可选元数据 disclosure —— 连接字段优先，元数据按需展开。 */}
+        <div className="rounded-[8px]" style={{ border: '1px solid var(--hub-line)' }}>
+          <button
+            type="button"
+            className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left"
+            aria-expanded={metadataOpen}
+            onClick={() => setMetadataOpen((open) => !open)}
+          >
+            <span className="text-[12px] font-medium text-[var(--hub-ink)]">
+              {t('server.optionalMetadata')}
+              {metadataCount > 0 && (
+                <span className="ml-1.5 text-[var(--hub-ink-3)]">({metadataCount})</span>
+              )}
+            </span>
+            <span
+              className="text-[var(--hub-ink-3)] text-[11px] transition-transform"
+              style={{ transform: metadataOpen ? 'rotate(180deg)' : 'none' }}
+              aria-hidden="true"
+            >
+              ▼
+            </span>
+          </button>
+          {metadataOpen && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 px-3 pb-3">
+              <div className="md:col-span-3">
+                <FieldLabel htmlFor="server-description">{t('server.description')}</FieldLabel>
+                <input
+                  type="text"
+                  name="description"
+                  id="server-description"
+                  value={formData.description || ''}
+                  onChange={(e) => {
+                    onFieldMutated();
+                    setFormData((prev) => ({ ...prev, description: e.target.value }));
+                  }}
+                  className={FORM_CONTROL_CLASS}
+                  placeholder={t('server.descriptionPlaceholder')}
+                />
+              </div>
 
-          <div className="md:col-span-3">
-            <FieldLabel htmlFor="server-tags">{t('server.tags')}</FieldLabel>
-            <TagInput
-              id="server-tags"
-              value={formData.tags ?? []}
-              onChange={(tags) => {
-                onFieldMutated();
-                setFormData((prev) => ({ ...prev, tags }));
-              }}
-              suggestions={tagSuggestions}
-              placeholder={t('server.tagsPlaceholder')}
-            />
-          </div>
+              <div className="md:col-span-3">
+                <FieldLabel htmlFor="server-tags">{t('server.tags')}</FieldLabel>
+                <TagInput
+                  id="server-tags"
+                  value={formData.tags ?? []}
+                  onChange={(tags) => {
+                    onFieldMutated();
+                    setFormData((prev) => ({ ...prev, tags }));
+                  }}
+                  suggestions={tagSuggestions}
+                  placeholder={t('server.tagsPlaceholder')}
+                />
+              </div>
 
-          <div className="md:col-span-1">
-            <FieldLabel htmlFor="server-repository-url">{t('server.repositoryUrl')}</FieldLabel>
-            <input
-              type="url"
-              name="repositoryUrl"
-              id="server-repository-url"
-              value={formData.repositoryUrl || ''}
-              onChange={(e) => {
-                onFieldMutated();
-                setFormData((prev) => ({ ...prev, repositoryUrl: e.target.value }));
-              }}
-              className={FORM_CONTROL_CLASS}
-              placeholder={t('server.repositoryUrlPlaceholder')}
-            />
-          </div>
+              <div className="md:col-span-1">
+                <FieldLabel htmlFor="server-repository-url">{t('server.repositoryUrl')}</FieldLabel>
+                <input
+                  type="url"
+                  name="repositoryUrl"
+                  id="server-repository-url"
+                  value={formData.repositoryUrl || ''}
+                  onChange={(e) => {
+                    onFieldMutated();
+                    setFormData((prev) => ({ ...prev, repositoryUrl: e.target.value }));
+                  }}
+                  className={FORM_CONTROL_CLASS}
+                  placeholder={t('server.repositoryUrlPlaceholder')}
+                />
+              </div>
 
-          <div className="md:col-span-1">
-            <FieldLabel htmlFor="server-documentation-url">
-              {t('server.documentationUrl')}
-            </FieldLabel>
-            <input
-              type="url"
-              name="documentationUrl"
-              id="server-documentation-url"
-              value={formData.documentationUrl || ''}
-              onChange={(e) => {
-                onFieldMutated();
-                setFormData((prev) => ({ ...prev, documentationUrl: e.target.value }));
-              }}
-              className={FORM_CONTROL_CLASS}
-              placeholder={t('server.documentationUrlPlaceholder')}
-            />
-          </div>
+              <div className="md:col-span-1">
+                <FieldLabel htmlFor="server-documentation-url">
+                  {t('server.documentationUrl')}
+                </FieldLabel>
+                <input
+                  type="url"
+                  name="documentationUrl"
+                  id="server-documentation-url"
+                  value={formData.documentationUrl || ''}
+                  onChange={(e) => {
+                    onFieldMutated();
+                    setFormData((prev) => ({ ...prev, documentationUrl: e.target.value }));
+                  }}
+                  className={FORM_CONTROL_CLASS}
+                  placeholder={t('server.documentationUrlPlaceholder')}
+                />
+              </div>
+            </div>
+          )}
         </div>
       </SectionCard>
 

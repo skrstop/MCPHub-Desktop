@@ -59,7 +59,12 @@ export interface MarketServer {
   arguments: Record<string, MarketServerArgument>;
   tools: MarketServerTool[];
   is_official?: boolean;
+  /** #2035：能力声明（apps/skills/events）——Market 徽标 + 筛选。 */
+  capabilities?: MarketServerCapability[];
 }
+
+/** #2035：Market 条目能力类型（对齐上游 MarketServerCapability）。 */
+export type MarketServerCapability = 'apps' | 'skills' | 'events';
 
 export type ChangelogCategory = 'feature' | 'fix' | 'breaking' | 'security';
 

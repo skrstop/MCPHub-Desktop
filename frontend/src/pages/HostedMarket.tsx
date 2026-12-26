@@ -11,7 +11,7 @@ import { Select } from '@/components/ui/Select';
 import { useAuth } from '@/contexts/AuthContext';
 import { useServerContext } from '@/contexts/ServerContext';
 import { useToast } from '@/contexts/ToastContext';
-import type { MarketServer, ServerConfig } from '@/types';
+import type { MarketServer, MarketServerCapability, ServerConfig } from '@/types';
 import { apiGet, apiPost, type ApiResponse } from '@/utils/fetchInterceptor';
 import { MARKET_PAGE_SIZE_OPTIONS } from '@/utils/marketPagination';
 import { slugifyServerName } from '@/utils/serverName';
@@ -32,6 +32,7 @@ interface CatalogServer {
   tags: string[];
   github: { stars: number };
   toolCount?: number;
+  capabilities?: string[];
 }
 
 interface CatalogDetail extends CatalogServer {
@@ -503,6 +504,8 @@ function HostedMarketList({ filters, hidden }: { filters: URLSearchParams; hidde
   const q = filters.get('q') ?? '';
   const category = filters.get('category') ?? '';
   const transport = filters.get('transport') ?? '';
+  // #2035：能力筛选（apps/skills/events）。
+  const capability = filters.get('capability') ?? '';
   const page = Math.max(1, parseInt(filters.get('page') ?? '1', 10) || 1);
   const pageSize =
     MARKET_PAGE_SIZE_OPTIONS.find((size) => size === Number(filters.get('pageSize'))) ??
@@ -511,6 +514,7 @@ function HostedMarketList({ filters, hidden }: { filters: URLSearchParams; hidde
     q,
     category,
     transport,
+    capability,
     page: String(page),
     pageSize: String(pageSize),
   });
@@ -520,7 +524,7 @@ function HostedMarketList({ filters, hidden }: { filters: URLSearchParams; hidde
     !hidden,
   );
 
-  const showFeatured = !hidden && !q && !category && !transport && page === 1;
+  const showFeatured = !hidden && !q && !category && !transport && !capability && page === 1;
   const [featured, setFeatured] = useState<CatalogServer[]>([]);
 
   useEffect(() => {
@@ -572,6 +576,10 @@ function HostedMarketList({ filters, hidden }: { filters: URLSearchParams; hidde
       installations: {},
       arguments: {},
       tools: [],
+      capabilities: (server.capabilities ?? []).filter(
+        (c): c is MarketServerCapability =>
+          c === 'apps' || c === 'skills' || c === 'events',
+      ),
     };
     return (
       <MarketServerCard
@@ -615,7 +623,7 @@ function HostedMarketList({ filters, hidden }: { filters: URLSearchParams; hidde
         <button className="hub-btn" type="submit">
           {t('common.search')}
         </button>
-        {(q || category || transport) && (
+        {(q || category || transport || capability) && (
           <Link
             className="hub-btn ghost"
             to={pageSize === DEFAULT_PAGE_SIZE ? '/market?tab=hosted' : `/market?tab=hosted&pageSize=${pageSize}`}
@@ -628,7 +636,7 @@ function HostedMarketList({ filters, hidden }: { filters: URLSearchParams; hidde
         <div className="min-w-0 space-y-4">
           <MarketCategories
             categories={categories ?? []}
-            total={q || category || transport ? undefined : data?.total}
+            total={q || category || transport || capability ? undefined : data?.total}
             selected={category}
             onSelect={(slug) => update('category', slug)}
             loading={categoriesLoading}
@@ -644,6 +652,21 @@ function HostedMarketList({ filters, hidden }: { filters: URLSearchParams; hidde
                 { value: 'stdio', label: 'STDIO' },
                 { value: 'http', label: 'HTTP' },
                 { value: 'sse', label: 'SSE' },
+              ]}
+            />
+          </label>
+          {/* #2035：能力筛选（apps/skills/events）。 */}
+          <label className="flex items-center gap-2 whitespace-nowrap">
+            {t('registry.capability')}
+            <Select
+              value={capability}
+              onChange={(nextValue) => update('capability', nextValue)}
+              mutedWhenEmpty
+              options={[
+                { value: '', label: t('common.all') },
+                { value: 'apps', label: t('server.mcpAppLabel') },
+                { value: 'skills', label: t('server.skillsCapability') },
+                { value: 'events', label: t('server.eventsCapability') },
               ]}
             />
           </label>

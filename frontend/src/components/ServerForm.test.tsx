@@ -70,7 +70,10 @@ describe('ServerForm (#1547 segmented shell)', () => {
         modalTitle="Edit"
       />,
     );
-    // mutate a field (description lives on the connection tab)
+    // mutate a field (description lives in the collapsed metadata disclosure
+    // since T24.4 #2034 — expand it first)
+    const toggle = screen.getByRole('button', { name: /optionalMetadata|可选元数据/i });
+    fireEvent.click(toggle);
     const desc = screen.getByLabelText(/description|描述/i) as HTMLInputElement;
     fireEvent.change(desc, { target: { value: 'changed' } });
     // first cancel → confirm prompt, not close

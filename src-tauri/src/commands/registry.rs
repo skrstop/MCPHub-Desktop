@@ -145,6 +145,7 @@ pub fn catalog_query_params(
     q: Option<&str>,
     category: Option<&str>,
     transport: Option<&str>,
+    capability: Option<&str>,
     page: Option<u32>,
     page_size: Option<u32>,
 ) -> Vec<(String, String)> {
@@ -157,6 +158,10 @@ pub fn catalog_query_params(
     }
     if let Some(v) = transport.filter(|v| !v.is_empty()) {
         out.push(("transport".to_string(), clamp_query_value(v)));
+    }
+    // #2035：能力筛选（apps/skills/events）透传 hosted registry。
+    if let Some(v) = capability.filter(|v| !v.is_empty()) {
+        out.push(("capability".to_string(), clamp_query_value(v)));
     }
     if let Some(v) = page {
         out.push(("page".to_string(), v.to_string()));
@@ -222,12 +227,13 @@ async fn hosted_registry_get(
     extract_envelope(value)
 }
 
-/// GET /market/catalog —— 5 参数透传（q/category/transport/page/pageSize）+ 128 截断。
+/// GET /market/catalog —— 6 参数透传（q/category/transport/capability/page/pageSize）+ 128 截断。
 #[tauri::command]
 pub async fn get_hosted_market_catalog(
     q: Option<String>,
     category: Option<String>,
     transport: Option<String>,
+    capability: Option<String>,
     page: Option<u32>,
     page_size: Option<u32>,
 ) -> Result<serde_json::Value, String> {
@@ -237,6 +243,7 @@ pub async fn get_hosted_market_catalog(
             q.as_deref(),
             category.as_deref(),
             transport.as_deref(),
+            capability.as_deref(),
             page,
             page_size,
         ),
@@ -287,7 +294,7 @@ mod hosted_market_tests {
 
     #[test]
     fn hosted_registry_query_params() {
-        let got = catalog_query_params(Some("q1"), Some("cat"), Some("stdio"), Some(2), Some(9));
+        let got = catalog_query_params(Some("q1"), Some("cat"), Some("stdio"), None, Some(2), Some(9));
         assert_eq!(
             got,
             vec![
@@ -299,10 +306,10 @@ mod hosted_market_tests {
             ]
         );
         // None / 空串跳过
-        assert!(catalog_query_params(None, Some(""), None, None, None).is_empty());
+        assert!(catalog_query_params(None, Some(""), None, None, None, None).is_empty());
         // >128 字符截断（多字节按 char 不切半）
         let long = "汉".repeat(200);
-        let got = catalog_query_params(Some(&long), None, None, None, None);
+        let got = catalog_query_params(Some(&long), None, None, None, None, None);
         assert_eq!(got[0].1.chars().count(), 128);
     }
 

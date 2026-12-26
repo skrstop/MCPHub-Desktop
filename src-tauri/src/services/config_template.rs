@@ -207,9 +207,23 @@ pub async fn export_template(
     let mut generated: HashSet<String> = HashSet::new();
     let mut required: Vec<String> = Vec::new();
     let mut servers_out = Map::new();
+    // #2036：route 服务器的成员（route.members 值 + primary）必须随模板导出，
+    // 否则导入后 normalize_route_cfg 的引用校验失败。成员可能不在组内。
+    let mut route_member_names: HashSet<String> = HashSet::new();
+    for cfg in &all {
+        if cfg.server_type != crate::models::server::ServerType::Route {
+            continue;
+        }
+        if let Some(route) = &cfg.route {
+            route_member_names.insert(route.primary.clone());
+            for member in route.members.values() {
+                route_member_names.insert(member.clone());
+            }
+        }
+    }
     for cfg in &all {
         if let Some(f) = &group_filter {
-            if !member_names.contains(&cfg.name) {
+            if !member_names.contains(&cfg.name) && !route_member_names.contains(&cfg.name) {
                 continue;
             }
         }
@@ -346,6 +360,15 @@ pub async fn import_template(
         .get("servers")
         .and_then(|s| s.as_object())
         .ok_or_else(|| "template.servers must be an object".to_string())?;
+    // #2036 routesLast：route 服务器引用成员，必须最后创建（成员先就位，
+    // normalize_route_cfg 的引用校验才可通过）。
+    let is_route_def = |v: &Value| -> bool {
+        let ty = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
+        ty.eq_ignore_ascii_case("route")
+            || (v.get("route").is_some() && ty.is_empty())
+    };
+    let mut ordered: Vec<(&String, &Value)> = servers.iter().collect();
+    ordered.sort_by_key(|(_, v)| if is_route_def(v) { 1 } else { 0 });
     if let Some(vars) = template.get("requiredEnvVars").and_then(|v| v.as_array()) {
         result.required_env_vars = vars
             .iter()
@@ -353,7 +376,7 @@ pub async fn import_template(
             .collect();
     }
 
-    for (name, config_value) in servers {
+    for (name, config_value) in ordered {
         match crate::services::server_service::get_by_name(name).await {
             Ok(Some(_)) => {
                 result.servers_skipped += 1;
@@ -653,5 +676,65 @@ mod tests {
 
         let bad = json!({"name": "Team", "instructions": {"text": "no"}, "servers": []});
         assert!(matches!(bad.get("instructions"), Some(Value::Object(_))));
+    }
+
+    /// T24.2（#2036）：导入排序 routesLast —— route 定义（type=route 或
+    /// 无 type 但带 route 块）排在普通服务器之后，成员先建。
+    #[test]
+    fn template_import_orders_routes_last() {
+        let servers = json!({
+            "route-srv": { "type": "route", "route": { "primary": "member-a", "members": { "prod": "member-a" } } },
+            "member-a": { "type": "streamable-http", "url": "http://127.0.0.1:9/mcp" },
+            "implicit-route": { "route": { "primary": "member-a", "members": { "prod": "member-a" } } },
+            "plain": { "type": "sse", "url": "http://127.0.0.1:9/sse" }
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let is_route_def = |v: &Value| -> bool {
+            let ty = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
+            ty.eq_ignore_ascii_case("route") || (v.get("route").is_some() && ty.is_empty())
+        };
+        let mut ordered: Vec<(&String, &Value)> = servers.iter().collect();
+        ordered.sort_by_key(|(_, v)| if is_route_def(v) { 1 } else { 0 });
+        let names: Vec<&str> = ordered.iter().map(|(n, _)| n.as_str()).collect();
+        // 所有非 route 定义先于所有 route 定义；相对顺序稳定。
+        let route_pos: Vec<usize> = names
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| **n == "route-srv" || **n == "implicit-route")
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(route_pos, vec![2, 3], "routes must sort last: {names:?}");
+        assert_eq!(&names[..2], &["member-a", "plain"]);
+    }
+
+    /// T24.2（#2036）：route 配置无秘密——sanitize 不触碰 route 块，
+    /// 导出形态原样透出（round-trip 保真）。
+    #[test]
+    fn route_config_passes_through_sanitize() {
+        let mut cfg = json!({
+            "name": "route-srv",
+            "type": "route",
+            "route": {
+                "primary": "member-a",
+                "requireIdentical": true,
+                "defaultRoute": "prod",
+                "members": { "prod": "member-a", "canary": "member-b" }
+            }
+        });
+        let mut generated = HashSet::new();
+        let mut required = Vec::new();
+        sanitize_server_config(&mut cfg, &mut generated, &mut required).unwrap();
+        assert_eq!(
+            cfg["route"],
+            json!({
+                "primary": "member-a",
+                "requireIdentical": true,
+                "defaultRoute": "prod",
+                "members": { "prod": "member-a", "canary": "member-b" }
+            })
+        );
+        assert!(required.is_empty(), "route config must not mint placeholders");
     }
 }

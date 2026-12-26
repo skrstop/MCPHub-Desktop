@@ -458,27 +458,49 @@ pub struct ConsumedCode {
 /// Single-use consume: atomic DELETE-then-read inside a BEGIN IMMEDIATE
 /// transaction — two concurrent exchanges can never both observe the row
 /// (sequential delete-then-validate had a replay window).
+/// 上游 #2037：refresh 复用宽限期（秒）——轮换后该窗口内的旧 token 重放视为
+/// 并发竞态而非盗窃，返回 invalid_grant 但**不**撤销 family；超窗重放维持
+/// family 撤销。默认 30s（对齐上游 DEFAULT_REFRESH_TOKEN_REUSE_GRACE_MS）。
+pub const REFRESH_REUSE_GRACE_SECS: i64 = 30;
+
+/// 上游 #2037：授权码消费后保留至过期（consumed_at 标记），重放命中已消费
+/// code → 撤销该 client 全部 token（grant family）后返回 None。首次兑换
+/// 语义不变。
 pub async fn consume_code(code: &str) -> Result<Option<ConsumedCode>, String> {
     let hash = sha256_hex(code);
     // BEGIN IMMEDIATE takes the write lock up front: the concurrent second
-    // exchange blocks until the first commits, then finds nothing.
+    // exchange blocks until the first commits, then finds the consumed marker.
     let mut tx = pool().begin_with("BEGIN IMMEDIATE").await.map_err(|e| e.to_string())?;
-    let row = sqlx::query_as::<_, (String, String, String, String, String, i64)>(
-        "SELECT client_id, challenge, scope, resource, redirect_uri, expires_at \
+    let row = sqlx::query_as::<_, (String, String, String, String, String, i64, Option<i64>)>(
+        "SELECT client_id, challenge, scope, resource, redirect_uri, expires_at, consumed_at \
          FROM oauth_codes WHERE code_hash = ?",
     )
     .bind(&hash)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|e| e.to_string())?;
-    let _ = sqlx::query("DELETE FROM oauth_codes WHERE code_hash = ?")
+    let Some((client_id, challenge, scope, resource, redirect_uri, expires_at, consumed_at)) = row
+    else {
+        tx.commit().await.map_err(|e| e.to_string())?;
+        return Ok(None);
+    };
+    if consumed_at.is_some() {
+        // #2037 replay: the code was already redeemed — every token issued by
+        // that first exchange must die (the redeemer is not the authorizee).
+        let _ = sqlx::query("DELETE FROM oauth_tokens WHERE client_id = ?")
+            .bind(&client_id)
+            .execute(&mut *tx)
+            .await;
+        tx.commit().await.map_err(|e| e.to_string())?;
+        log::warn!("[oauth] authorization code replay detected for client '{client_id}' — grant family revoked");
+        return Ok(None);
+    }
+    let _ = sqlx::query("UPDATE oauth_codes SET consumed_at = ? WHERE code_hash = ?")
+        .bind(now_epoch())
         .bind(&hash)
         .execute(&mut *tx)
         .await;
     tx.commit().await.map_err(|e| e.to_string())?;
-    let Some((client_id, challenge, scope, resource, redirect_uri, expires_at)) = row else {
-        return Ok(None);
-    };
     if now_epoch() > expires_at {
         return Err("authorization code expired".into());
     }
@@ -571,14 +593,20 @@ pub async fn refresh_tokens(
     let hash = sha256_hex(refresh_token);
     // Replay check FIRST: a consumed (rotated) token must trigger family
     // revocation, not a silent unknown-token answer.
-    let replay: Option<String> = sqlx::query_scalar(
-        "SELECT client_id FROM oauth_tokens WHERE token_hash = ? AND kind = 'refresh_used'",
+    let replay: Option<(String, Option<i64>)> = sqlx::query_as(
+        "SELECT client_id, consumed_at FROM oauth_tokens WHERE token_hash = ? AND kind = 'refresh_used'",
     )
     .bind(&hash)
     .fetch_optional(pool())
     .await
     .map_err(|e| e.to_string())?;
-    if let Some(client_id) = replay {
+    if let Some((client_id, consumed_at)) = replay {
+        // #2037 grace window: a replay within REFRESH_REUSE_GRACE_SECS of the
+        // rotation is a concurrent-refresh race, not theft — invalid_grant
+        // without family revocation.
+        if now_epoch() - consumed_at.unwrap_or(0) <= REFRESH_REUSE_GRACE_SECS {
+            return Err("refresh token already rotated".into());
+        }
         let _ = sqlx::query("DELETE FROM oauth_tokens WHERE client_id = ?")
             .bind(&client_id)
             .execute(pool())
@@ -605,14 +633,19 @@ pub async fn refresh_tokens(
         // tx the marker check is authoritative — a 'refresh_used' marker on
         // the same hash is theft-typical replay → family revocation (RFC 6749
         // §10.4), not a silent unknown-token answer.
-        let replay: Option<String> = sqlx::query_scalar(
-            "SELECT client_id FROM oauth_tokens WHERE token_hash = ? AND kind = 'refresh_used'",
+        let replay: Option<(String, Option<i64>)> = sqlx::query_as(
+            "SELECT client_id, consumed_at FROM oauth_tokens WHERE token_hash = ? AND kind = 'refresh_used'",
         )
         .bind(&hash)
         .fetch_optional(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
-        if let Some(client_id) = replay {
+        if let Some((client_id, consumed_at)) = replay {
+            // #2037 grace window (see pre-tx probe).
+            if now_epoch() - consumed_at.unwrap_or(0) <= REFRESH_REUSE_GRACE_SECS {
+                tx.commit().await.map_err(|e| e.to_string())?;
+                return Err("refresh token already rotated".into());
+            }
             let _ = sqlx::query("DELETE FROM oauth_tokens WHERE client_id = ?")
                 .bind(&client_id)
                 .execute(&mut *tx)
@@ -633,10 +666,11 @@ pub async fn refresh_tokens(
         return Err("refresh token expired".into());
     }
     let flipped = sqlx::query(
-        "UPDATE oauth_tokens SET kind = 'refresh_used', expires_at = ? \
+        "UPDATE oauth_tokens SET kind = 'refresh_used', expires_at = ?, consumed_at = ? \
          WHERE token_hash = ? AND kind = 'refresh'",
     )
     .bind(now_epoch() + 3600)
+    .bind(now_epoch())
     .bind(&hash)
     .execute(&mut *tx)
     .await
@@ -1026,16 +1060,109 @@ mod tests {
             .expect("refresh")
             .expect("valid refresh");
         assert_ne!(rotated.2.access_token, tokens.access_token);
-        // Old refresh is consumed (rotation) — second use is a REPLAY:
-        // family revocation + hard error (not a silent unknown-token).
+        // Old refresh is consumed (rotation) — second use is a REPLAY.
+        // Within the #2037 grace window it's invalid_grant WITHOUT revocation,
+        // so age the marker past the window first to exercise revocation.
         assert!(refresh_tokens(&tokens.refresh_token, &cfg).await.is_err());
-        // Replay revoked the whole family — successor tokens are gone too.
+        assert!(
+            validate_access_token(&rotated.2.access_token, "http://127.0.0.1:1/mcp/a")
+                .await
+                .expect("v")
+                .is_some(),
+            "grace-window replay must not revoke"
+        );
+        sqlx::query("UPDATE oauth_tokens SET consumed_at = ? WHERE token_hash = ? AND kind = 'refresh_used'")
+            .bind(now_epoch() - REFRESH_REUSE_GRACE_SECS - 1)
+            .bind(sha256_hex(&tokens.refresh_token))
+            .execute(pool())
+            .await
+            .expect("age marker");
+        assert!(refresh_tokens(&tokens.refresh_token, &cfg).await.is_err());
+        // Post-grace replay revoked the whole family — successor tokens are gone too.
         assert!(validate_access_token(&rotated.2.access_token, "http://127.0.0.1:1/mcp/a").await.expect("v").is_none());
 
         // Scope mapping: mcp:all → unrestricted; named servers → set.
         assert!(scope_to_allowed_servers("mcp:all").await.is_none());
         let set = scope_to_allowed_servers("srv-a").await.expect("scope set");
         assert!(set.contains("srv-a"));
+    }
+
+    /// T24.1 #2037：授权码重放 → grant family 撤销（consumed_at 标记保留），
+    /// 且不影响同 client 后续正常兑换。
+    #[tokio::test]
+    async fn code_replay_revokes_family() {
+        init_pool().await;
+        let cfg = ProviderConfig { enabled: true, ..Default::default() };
+        let (client, _) = register_client("CR", &["http://127.0.0.1/cb".into()], "srv-a", false, None)
+            .await
+            .expect("register");
+
+        let code = store_code(&client.client_id, "chal-cr", "srv-a", "", "http://127.0.0.1/cb", 60)
+            .await
+            .expect("store");
+        let tokens = issue_tokens(&client.client_id, "srv-a", "", &cfg).await.expect("issue");
+
+        // First exchange consumes the code (marker kept until expiry).
+        assert!(consume_code(&code).await.expect("first").is_some());
+        // Replay: still None, but the family is revoked.
+        assert!(consume_code(&code).await.expect("replay").is_none());
+        assert!(
+            validate_access_token(&tokens.access_token, "http://127.0.0.1:1/mcp/a")
+                .await
+                .expect("validate")
+                .is_none(),
+            "code replay must revoke the grant family"
+        );
+
+        // A fresh code for the same client still exchanges normally.
+        let code2 = store_code(&client.client_id, "chal-cr2", "srv-a", "", "http://127.0.0.1/cb", 60)
+            .await
+            .expect("store2");
+        assert!(consume_code(&code2).await.expect("second code").is_some());
+    }
+
+    /// T24.1 #2037：refresh 重放宽限期 —— 轮换后 30s 内旧 token 重放返回
+    /// invalid_grant 但**不**撤销 family；超窗重放维持 family 撤销。
+    #[tokio::test]
+    async fn refresh_replay_grace_window() {
+        init_pool().await;
+        let cfg = ProviderConfig { enabled: true, ..Default::default() };
+        let (client, _) = register_client("GR", &["http://127.0.0.1/cb".into()], "srv-a", false, None)
+            .await
+            .expect("register");
+        let tokens = issue_tokens(&client.client_id, "srv-a", "", &cfg).await.expect("issue");
+
+        // Rotate: old token becomes 'refresh_used' with consumed_at=now.
+        let rotated = refresh_tokens(&tokens.refresh_token, &cfg)
+            .await
+            .expect("refresh")
+            .expect("valid");
+
+        // Grace-window replay: hard error, but successor tokens survive.
+        assert!(refresh_tokens(&tokens.refresh_token, &cfg).await.is_err());
+        assert!(
+            validate_access_token(&rotated.2.access_token, "http://127.0.0.1:1/mcp/a")
+                .await
+                .expect("validate")
+                .is_some(),
+            "grace-window replay must NOT revoke the family"
+        );
+
+        // Age the marker past the grace window → replay now revokes.
+        sqlx::query("UPDATE oauth_tokens SET consumed_at = ? WHERE token_hash = ? AND kind = 'refresh_used'")
+            .bind(now_epoch() - REFRESH_REUSE_GRACE_SECS - 1)
+            .bind(sha256_hex(&tokens.refresh_token))
+            .execute(pool())
+            .await
+            .expect("age marker");
+        assert!(refresh_tokens(&tokens.refresh_token, &cfg).await.is_err());
+        assert!(
+            validate_access_token(&rotated.2.access_token, "http://127.0.0.1:1/mcp/a")
+                .await
+                .expect("validate")
+                .is_none(),
+            "post-grace replay must revoke the family"
+        );
     }
 
     #[tokio::test]
@@ -1081,7 +1208,6 @@ mod tests {
     }
 }
 
-/// #1667 D2③：normalize_resource_uri 规则表（对齐上游 normalizeResourceUri）。
 #[test]
 fn normalize_resource_uri_rules_table() {
     // Ok：trim 后保留原串做精确受众绑定

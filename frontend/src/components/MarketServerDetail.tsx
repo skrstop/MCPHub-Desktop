@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { safeExternalUrl } from '@/utils/externalLink';
 import type { MarketServer, ServerConfig } from '@/types';
 import ServerForm from './ServerForm';
+import CapabilityBadges from './CapabilityBadges';
 import { detectVariables } from '../utils/variableDetection';
 import { getMarketInstallConfig } from '../utils/marketInstallation';
 
@@ -162,6 +163,7 @@ const MarketServerDetail: React.FC<MarketServerDetailProps> = ({
               {t('market.official')}
             </span>
           )}
+          <CapabilityBadges capabilities={server.capabilities} variant="label" />
           <button
             onClick={handleInstall}
             disabled={buttonProps.disabled}

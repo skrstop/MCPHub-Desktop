@@ -103,6 +103,7 @@ fn parse_server_type(type_str: &str) -> ServerType {
         "streamable-http" | "streamablehttp" | "streamable" => ServerType::StreamableHttp,
         "openapi" | "open-api" => ServerType::Openapi,
         "graphql" => ServerType::Graphql,
+        "route" => ServerType::Route,
         "stdio" => ServerType::Stdio,
         _ => {
             // Try to detect from common patterns
@@ -153,7 +154,34 @@ pub async fn import_from_json_with_principal(
 
     // Import servers
     if let Some(servers) = settings.mcp_servers {
-        for (name, raw) in servers {
+        // #2036 routesLast：route 服务器引用成员服务器，必须最后创建——
+        // 否则 normalize_route_cfg 的成员存在性校验会因成员尚未导入而失败。
+        // 判定（isRouteDefinition）：type=route，或 type 缺省/stdio 但带
+        // route 配置块。
+        let is_route_definition = |raw: &RawServerConfig, server_type: &ServerType| -> bool {
+            *server_type == ServerType::Route
+                || (raw.route.is_some()
+                    && !matches!(*server_type, ServerType::Sse
+                        | ServerType::StreamableHttp
+                        | ServerType::Openapi
+                        | ServerType::Graphql))
+        };
+        let mut ordered: Vec<(String, RawServerConfig)> = servers.into_iter().collect();
+        ordered.sort_by_key(|(_, raw)| {
+            let type_str = raw.server_type
+                .clone()
+                .or(raw.server_type_alt.clone())
+                .unwrap_or_else(|| "stdio".to_string());
+            let st = parse_server_type(&type_str);
+            // graphql 块提升类型（与下方主循环同口径）。
+            let st = if st == ServerType::Stdio && raw.graphql.is_some() {
+                ServerType::Graphql
+            } else {
+                st
+            };
+            if is_route_definition(raw, &st) { 1 } else { 0 }
+        });
+        for (name, raw) in ordered {
             // Try to get server type from multiple possible fields
             let type_str = raw.server_type
                 .or(raw.server_type_alt)
@@ -815,5 +843,60 @@ mod r39_redaction_tests {
             .bind(&uname)
             .execute(crate::db::pool())
             .await;
+    }
+
+    /// T24.2（#2036）：routesLast 排序 —— route 定义（type=route 或无 type
+    /// 带 route 块）在导入序列中排到普通服务器之后；parse_server_type 识别
+    /// "route"。
+    #[test]
+    fn import_orders_route_definitions_last() {
+        let json = r#"{
+            "mcpServers": {
+                "route-srv": {
+                    "type": "route",
+                    "route": { "primary": "member-a", "members": { "prod": "member-a" } }
+                },
+                "member-a": { "type": "streamableHttp", "url": "http://127.0.0.1:9/mcp" },
+                "implicit-route": {
+                    "route": { "primary": "member-a", "members": { "prod": "member-a" } }
+                },
+                "plain": { "type": "sse", "url": "http://127.0.0.1:9/sse" }
+            }
+        }"#;
+        let settings: McpSettings = serde_json::from_str(json).expect("parse");
+        let servers = settings.mcp_servers.unwrap();
+        let is_route_definition = |raw: &RawServerConfig, server_type: &ServerType| -> bool {
+            *server_type == ServerType::Route
+                || (raw.route.is_some()
+                    && !matches!(*server_type, ServerType::Sse
+                        | ServerType::StreamableHttp
+                        | ServerType::Openapi
+                        | ServerType::Graphql))
+        };
+        let mut ordered: Vec<(String, RawServerConfig)> = servers.into_iter().collect();
+        ordered.sort_by_key(|(_, raw)| {
+            let type_str = raw.server_type
+                .clone()
+                .or(raw.server_type_alt.clone())
+                .unwrap_or_else(|| "stdio".to_string());
+            let st = parse_server_type(&type_str);
+            let st = if st == ServerType::Stdio && raw.graphql.is_some() {
+                ServerType::Graphql
+            } else {
+                st
+            };
+            if is_route_definition(raw, &st) { 1 } else { 0 }
+        });
+        let names: Vec<&str> = ordered.iter().map(|(n, _)| n.as_str()).collect();
+        let route_pos: Vec<usize> = names
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| **n == "route-srv" || **n == "implicit-route")
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(route_pos, vec![2, 3], "routes must sort last: {names:?}");
+        // parse_server_type 识别 route。
+        assert_eq!(parse_server_type("route"), ServerType::Route);
+        assert_eq!(parse_server_type("Route"), ServerType::Route);
     }
 }

@@ -7,6 +7,8 @@ import {
   getServerFormConfiguredTabs,
   validateServerForm,
   GRAPHQL_RULES,
+  countServerMetadataFields,
+  hasServerMetadata,
 } from './serverFormUi';
 
 const createBaseForm = (overrides: Partial<ServerFormData> = {}): ServerFormData => ({
@@ -617,5 +619,50 @@ describe('validateServerForm route type (#2014)', () => {
         serverType: 'route',
       }),
     ).toBeNull();
+  });
+});
+
+// T24.4（#2034）：可选元数据计数/判定 —— disclosure 折叠逻辑的数据面。
+describe('countServerMetadataFields / hasServerMetadata', () => {
+  it('counts zero for a bare form', () => {
+    const form = createBaseForm();
+    expect(countServerMetadataFields(form)).toBe(0);
+    expect(hasServerMetadata(form)).toBe(false);
+  });
+
+  it('counts each populated metadata field once', () => {
+    expect(
+      countServerMetadataFields(createBaseForm({ description: 'demo' })),
+    ).toBe(1);
+    expect(
+      countServerMetadataFields(createBaseForm({ tags: ['a', 'b'] })),
+    ).toBe(1);
+    expect(
+      countServerMetadataFields(
+        createBaseForm({ repositoryUrl: 'https://example.com/r' }),
+      ),
+    ).toBe(1);
+    expect(
+      countServerMetadataFields(
+        createBaseForm({ documentationUrl: 'https://example.com/d' }),
+      ),
+    ).toBe(4 - 3);
+  });
+
+  it('counts all four together', () => {
+    const form = createBaseForm({
+      description: 'demo',
+      tags: ['x'],
+      repositoryUrl: 'https://example.com/r',
+      documentationUrl: 'https://example.com/d',
+    });
+    expect(countServerMetadataFields(form)).toBe(4);
+    expect(hasServerMetadata(form)).toBe(true);
+  });
+
+  it('ignores whitespace-only description and empty tags', () => {
+    const form = createBaseForm({ description: '   ', tags: [] });
+    expect(countServerMetadataFields(form)).toBe(0);
+    expect(hasServerMetadata(form)).toBe(false);
   });
 });

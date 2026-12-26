@@ -41,6 +41,20 @@ export const isValidHttpUrl = (value: string): boolean => {
   }
 };
 
+// #2034：可选服务器元数据（description/tags/repositoryUrl/documentationUrl）
+// —— 表单里折叠为「可选元数据（n）」disclosure，连接字段优先。
+export const countServerMetadataFields = (formData: ServerFormData): number => {
+  let count = 0;
+  if ((formData.description || '').trim()) count += 1;
+  if ((formData.tags ?? []).length > 0) count += 1;
+  if ((formData.repositoryUrl || '').trim()) count += 1;
+  if ((formData.documentationUrl || '').trim()) count += 1;
+  return count;
+};
+
+export const hasServerMetadata = (formData: ServerFormData): boolean =>
+  countServerMetadataFields(formData) > 0;
+
 export const getServerFormConfiguredTabs = ({
   formData,
   serverType,

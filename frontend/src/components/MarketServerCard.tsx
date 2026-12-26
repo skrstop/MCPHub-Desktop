@@ -2,6 +2,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, Star, Zap } from 'lucide-react';
 import { MarketServer } from '@/types';
+import CapabilityBadges from './CapabilityBadges';
 
 interface MarketServerCardProps {
   server: MarketServer;
@@ -69,6 +70,7 @@ const MarketServerCard: React.FC<MarketServerCardProps> = ({
                   {t('market.official')}
                 </span>
               )}
+              <CapabilityBadges capabilities={server.capabilities} variant="icon" />
             </div>
             <div
               className="hub-mono truncate"
