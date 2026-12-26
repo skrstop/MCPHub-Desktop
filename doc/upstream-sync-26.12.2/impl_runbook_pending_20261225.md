@@ -264,9 +264,9 @@
 | 5 | 991b3235 | #2018 | ✅ 关卡（桌面已达标） | OAuth token/client secret hash-at-rest——桌面 oauth_provider **从设计起即 sha256 hash 存储**（oauth_tokens.token_hash、oauth_clients.client_secret_hash，无明文列），上游是在补齐桌面既有形态，无迁移需求 |
 | 6 | 64772de8 | #2026 | ✅ 关卡（同上） | #2018 hash 存储改 opt-in 过渡一版——桌面本就 hash-at-rest，无过渡需求 |
 | 7 | 61c02f63 | #2027 | ⛔ 不做 | AGENTS.md/architecture.md 升级兼容原则——纯上游文档 |
-| 8 | aa78dede | #2014 | ⚠️ 需用户决断 → **T23.3** | **route 服务器类型**（X-MCP-Route 头选路，3696 行）：新 ServerType::route + routeServerService（成员就绪判定/工具名归一/调用分发）+ ServerController/mcpTools 聚合 + UI（RouteConnectionFields 265 行、ServerCard/FormPrimitives/ToolCard）+ 38 i18n 键×10 语 + migration 0023。桌面 ServerType 无 route 变体，**全量移植工作量大**（预估与 T20.10 同级或更大） |
+| 8 | aa78dede | #2014 | ✅ 做 → **T23.3**（用户裁定，已完成） | **route 服务器类型**（X-MCP-Route 头选路，3696 行）：新 ServerType::route + routeServerService（成员就绪判定/工具名归一/调用分发）+ ServerController/mcpTools 聚合 + UI（RouteConnectionFields 265 行、ServerCard/FormPrimitives/ToolCard）+ 38 i18n 键×10 语 + migration 0023。桌面 ServerType 无 route 变体，**全量移植工作量大**（预估与 T20.10 同级或更大） |
 | 9 | 2386d6d3 | #1728 | ⛔ 不做 | 声明式 settings sync 的上游 CIDR allowlist reconcile（MCPHUB_SETTINGS_SYNC_ALLOWED_CIDRS opt-in）——桌面 settings_import 是**一次性 JSON 导入**（非声明式 fingerprint reconcile），且无上游 SSRF allowlist 放行面（仅本地端点 loopback 检查），无对应落点 |
-| 10 | 8f104a81 | #2028 | ⚠️ 随 T23.3 | route 授权缺口修复（recheckRouteServer 快照同步 + withPrincipalServers route 失败选择）——依赖 #2014 的 route 类型，随 T23.3 一并落地或一并不做 |
+| 10 | 8f104a81 | #2028 | ✅ 随 T23.3（已完成） | route 授权缺口修复（recheckRouteServer 快照同步 + withPrincipalServers route 失败选择）——依赖 #2014 的 route 类型，随 T23.3 一并落地或一并不做 |
 
 ### 30.2 UI 变更专项结论
 
@@ -282,7 +282,7 @@
 
 ## 批次 B23 —— 增量十八（2026-12-26 午立项）
 
-> 建议顺序：T23.1（数据，已完成待回填）→ T23.2（中卡）→ T23.3（大卡，**待用户决断**）。
+> 建议顺序：T23.1（数据）→ T23.2（中卡）→ T23.3（大卡）。**B23 全部三卡已于 2026-12-26 完成**（T23.1 见 §30.1 判定表前说明；T23.2/T23.3 完成记录见下方任务卡）。
 
 ### T23.1 ✅ catalog 同步：MartLLM 终版覆盖 + Depot 新增（#2017/#2025，数据卡）——2026-12-26 完成
 - **实现**：martllm.json 以上游终版逐字节覆盖（PR #6 贡献版与上游终版在 description/homepage/arguments/tools 4 键有差异，以上游为准）；depot.json 逐字节拷入。目录 422 → **423**。
