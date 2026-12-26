@@ -609,7 +609,12 @@
 ### 22.1 T23.1 catalog（MartLLM 终版 + Depot）🔴
 1. Market 页搜索 MartLLM / Depot → 卡片可见，hosted 安装默认值正确。
 
-### 22.2 T23.3 route 服务器类型 🔴
+### 22.2 T23.2 上游能力徽标（#2019）🟡
+1. 连接一个声明 skills 扩展的 streamable-http 服务器（proxySkills 开启）→ 卡片出现 BookOpen 徽标（hover 提示 Skills over MCP）。
+2. 连接 MCP App 服务器（工具/资源带 ui _meta 或 ui:// 资源）→ 卡片出现 AppWindow 图标徽标（旧「App」文字徽标被替换）。
+3. 普通服务器 → 无新徽标；断连后徽标消失。
+
+### 22.3 T23.3 route 服务器类型 🔴
 1. 服务器表单类型选择器出现「Route」；选中后连接区显示 Route Members 编辑器（synonym + 目标服务器下拉 + 添加/删除成员）。
 2. 配置两个成员（如 eu/us，同一上游镜像）+ primary=eu + defaultRoute=eu → 保存成功；留空 members 或 primary 不在成员中 → 表单校验拦截（对应文案）。
 3. 服务器卡片出现「Route Members」页签（ok 计数 n/n）；展开显示成员状态列表（Primary 徽标、→ 目标名、状态徽标、原因）。
@@ -623,11 +628,11 @@
 
 ```bash
 # Rust
-cd mcphub-desktop/src-tauri && cargo test --lib   # 928 passed / 0 failed（注意：ORT_SKIP_DOWNLOAD=1 会使 ort-sys 链接失败）
+cd mcphub-desktop/src-tauri && cargo test --lib   # 930 passed / 0 failed（注意：ORT_SKIP_DOWNLOAD=1 会使 ort-sys 链接失败）
 # 前端
 cd mcphub-desktop/frontend && npx tsc --noEmit && npx vitest run      # 152 files / 2894 tests
 # i18n（10 语，B20/B21 零键变更，基线不变）
-cd mcphub-desktop && for l in en zh es fr tr vi ru pt-BR uk ar; do node scripts/i18n-check.mjs $l | tail -1; done   # 2919 keys PASS
+cd mcphub-desktop && for l in en zh es fr tr vi ru pt-BR uk ar; do node scripts/i18n-check.mjs $l | tail -1; done   # 2927 keys PASS
 # catalog 键数（T20.9 后为目录真源；PR #6 合并后 422）
 ls mcphub-desktop/src-tauri/runtimes/servers/*.json | wc -l          # 423
 ```

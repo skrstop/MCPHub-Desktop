@@ -289,6 +289,15 @@
 - **验证**：两文件 JSON 校验通过；cargo test --lib market **25 passed**。
 - **回归**：Market 页搜索 MartLLM/Depot → 卡片可见、hosted 安装默认值正确。
 
+### T23.2 ✅ Dashboard 透出上游能力徽标（#2019，中卡）——2026-12-26 完成
+- **实现**：
+  - **Rust**：`CapabilitySummary`（skills/events/apps 布尔）+ `summarize_capability_extensions`（从连接时捕获的 extensions 原始 map 摘要：`io.modelcontextprotocol/skills`、`io.modelcontextprotocol/events`、`io.modelcontextprotocol/ui` 键存在性）；挂 `ServerStatus.capability_summary`（connect 成功路径填充，占位/错误条目 None）；tauriClient transform 映射到前端 `Server.capabilitySummary`。
+  - **UI**：ServerCard 徽标（AppWindow=apps，与既有 serverExposesMcpApp 判定合并；BookOpen=skills；Radio=events）；ToolCard 对 `_meta.ui`/`ui/resourceUri` 工具加 mcpApp 标签；8 i18n 键 × 10 语（server.skillsCapability(+Hint)/eventsCapability(+Hint)/upstreamSkillsHint/upstreamEventsHint + tool.mcpApp(+Hint)），i18n-check 10 语 PASS（2927 键）。
+  - **桌面范围裁定（runbook §30 预案落地）**：仅透出**扩展声明**——不做上游 skills/events 目录拉取（桌面无 events 消费面；skills 走既有 proxy_skills 透传）；upstreamSkills/upstreamEvents 只读预览页签随目录拉取一并裁掉，对应 i18n 键保留（键面 parity，UI 不消费）。
+- **测试**：2 Rust 单测（extensions 摘要三分支 + camelCase 序列化 omit-false）。
+- **验证**：cargo test --lib **930 passed / 0 failed**；tsc 0 error；vitest **152 files / 2894 tests** 全绿。
+- **回归**：连接一个声明 skills 扩展的 streamable-http 服务器 → 卡片出现 BookOpen 徽标；MCP App 服务器 → AppWindow 徽标（含既有工具/资源判定路径）。
+
 ### T23.3 ✅ route 服务器类型 + 授权修复（#2014+#2028，大卡）——2026-12-26 完成
 - **实现**（用户裁定全量移植）：
   - **模型**：ServerType::Route + RouteConfig（primary/requireIdentical/defaultRoute/members）+ RouteMemberStatus/RouteValidationStatus；ServerStatus.server_info_name、ServerInfo.route_status。
