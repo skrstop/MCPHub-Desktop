@@ -1,0 +1,26 @@
+{
+  "platform": "AUTO",
+  "description": {
+    "zh": "RexUniNLU-base 信息抽取模型 fp16 版（~188MB，精度与 fp32 无损）。本地实体/关系/共指抽取，驱动知识图谱构建。推荐使用。",
+    "en": "RexUniNLU-base information extraction model, fp16 (~188MB, lossless vs fp32). Local entity/relation/coreference extraction for knowledge graph building. Recommended."
+  },
+  "bundle": false,
+  "default": true,
+  "sort": 0,
+  "downloadUrls": {
+    "github": {
+      "url": "https://media.githubusercontent.com/media/skrstop/MCPHub-Desktop/refs/heads/ie-rexuninlu_base_fp16/ie-rexuninlu_base_fp16.zip",
+      "enabled": true,
+      "archive": "zip",
+      "sha256": "0d37b1dfc551abe53ca589c4f5e43de2057a47c4db8f62ba13eedce8f10cbdf3",
+      "size": 197612060
+    },
+    "modelscope": {
+      "url": "https://modelscope.cn/models/skrstop4086824/MCPHub-Desktop-Embedding?useModelScope=true&file=ie-rexuninlu_base_fp16.zip&token=ms-10a42543-a908-46e1-a8f2-9c1910252d16",
+      "enabled": true,
+      "archive": "zip",
+      "sha256": "0d37b1dfc551abe53ca589c4f5e43de2057a47c4db8f62ba13eedce8f10cbdf3",
+      "size": 197612060
+    }
+  }
+}

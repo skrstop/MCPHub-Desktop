@@ -249,6 +249,60 @@
 - **验证**：cargo test --lib **912 passed / 0 failed** / 33 ignored。
 - **回归**：模板冒烟——导出含 instructions 的组 → 导入后组路由 initialize 带 instructions；$smart/<group> pinned tools 生效。
 
+---
+
+## §30 增量十八核查（2026-12-26 午；基线 c4253c2f → 8f104a81，10 commit）
+
+### 30.1 逐 commit 判定
+
+| # | commit | PR | 判定 | 说明（桌面落点/证据） |
+| --- | --- | --- | --- | --- |
+| 1 | b8e70dbb | #2017 | ✅ 已做（本轮同步） | MartLLM 上游终版 catalog——桌面 PR #6 合并版与上游终版有 4 键差异（description/homepage/arguments/tools），已用上游逐字节覆盖 `runtimes/servers/martllm.json` |
+| 2 | 163f2928 | #2025 | ✅ 已做（本轮同步） | Depot catalog（hosted，51 行）——逐字节拷入 `runtimes/servers/depot.json`；目录 **423 文件**，market 测试 25 passed |
+| 3 | 10e0be01 | #2024 | ⛔ 不做 | OAuth consent resource 解析对齐公共 URL 前缀 + 大小写不敏感路由匹配——桌面 consent 页**不解析 resource 路径**（直接展示原串 + normalize_resource_uri 校验），且无 BASE_PATH/公共 URL 前缀部署概念（本地单机 hub），上游缺陷面不存在 |
+| 4 | 6af957ad | #2019 | ✅ 做 → **T23.2** | Dashboard 透出上游 skills/events/apps 能力徽标——后端 summarizeUpstreamCapabilities（capabilities.extensions 摘要）+ ServerCard/ToolCard 徽标 + 8 i18n 键×10 语。桌面有 skills 扩展（skill_service）与 MCP App 判定（serverExposesMcpApp），**无 events 扩展消费面**（mcpEventsService 是上游特有）→ events 子项随卡裁定范围 |
+| 5 | 991b3235 | #2018 | ✅ 关卡（桌面已达标） | OAuth token/client secret hash-at-rest——桌面 oauth_provider **从设计起即 sha256 hash 存储**（oauth_tokens.token_hash、oauth_clients.client_secret_hash，无明文列），上游是在补齐桌面既有形态，无迁移需求 |
+| 6 | 64772de8 | #2026 | ✅ 关卡（同上） | #2018 hash 存储改 opt-in 过渡一版——桌面本就 hash-at-rest，无过渡需求 |
+| 7 | 61c02f63 | #2027 | ⛔ 不做 | AGENTS.md/architecture.md 升级兼容原则——纯上游文档 |
+| 8 | aa78dede | #2014 | ⚠️ 需用户决断 → **T23.3** | **route 服务器类型**（X-MCP-Route 头选路，3696 行）：新 ServerType::route + routeServerService（成员就绪判定/工具名归一/调用分发）+ ServerController/mcpTools 聚合 + UI（RouteConnectionFields 265 行、ServerCard/FormPrimitives/ToolCard）+ 38 i18n 键×10 语 + migration 0023。桌面 ServerType 无 route 变体，**全量移植工作量大**（预估与 T20.10 同级或更大） |
+| 9 | 2386d6d3 | #1728 | ⛔ 不做 | 声明式 settings sync 的上游 CIDR allowlist reconcile（MCPHUB_SETTINGS_SYNC_ALLOWED_CIDRS opt-in）——桌面 settings_import 是**一次性 JSON 导入**（非声明式 fingerprint reconcile），且无上游 SSRF allowlist 放行面（仅本地端点 loopback 检查），无对应落点 |
+| 10 | 8f104a81 | #2028 | ⚠️ 随 T23.3 | route 授权缺口修复（recheckRouteServer 快照同步 + withPrincipalServers route 失败选择）——依赖 #2014 的 route 类型，随 T23.3 一并落地或一并不做 |
+
+### 30.2 UI 变更专项结论
+
+**本轮 UI 变更 2 个**：
+- **#2019**：ServerCard 能力徽标（AppWindow/Radio 图标、skills/events/apps 标签）、ToolCard 小改、Sidebar 微调、types（UpstreamCapabilitySummary 等 3 键）、**i18n 8 键 × 10 语** → T23.2。
+- **#2014**：ServerCard（166 行）、ServerForm、ConnectionSection、FormPrimitives、RouteConnectionFields（新 265 行）、ToolCard、serverFormPayload/serverFormUi、**i18n 38 键 × 10 语** → 随 T23.3。
+
+### 30.3 安全专项结论
+
+本轮无 GHSA 安全合并。#2018/#2026 是上游安全增强（hash-at-rest），桌面既有实现已覆盖（关卡判定，见 30.1 #5/#6）。#2028 是 route 授权缺口修复，随 T23.3。
+
+---
+
+## 批次 B23 —— 增量十八（2026-12-26 午立项）
+
+> 建议顺序：T23.1（数据，已完成待回填）→ T23.2（中卡）→ T23.3（大卡，**待用户决断**）。
+
+### T23.1 ✅ catalog 同步：MartLLM 终版覆盖 + Depot 新增（#2017/#2025，数据卡）——2026-12-26 完成
+- **实现**：martllm.json 以上游终版逐字节覆盖（PR #6 贡献版与上游终版在 description/homepage/arguments/tools 4 键有差异，以上游为准）；depot.json 逐字节拷入。目录 422 → **423**。
+- **验证**：两文件 JSON 校验通过；cargo test --lib market **25 passed**。
+- **回归**：Market 页搜索 MartLLM/Depot → 卡片可见、hosted 安装默认值正确。
+
+### T23.2 Dashboard 透出上游能力徽标（#2019，中卡）
+- **目标**：
+  - **Rust**：ServerInfo 序列化形态追加 `capabilitySummary`（连接初始化时从 rmcp `getServerCapabilities()` 的 extensions 摘要：skills（`io.modelcontextprotocol/skills` 扩展存在）/ apps（MCP App capability）/ events（`io.modelcontextprotocol/events` 扩展声明——桌面无 events 消费面，仅透出声明布尔，不做目录拉取））；断连/重置时清空。
+  - **UI**：ServerCard 徽标区——apps（AppWindow 图标，合并 serverExposesMcpApp 判定）、skills、events 标签；ToolCard 对应小改；i18n 8 键 × 10 语（en/zh/es/fr/tr/vi/ru/pt-BR/uk/ar）。
+- **前置**：无。**落点**：`src-tauri/src/services/rmcp_bridge.rs`（或 server info 聚合处）、`frontend/src/components/ServerCard.tsx`、`frontend/src/components/ui/ToolCard.tsx`、`frontend/src/types/index.ts`、`frontend/src/locales/*.json`。
+- **验收**：cargo 单测（capabilitySummary 摘要/清空）；vitest ServerCard 徽标渲染；i18n-check 10 语 PASS。
+- **回归**：cargo test --lib + vitest 全量 + 连接一个带 skills 扩展的服务器看徽标。
+
+### T23.3 route 服务器类型 + 授权修复（#2014+#2028，大卡，⚠️ 待用户决断）
+- **目标**：全量移植上游 route 类型——ServerType::Route 变体 + `route` 配置块（members 列表）；routeServerService 等价物（成员就绪判定 isRouteTargetReady、X-MCP-Route 头选路、工具名归一 `x-mcp-route` 语义、canonicalizeJson 快照比对）；mcpTools 聚合（route 工具展开 + describeUnavailableRoute）；#2028 授权修复（recheck 快照同步 + route 失败选择）；UI RouteConnectionFields + ServerCard/Form/ToolCard 改造；38 i18n 键 × 10 语；DB migration（servers 表 type 扩展）。
+- **前置**：用户裁定是否本轮做（工作量为 B20 单卡 2–3 倍）。**落点**：`src-tauri/src/models/server.rs`、新 `src-tauri/src/services/route_server_service.rs`、`src-tauri/src/services/http_server.rs`、`src-tauri/src/mcp/`、frontend server-form/*。
+- **验收**：cargo 单测（route 选路/就绪/归一/授权失败选择）；vitest RouteConnectionFields + ServerCard；i18n 10 语。
+- **回归**：全量 cargo + vitest + 冒烟（创建 route 服务器 → X-MCP-Route 头选成员调用 → 成员休眠唤醒 → 未指定头时主成员兜底）。
+
 ### T21.4 ✅ GraphQL 4xx 透出服务器 errors（#2006，Rust 小卡）——2026-12-26 完成
 - **实现**：`services/graphql/executor.rs` 抽出纯函数 `graphql_4xx_with_errors`——非 2xx body 含非空 errors 数组 → 返回 `GraphqlToolResult { body, has_errors: true }`（isError 语义由 result_from_graphql 接管）；body 非 JSON/无 errors/空数组 → 维持 Err(ExecHttp)。
 - **测试**：2 单测（errors body 透出、三类回退）。

@@ -1,0 +1,26 @@
+{
+  "platform": "AUTO",
+  "description": {
+    "zh": "RexUniNLU-base 信息抽取模型 fp32 版（~394MB）。本地实体/关系/共指抽取，驱动知识图谱构建。优点：精度基准（88 篇多域语料 F1=1.000）、CPU 单次前向最快（~46ms，比 fp16 快约 37%）、兼容所有 onnxruntime 版本。缺点：体积大（约为 fp16 的 2 倍）、内存峰值高（~1112MB，比 fp16 多约 56%）。一般场景建议选 fp16 版。",
+    "en": "RexUniNLU-base information extraction model, fp32 (~394MB). Local entity/relation/coreference extraction for knowledge graph building. Pros: accuracy baseline (F1=1.000 on 88 multi-domain docs), fastest CPU forward pass (~46ms, ~37% faster than fp16), compatible with all onnxruntime versions. Cons: 2x the size of fp16, higher peak memory (~1112MB, ~56% more than fp16). Prefer the fp16 variant for most cases."
+  },
+  "bundle": false,
+  "default": false,
+  "sort": 1,
+  "downloadUrls": {
+    "github": {
+      "url": "https://media.githubusercontent.com/media/skrstop/MCPHub-Desktop/refs/heads/ie-rexuninlu_base/ie-rexuninlu_base.zip",
+      "enabled": true,
+      "archive": "zip",
+      "sha256": "287ada63ad78e0211c286be31194c8b112effd4df8e3714d04f2395dc07d6e4e",
+      "size": 394016568
+    },
+    "modelscope": {
+      "url": "https://modelscope.cn/models/skrstop4086824/MCPHub-Desktop-Embedding?useModelScope=true&file=ie-rexuninlu_base.zip&token=ms-10a42543-a908-46e1-a8f2-9c1910252d16",
+      "enabled": true,
+      "archive": "zip",
+      "sha256": "287ada63ad78e0211c286be31194c8b112effd4df8e3714d04f2395dc07d6e4e",
+      "size": 394016568
+    }
+  }
+}
