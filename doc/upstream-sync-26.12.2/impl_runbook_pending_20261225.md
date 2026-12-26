@@ -369,3 +369,73 @@
 - **前置**：T21.6（已落位）。**落点**：`src-tauri/src/services/config_template.rs`。
 - **验收**：cargo 单测（导出含 instructions/alias/pinnedTools、空值 omit、导入回填 instructions、非字符串拒绝）；全量 cargo test --lib。
 - **回归**：cargo test --lib + 模板冒烟（导出含 instructions 的组 → 导入后组路由 initialize 带 instructions；$smart/<group> pinned tools 仍生效）。
+
+---
+
+## §31 增量十九核查（2026-12-26 晚；基线 8f104a81 → ed2ddf8c，8 commit）
+
+### 31.1 逐 commit 判定
+
+| # | commit | PR | 判定 | 说明（桌面落点/证据） |
+| --- | --- | --- | --- | --- |
+| 1 | a2fc2456 | #2030 | ✅ 做 → **T24.3** | route 运行时补全：路由工具随重评同步搜索索引（evaluateSharedRoute + indexedRouteTools 节流）、成员 owner 可见性（canRouteOwnerUse）、smartRouting/vectorSearch/credentialTemplate route 接线——桌面 T23.3 已有合成池快照（reindex_all 经 get_entry_info 已含 route 工具），**缺口 = 重评后索引不随动 + 成员 owner 维度可见性** |
+| 2 | 3c1a0c8a | #2033 | ✅ 关卡（缺陷面不存在） | embedding 全量 resync 与触发用户解耦（runWithoutRequestContext）+ credentialServerIndexService（per-user 凭据服务器索引）——桌面 reindex_all 直读共享池缓存（get_entry_info），**无请求上下文依赖**，上游"job 看到触发者权限"的缺陷面不存在；per-user 凭据服务器索引为上游 principal 架构专属，桌面 principal_pool 架构不同，不移植 |
+| 3 | 903ea436 | #2034 | ✅ 做 → **T24.4**（UI） | **UI 改版**：ConnectionSection 连接字段优先 + 可选服务器元数据折叠（countServerMetadataFields/hasServerMetadata + 243 行重排）——桌面 ConnectionSection 同构面存在 |
+| 4 | 83b94cdc | #2036 | ✅ 做 → **T24.2** | route 服务器支持模板/批量创建/JSON 导入：routeReferences（isRouteDefinition/routesLast 排序/引用校验）+ templateService + JSONImportForm/jsonImport——桌面 settings_import 已透传 route 字段（T23.3），**缺口 = 导入排序（route 最后建）+ 模板导出/导入 route 支持 + 批量导入校验** |
+| 5 | 4ebd6d9b | #2035 | ✅ 做 → **T24.5**（UI） | **UI**：Market 能力徽标（新 CapabilityBadges 组件，MarketServerCard/Detail 复用）+ HostedMarket capability 筛选 + marketController capability 参数 + MarketServerCapability 类型 + 2 i18n 键（server.mcpAppLabel、registry.capability）×10 语 |
+| 6 | 45a36ac8 | #2041 | ✅ 关卡（架构不同） | OAuth 回调经存活 transport 兑换（SDK 协商在 OAuth challenge 时关闭 transport，finishAuth 需换新 transport 兑换）——桌面 oauth_upstream 为自研 driver 流（driver.complete 持有存活流 + still_owns_flow 所有权复核），无 SDK 处置 transport 的缺陷面 |
+| 7 | d662012b | #2039 | ⛔ 不做 | prompts/get 服务器名二次解码（Express 已解码一次，decodeURIComponent 再解码破坏含 % 字面量名）——桌面无 /rest/{server}/prompts REST 路由（prompts 走 MCP 桥 + Tauri），axum Path 单次解码，缺陷面不存在 |
+| 8 | ed2ddf8c | #2037 | ✅ 做 → **T24.1**（安全） | OAuth 授权码重放 → 撤销整个 grant family（消费过的 code 保留至过期供重放检测；refresh 复用宽限期 30s）——桌面 refresh 复用已有 family 撤销（oauth_provider.rs:572+），**缺口 = code 重放不撤销**（consume_code 首次兑换即 DELETE，重放查无此码 → 已发 token 不撤销） |
+
+### 31.2 UI 变更专项结论
+
+**本轮 UI 变更 3 个**：
+- **#2034**：ConnectionSection 连接字段优先重排 + 可选元数据折叠（serverFormUi +countServerMetadataFields/hasServerMetadata）→ T24.4。
+- **#2035**：CapabilityBadges 新组件 + Market 卡片/详情/HostedMarket 筛选 + 2 i18n 键 × 10 语 → T24.5。
+- **#2036**（前端半）：JSONImportForm/jsonImport route 支持 → 随 T24.2。
+
+### 31.3 安全专项结论
+
+#2037 为 OAuth 安全增强（code 重放 → grant family 撤销），桌面有真实缺口（见 31.1 #8）→ T24.1。#2041 为 OAuth 健壮性修复，桌面架构不同（关卡）。
+
+---
+
+## 批次 B24 —— 增量十九（2026-12-26 晚立项）
+
+> 建议顺序：T24.1（安全）→ T24.2（route 导入面）→ T24.3（route 运行时）→ T24.4/T24.5（UI）。
+
+### T24.1 OAuth 授权码重放 → grant family 撤销（#2037，Rust 安全中卡）
+- **目标**：`services/oauth_provider.rs`——
+  - consume_code 不再物理 DELETE：置 consumed 标记（或 moved 表）保留至 expires_at，重放命中已消费 code → 撤销该 client 全部 token（复用既有 family 撤销路径）后返回 None。
+  - refresh 复用宽限期：轮换后 30s 内旧 refresh token 的重放视为竞态而非盗窃（可配置，默认 30s），超窗重放维持 family 撤销（对齐上游 DEFAULT_REFRESH_TOKEN_REUSE_GRACE_MS）。
+- **前置**：无。**落点**：`src-tauri/src/services/oauth_provider.rs`（+ migration 如需列）。
+- **验收**：cargo 单测（code 重放 → family 撤销 + 正常兑换不受影响；宽限期内旧 token 放行/超窗撤销）；全量 cargo test --lib。
+- **回归**：cargo test --lib + OAuth 冒烟（正常授权/刷新流程不受影响；重放授权码 → 该 client token 全失效）。
+
+### T24.2 route 服务器支持模板/JSON 导入（#2036，Rust 中卡）
+- **目标**：
+  - `services/config_template.rs`：导出含 route 服务器（route 配置无秘密，原样透出）；导入按 **routesLast** 排序（先建成员后建 route），route 引用校验复用 normalize_route_cfg。
+  - `services/settings_import.rs`：导入排序 routesLast（isRouteDefinition 判定：type=route 或无 type 但有 route 块）。
+- **前置**：T23.3。**落点**：`src-tauri/src/services/config_template.rs`、`src-tauri/src/services/settings_import.rs`。
+- **验收**：cargo 单测（混合导入排序、route 定义判定、模板导出含 route、导入后 route 可用）；全量 cargo test --lib。
+- **回归**：cargo test --lib + 冒烟（导出含 route 的配置 → 清库导入 → route 与成员全部就位且 route 状态 ok）。
+
+### T24.3 route 运行时补全：索引随动 + 成员可见性（#2030，Rust 中卡）
+- **目标**：
+  - `services/route_server_service.rs`：refresh_route_entry 重评后，若投影工具集变化 → 触发 smart_routing 索引增量同步（节流：失败 60s 内不重试，对齐上游 ROUTE_INDEX_RETRY_MS）。
+  - 成员 owner 可见性：route owner（非 admin）的成员解析叠加 data_scope::server_visible(owner, member)（对齐上游 canRouteOwnerUse）。
+- **前置**：T23.3。**落点**：`src-tauri/src/services/route_server_service.rs`、`src-tauri/src/smart_routing/index.rs`（如需增量接口）。
+- **验收**：cargo 单测（工具集变化触发索引同步、节流、owner 不可见成员被过滤）；全量 cargo test --lib。
+- **回归**：cargo test --lib + 冒烟（成员上下线 → $smart 搜索结果随动；非 admin owner 的 route 不解析其不可见成员）。
+
+### T24.4 UI：连接字段优先 + 可选元数据折叠（#2034，UI 中卡）
+- **目标**：`frontend/src/components/server-form/ConnectionSection.tsx` 重排——连接配置（URL/command/route）置顶，可选元数据（description/tags/repositoryUrl/documentationUrl）折叠为「可选元数据（n）」 disclosure（serverFormUi +countServerMetadataFields/hasServerMetadata）；FormPrimitives 微调。
+- **前置**：无。**落点**：`frontend/src/components/server-form/ConnectionSection.tsx`、`frontend/src/utils/serverFormUi.ts`。
+- **验收**：vitest（折叠计数、展开/收起、既有表单测试不回归）；tsc。
+- **回归**：vitest 全量 + 表单冒烟（新建/编辑服务器各 tab 正常）。
+
+### T24.5 UI：Market 能力徽标 + 筛选（#2035，UI 中卡）
+- **目标**：新 `frontend/src/components/CapabilityBadges.tsx`（apps/skills/events 徽标，label/图标双形态）；MarketServerCard/MarketServerDetail 接入；HostedMarket capability 筛选（registry.capability）；types +MarketServerCapability；2 i18n 键（server.mcpAppLabel、registry.capability）× 10 语。
+- **前置**：无。**落点**：`frontend/src/components/CapabilityBadges.tsx`（新）、`MarketServerCard.tsx`、`MarketServerDetail.tsx`、`HostedMarket.tsx`、`types/index.ts`、`locales/*.json`。
+- **验收**：vitest（徽标渲染、筛选）；i18n-check 10 语 PASS。
+- **回归**：vitest 全量 + Market 冒烟（带能力标记的条目显示徽标、筛选生效）。
