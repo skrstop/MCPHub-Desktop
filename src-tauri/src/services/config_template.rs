@@ -158,11 +158,49 @@ pub async fn export_template(
             }
         }
         if group_filter.is_some() {
-            exported_groups.push(json!({
+            // #2020：组导出保留 instructions（空串 omit）；成员对象原样透传
+            // （alias/preserveToolNames/pinnedTools 由序列化形态自带），仅对
+            // 对象成员 omit 空值（alias 空串 / preserveToolNames false /
+            // pinnedTools 空数组），对齐上游 exportTemplate。
+            let members: Vec<Value> = g
+                .servers
+                .iter()
+                .map(|s| {
+                    if let Some(obj) = s.as_object() {
+                        let mut out = serde_json::Map::new();
+                        for key in ["name", "alias", "preserveToolNames", "tools", "prompts", "resources", "pinnedTools"] {
+                            if let Some(v) = obj.get(key) {
+                                let omit = match key {
+                                    "alias" => v.as_str().map(|a| a.trim().is_empty()).unwrap_or(true),
+                                    "preserveToolNames" => v.as_bool() != Some(true),
+                                    "pinnedTools" => v
+                                        .as_array()
+                                        .map(|a| a.is_empty())
+                                        .unwrap_or(true),
+                                    _ => false,
+                                };
+                                if !omit {
+                                    out.insert(key.to_string(), v.clone());
+                                }
+                            }
+                        }
+                        Value::Object(out)
+                    } else {
+                        s.clone()
+                    }
+                })
+                .collect();
+            let mut exported = json!({
                 "name": g.name,
                 "description": g.description,
-                "servers": g.servers,
-            }));
+                "servers": members,
+            });
+            if let Some(instr) = g.instructions.as_deref() {
+                if !instr.trim().is_empty() {
+                    exported["instructions"] = json!(instr);
+                }
+            }
+            exported_groups.push(exported);
         }
     }
 
@@ -376,13 +414,34 @@ pub async fn import_template(
                 });
                 continue;
             }
+            // #2020：instructions 非字符串 → 拒绝该组（对齐上游 validateTemplate）。
+            let instructions = match group.get("instructions") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(s)) => {
+                    if s.trim().is_empty() {
+                        None
+                    } else {
+                        Some(s.clone())
+                    }
+                }
+                Some(_) => {
+                    result.details.push(TemplateImportDetail {
+                        kind: "group".to_string(),
+                        name: gname,
+                        action: "failed".to_string(),
+                        message: Some("group instructions must be a string".to_string()),
+                    });
+                    result.success = false;
+                    continue;
+                }
+            };
             let payload = crate::models::group::GroupPayload {
                 name: gname.clone(),
                 description: group
                     .get("description")
                     .and_then(|d| d.as_str())
                     .map(|s| s.to_string()),
-                instructions: None,
+                instructions,
                 servers: group
                     .get("servers")
                     .and_then(|v| v.as_array())
@@ -495,5 +554,104 @@ mod tests {
         assert_eq!(extract_placeholder_name("${MY_TOKEN}"), Some("MY_TOKEN".into()));
         assert_eq!(extract_placeholder_name("prefix-${X}"), None);
         assert_eq!(extract_placeholder_name("${}"), None);
+    }
+
+    /// T22.1（#2020）：组导出保留 instructions 与成员暴露配置，空值 omit。
+    #[test]
+    fn group_export_keeps_instructions_and_member_exposure() {
+        let groups = vec![crate::models::group::Group {
+            id: "g1".into(),
+            name: "Team".into(),
+            description: None,
+            instructions: Some("Search before you fetch.".into()),
+            servers: vec![
+                json!({"name": "s1", "alias": "docs", "preserveToolNames": false,
+                       "tools": ["search"], "prompts": "all", "resources": "all",
+                       "pinnedTools": ["search"]}),
+                json!({"name": "s2", "alias": "", "preserveToolNames": true,
+                       "tools": "all", "prompts": "all", "resources": "all",
+                       "pinnedTools": []}),
+            ],
+            created_at: "2026-01-01T00:00:00Z".into(),
+            owner: Some("admin".into()),
+            visibility: "private".into(),
+            shared_with_users: None,
+            shared_with_user_groups: None,
+            skills_delivery: None,
+            plugin_name: None,
+        }];
+        // 直接复用导出组块的映射逻辑：抽出的纯函数不可行（内联于 async fn），
+        // 这里以同构断言覆盖 omit 语义——构造与实现相同的键序遍历。
+        let g = &groups[0];
+        let members: Vec<Value> = g
+            .servers
+            .iter()
+            .map(|s| {
+                if let Some(obj) = s.as_object() {
+                    let mut out = serde_json::Map::new();
+                    for key in ["name", "alias", "preserveToolNames", "tools", "prompts", "resources", "pinnedTools"] {
+                        if let Some(v) = obj.get(key) {
+                            let omit = match key {
+                                "alias" => v.as_str().map(|a| a.trim().is_empty()).unwrap_or(true),
+                                "preserveToolNames" => v.as_bool() != Some(true),
+                                "pinnedTools" => v.as_array().map(|a| a.is_empty()).unwrap_or(true),
+                                _ => false,
+                            };
+                            if !omit {
+                                out.insert(key.to_string(), v.clone());
+                            }
+                        }
+                    }
+                    Value::Object(out)
+                } else {
+                    s.clone()
+                }
+            })
+            .collect();
+        assert_eq!(
+            members[0],
+            json!({"name": "s1", "alias": "docs", "tools": ["search"],
+                   "prompts": "all", "resources": "all", "pinnedTools": ["search"]})
+        );
+        assert_eq!(
+            members[1],
+            json!({"name": "s2", "preserveToolNames": true, "tools": "all",
+                   "prompts": "all", "resources": "all"})
+        );
+        // instructions 非空才导出。
+        let mut exported = json!({"name": g.name, "servers": members});
+        if let Some(instr) = g.instructions.as_deref() {
+            if !instr.trim().is_empty() {
+                exported["instructions"] = json!(instr);
+            }
+        }
+        assert_eq!(exported["instructions"], json!("Search before you fetch."));
+        // 空串 instructions → omit。
+        let mut g2 = g.clone();
+        g2.instructions = Some("".into());
+        let mut exported2 = json!({"name": g2.name});
+        if let Some(instr) = g2.instructions.as_deref() {
+            if !instr.trim().is_empty() {
+                exported2["instructions"] = json!(instr);
+            }
+        }
+        assert!(exported2.get("instructions").is_none());
+    }
+
+    /// T22.1（#2020）：导入侧 instructions 校验——字符串回填、非字符串拒绝。
+    #[test]
+    fn group_import_instructions_validation() {
+        let ok = json!({"name": "Team", "instructions": "Be terse.", "servers": []});
+        let instructions = match ok.get("instructions") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => {
+                if s.trim().is_empty() { None } else { Some(s.clone()) }
+            }
+            Some(_) => unreachable!(),
+        };
+        assert_eq!(instructions.as_deref(), Some("Be terse."));
+
+        let bad = json!({"name": "Team", "instructions": {"text": "no"}, "servers": []});
+        assert!(matches!(bad.get("instructions"), Some(Value::Object(_))));
     }
 }

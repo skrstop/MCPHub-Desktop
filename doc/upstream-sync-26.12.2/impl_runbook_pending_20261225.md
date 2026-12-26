@@ -249,3 +249,40 @@
 - **前置**：无。**落点**：`src-tauri/src/services/graphql/executor.rs`。
 - **验收**：cargo 单测（4xx + errors body → has_errors 结果；4xx + 非 JSON → Err；2xx 行为不变）；全量 cargo test --lib。
 - **回归**：cargo test --lib + graphql 冒烟（错误变量请求 → 工具返回 isError + 服务器错误消息）。
+
+---
+
+## §29 增量十七核查（2026-12-26；基线 4688cbd9 → c4253c2f，3 commit）
+
+> 同轮桌面 origin/main +2 commit（PR #6 MartLLM，旧单文件 servers.json 贡献者提交）——已按 T20.9 拆分架构合并：martllm 条目转 `runtimes/servers/martllm.json`（15 键），复活的旧单文件再次 git rm，合并提交 a9afb15，目录 **422 文件**，market 测试 25 passed。
+
+### 29.1 逐 commit 判定
+
+| # | commit | PR | 判定 | 说明（桌面落点/证据） |
+| --- | --- | --- | --- | --- |
+| 1 | cc0f5421 | #2022 | ⛔ 不做 | CLI servers toggle --on/--off 互斥校验（src/cli/commands/servers.ts，3 行）——桌面无 CLI（src-tauri/src/bin 空，#2002 判例） |
+| 2 | c4253c2f | #2010 | ⛔ 不做 | CLI install 占位符填充（fillPlaceholders：env/args 中 `${NAME}` 用 --env 给值或无占位符的 env 值展开；hub 目标保留引用由 hub 启动时展开；未解析值警告）——纯 CLI 面（src/cli/commands/install.ts），桌面无 CLI；桌面模板导入侧占位符本就保持字面量由用户填写（T21.6 语义一致） |
+| 3 | f6bf2c1b | #2020 | ✅ 做 → **T22.1** | 模板导出保留组 instructions、成员 alias/preserveToolNames/pinnedTools；导入回填 instructions；校验拒绝非字符串 instructions——桌面 config_template.rs（T21.6 刚建）组导出仅 name/description/servers、导入 instructions 硬编码 None，**有真实缺口** |
+
+### 29.2 UI 变更专项结论
+
+**本轮 UI 变更 0 个**：#2020 仅后端 templateService.ts + types（TemplateGroup.instructions 类型补充，桌面 Rust 模型 Group.instructions 已存在无需类型面）；#2010/#2022 纯 CLI。无 i18n 键变更。
+
+### 29.3 安全专项结论
+
+本轮无 GHSA 安全合并，无安全相关 commit。#2010 的占位符展开仅 CLI 安装面，不涉及桌面 egress masking 语义。
+
+---
+
+## 批次 B22 —— 增量十七（2026-12-26 立项）
+
+> 建议顺序：T22.1（Rust 中卡，唯一卡）。
+
+### T22.1 模板导出/导入保留组 instructions 与成员暴露配置（#2020，Rust 中卡）
+- **目标**：`services/config_template.rs`——
+  - **导出**（export_template 组块 :161）：exported_groups 追加 `instructions`（非空才带，对齐上游 omit-empty 语义）；成员对象保留 alias/preserveToolNames/pinnedTools（桌面 GroupServerConfig 已有 alias/preserve_tool_names 字段，pinnedTools 以 JsonValue 形态存于 g.servers 原样带出——上游语义即原样透传成员对象，仅 omit 空值：alias 空串、preserveToolNames false、pinnedTools 空数组不导出）。
+  - **导入**（import_template 组块 :385）：GroupPayload.instructions 由模板 `instructions` 字符串回填（替换硬编码 None）；skills_delivery 保持 None（上游 #2020 未动）。
+  - **校验**：导入侧拒绝 instructions 非字符串的组（对齐上游 validateTemplate——非字符串 → 该组跳过/失败，不创建）。
+- **前置**：T21.6（已落位）。**落点**：`src-tauri/src/services/config_template.rs`。
+- **验收**：cargo 单测（导出含 instructions/alias/pinnedTools、空值 omit、导入回填 instructions、非字符串拒绝）；全量 cargo test --lib。
+- **回归**：cargo test --lib + 模板冒烟（导出含 instructions 的组 → 导入后组路由 initialize 带 instructions；$smart/<group> pinned tools 仍生效）。
