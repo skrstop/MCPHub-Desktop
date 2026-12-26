@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { CapabilitySummary } from '../types';
 
 /**
  * Detect whether running inside a Tauri desktop app.
@@ -1749,6 +1750,7 @@ export function transformTauriResponse(command: string, result: unknown): unknow
       recovery: (si.recovery as { attempts: number; lastAttemptAt?: string; nextAttemptAt?: string } | undefined) ?? undefined,
       version: (st?.serverVersion as string | undefined) ?? undefined,
       protocolVersion: (st?.protocolVersion as string | undefined) ?? undefined,
+      capabilitySummary: (st?.capabilitySummary as CapabilitySummary | undefined) ?? undefined,
       tools: si.tools ?? [],
       prompts: si.prompts ?? [],
       resources: si.resources ?? [],

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::HashMap;
 
 /// MCP server transport type, mirrors the original TypeScript ServerConfig
@@ -209,6 +210,43 @@ pub struct RouteValidationStatus {
     pub checked_at: String,
     pub members: Vec<RouteMemberStatus>,
 }
+
+/// Upstream capability summary (upstream #2019 `UpstreamCapabilitySummary`):
+/// which optional upstream capabilities the dashboard should surface.
+/// Desktop scope: skills/events are extension *declarations* only (no catalog
+/// pull — the desktop has no events consumer and skills ride the existing
+/// proxy_skills pass-through).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CapabilitySummary {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skills: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub events: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub apps: bool,
+}
+
+/// Summarize upstream capabilities from the raw extensions map
+/// (upstream summarizeUpstreamCapabilities desktop port). Returns None when
+/// nothing notable is declared.
+pub fn summarize_capability_extensions(extensions: Option<&serde_json::Value>) -> Option<CapabilitySummary> {
+    let Some(Value::Object(map)) = extensions else {
+        return None;
+    };
+    let has = |key: &str| map.contains_key(key);
+    let summary = CapabilitySummary {
+        skills: has(crate::mcp::upstream_skills::SKILLS_EXTENSION_ID),
+        events: has("io.modelcontextprotocol/events"),
+        apps: has(crate::mcp::mcp_apps::MCP_APPS_EXTENSION_ID),
+    };
+    if summary.skills || summary.events || summary.apps {
+        Some(summary)
+    } else {
+        None
+    }
+}
+
 
 /// Proxychains4 proxy configuration for STDIO servers (upstream field kept for
 /// config round-tripping; the desktop runtime does not yet spawn proxychains).
@@ -574,6 +612,10 @@ pub struct ServerStatus {
     /// (upstream #2014 `serverInfoName`); used by route identity comparison.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_info_name: Option<String>,
+    /// Upstream capability summary (upstream #2019): skills/events extension
+    /// declarations + MCP Apps capability, captured at connect time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability_summary: Option<CapabilitySummary>,
 }
 
 /// A single MCP tool exposed by a server
@@ -744,5 +786,38 @@ mod tag_tests {
         let cfg2: ServerConfig =
             serde_json::from_str(r#"{"name":"s","type":"stdio","tags":["a","b"]}"#).unwrap();
         assert_eq!(cfg2.tags, Some(vec!["a".to_string(), "b".to_string()]));
+    }
+}
+
+#[cfg(test)]
+mod capability_summary_tests {
+    use super::*;
+
+    /// T23.2（#2019）：extensions 摘要——skills/events/apps 声明透出，
+    /// 无声明返回 None。
+    #[test]
+    fn summarizes_extension_declarations() {
+        let ext = serde_json::json!({
+            "io.modelcontextprotocol/skills": {},
+            "io.modelcontextprotocol/events": { "delivery": "server" }
+        });
+        let s = summarize_capability_extensions(Some(&ext)).unwrap();
+        assert!(s.skills && s.events && !s.apps);
+
+        let ext = serde_json::json!({ "io.modelcontextprotocol/ui": { "mimeTypes": ["text/html;profile=mcp-app"] } });
+        let s = summarize_capability_extensions(Some(&ext)).unwrap();
+        assert!(!s.skills && !s.events && s.apps);
+
+        assert!(summarize_capability_extensions(None).is_none());
+        assert!(summarize_capability_extensions(Some(&serde_json::json!({}))).is_none());
+        assert!(summarize_capability_extensions(Some(&serde_json::json!("not-an-object"))).is_none());
+    }
+
+    /// camelCase 序列化形态（前端消费契约）。
+    #[test]
+    fn serializes_camel_case_omitting_false() {
+        let s = CapabilitySummary { skills: true, events: false, apps: false };
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(v, serde_json::json!({ "skills": true }));
     }
 }

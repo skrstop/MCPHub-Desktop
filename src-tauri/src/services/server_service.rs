@@ -2079,6 +2079,7 @@ pub async fn add_server_service(
         server_version: None,
         protocol_version: None,
         server_info_name: None,
+        capability_summary: None,
     };
     let recovery_info = crate::mcp::recovery::get(&status.name).await;
     Ok(egress(ServerInfo { config: saved, status, tools: vec![], prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None, route_status: None }))
@@ -2240,6 +2241,7 @@ async fn update_server_locked(
             server_version: None,
             protocol_version: None,
             server_info_name: None,
+            capability_summary: None,
         };
         let recovery_info = crate::mcp::recovery::get(&status.name).await;
         return Ok(egress(ServerInfo { config: saved, status, tools: vec![], prompts: Vec::new(), resources: Vec::new(), recovery: recovery_info, hidden_values: None, route_status: None }));
@@ -2264,6 +2266,7 @@ async fn update_server_locked(
                 server_version: None,
                 protocol_version: None,
                 server_info_name: None,
+                capability_summary: None,
             },
             vec![],
         ));
@@ -2324,6 +2327,7 @@ pub async fn reload_server_service(
         server_version: None,
         protocol_version: None,
         server_info_name: None,
+        capability_summary: None,
     }))
 }
 

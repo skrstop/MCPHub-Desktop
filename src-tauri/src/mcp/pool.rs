@@ -494,6 +494,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
                 server_version: None,
                 protocol_version: None,
                 server_info_name: None,
+                capability_summary: None,
             });
     }
     let per_session_client = cfg.per_session_client.unwrap_or(false);
@@ -537,6 +538,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
             server_version: None,
             protocol_version: None,
             server_info_name: None,
+            capability_summary: None,
         };
         let mut map = pool().write().await;
         map.insert(name.clone(), PoolEntry { client: None, status: status.clone(), tools: vec![], prompts: Vec::new(), per_session_client, start_on_demand: cfg.start_on_demand.unwrap_or(false), is_remote });
@@ -590,6 +592,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
             server_version: None,
             protocol_version: None,
             server_info_name: None,
+            capability_summary: None,
         };
         let mut map = pool().write().await;
         map.insert(name.clone(), PoolEntry {
@@ -623,6 +626,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
                 server_version: None,
                 protocol_version: None,
                 server_info_name: None,
+                capability_summary: None,
             },
             tools: vec![],
             prompts: Vec::new(),
@@ -661,6 +665,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
                     server_version: None,
                     protocol_version: None,
                     server_info_name: None,
+                    capability_summary: None,
                 };
                 let mut map = pool().write().await;
                 map.insert(name.clone(), PoolEntry { client: None, status: status.clone(), tools: vec![], prompts: Vec::new(), per_session_client, start_on_demand: false, is_remote });
@@ -759,6 +764,9 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
                     server_version: running_version.clone(),
                     protocol_version: running_protocol.clone(),
                     server_info_name: None,
+                    capability_summary: crate::models::server::summarize_capability_extensions(
+                        entry_client.server_capability_extensions().as_ref(),
+                    ),
                 };
                 let mut map = pool().write().await;
                 map.insert(name.clone(), PoolEntry {
@@ -863,6 +871,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
                     server_version: None,
                     protocol_version: None,
                     server_info_name: None,
+                    capability_summary: None,
                 };
                 let mut map = pool().write().await;
                 map.insert(name.clone(), PoolEntry { client: None, status: status.clone(), tools: vec![], prompts: Vec::new(), per_session_client, start_on_demand: false, is_remote });
@@ -893,6 +902,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
                     server_version: None,
                     protocol_version: None,
                     server_info_name: None,
+                    capability_summary: None,
                 };
                 let mut map = pool().write().await;
                 map.insert(name.clone(), PoolEntry { client: None, status: status.clone(), tools: vec![], prompts: Vec::new(), per_session_client, start_on_demand: false, is_remote });
@@ -928,6 +938,7 @@ pub async fn connect_server(cfg: &ServerConfig) -> ServerStatus {
         server_version: None,
         protocol_version: None,
         server_info_name: None,
+        capability_summary: None,
     };
     let mut map = pool().write().await;
     map.insert(name.clone(), PoolEntry { client: None, status: status.clone(), tools: vec![], prompts: Vec::new(), per_session_client, start_on_demand: false, is_remote });
@@ -1257,6 +1268,7 @@ pub async fn upsert_route_entry(
         server_version: None,
         protocol_version: None,
         server_info_name: None,
+        capability_summary: None,
     };
     let mut map = pool().write().await;
     map.insert(
@@ -1966,6 +1978,7 @@ mod t181_prompt_tests {
             server_version: None,
             protocol_version: None,
             server_info_name: None,
+            capability_summary: None,
         };
         pool().write().await.insert(
             name.to_string(),
@@ -2147,7 +2160,7 @@ mod t181_e2e_pool_tests {
         let prompts = client.lock().await.list_prompts().await.expect("list");
         let status = ServerStatus {
             name: name.clone(), connected: true, starting: false, start_on_demand: false,
-            tool_count: 0, error: None, last_connected: None, server_version: None, protocol_version: None, server_info_name: None,
+            tool_count: 0, error: None, last_connected: None, server_version: None, protocol_version: None, server_info_name: None, capability_summary: None,
         };
         pool().write().await.insert(name.clone(), PoolEntry {
             client: Some(client), status, tools: vec![], prompts,

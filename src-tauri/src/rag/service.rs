@@ -2563,6 +2563,7 @@ pub async fn builtin_server_info() -> Option<crate::models::server::ServerInfo> 
             server_version: None,
             protocol_version: None,
             server_info_name: None,
+            capability_summary: None,
         },
         tools,
         prompts,

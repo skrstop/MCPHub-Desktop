@@ -62,6 +62,7 @@ pub async fn list_servers(session: tauri::State<'_, SessionState>) -> Result<Vec
                 server_version: None,
                 protocol_version: None,
                 server_info_name: None,
+                capability_summary: None,
             },
             vec![],
         ));
@@ -255,6 +256,7 @@ pub async fn search_servers(
                 server_version: None,
                 protocol_version: None,
                 server_info_name: None,
+                capability_summary: None,
             },
             vec![],
         ));
@@ -361,6 +363,7 @@ pub async fn get_server(session: tauri::State<'_, SessionState>, name: String) -
                 server_version: None,
                 protocol_version: None,
                 server_info_name: None,
+                capability_summary: None,
             },
             vec![],
         ));

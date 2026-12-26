@@ -680,6 +680,12 @@ export interface ProxychainsConfig {
 }
 
 // Server config types
+export interface CapabilitySummary {
+  skills?: boolean;
+  events?: boolean;
+  apps?: boolean;
+}
+
 export interface ServerRouteConfig {
   primary: string;
   requireIdentical?: boolean;
@@ -888,6 +894,8 @@ export interface Server {
   serverInfoName?: string;
   /** Live member validation state for type='route' servers (#2014). */
   routeStatus?: RouteValidationStatus;
+  /** Upstream capability summary (#2019): skills/events/apps declarations. */
+  capabilitySummary?: CapabilitySummary;
   // Resolved npx/uvx package version + registry update hint for stdio servers
   // (#1166). Runtime state at the top level, like `version`.
   packageVersion?: string;

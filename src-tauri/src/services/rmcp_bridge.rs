@@ -3871,7 +3871,7 @@ mod t181_bridge_prompt_tests {
         assert_eq!(prompts.len(), 2, "fixture server has 2 prompts");
         let status = crate::models::server::ServerStatus {
             name: srv.clone(), connected: true, starting: false, start_on_demand: false,
-            tool_count: 0, error: None, last_connected: None, server_version: None, protocol_version: None, server_info_name: None,
+            tool_count: 0, error: None, last_connected: None, server_version: None, protocol_version: None, server_info_name: None, capability_summary: None,
         };
         crate::mcp::pool::pool().write().await.insert(
             srv.clone(),

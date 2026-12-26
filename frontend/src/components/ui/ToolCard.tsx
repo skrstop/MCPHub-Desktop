@@ -433,6 +433,11 @@ const ToolCard = ({ tool, server, routeStatus, isNew = false, readOnly = false, 
             {toolDisplayName}
           </span>
           {isNew && <span className="hub-tag accent">{t('tool.new')}</span>}
+          {Boolean(tool._meta && ((tool._meta as Record<string, unknown>).ui || (tool._meta as Record<string, unknown>)['ui/resourceUri'])) && (
+            <span className="hub-tag accent" title={t('tool.mcpAppHint')}>
+              {t('tool.mcpApp')}
+            </span>
+          )}
           {/* Smart Routing meta tools + Code Mode entry points: highlighted so
               users see they belong to the $smart access point, not the
               server's own toolset. */}
