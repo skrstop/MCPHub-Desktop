@@ -2679,6 +2679,8 @@
     "groups": "分组",
     "serversInGroup": "个服务器",
     "envVarsNeeded": "所需环境变量 — 请在使用导入的服务器前设置这些变量：",
+    "serversWaiting": "等待凭据——以下服务器已导入，但在补齐取值前保持断连：",
+    "serversFailed": "导入失败：",
     "importResult": "服务器：创建 {{serversCreated}} 个，跳过 {{serversSkipped}} 个。分组：创建 {{groupsCreated}} 个，跳过 {{groupsSkipped}} 个。"
   },
   "cost": {

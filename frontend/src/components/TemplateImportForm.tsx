@@ -1,12 +1,16 @@
 import React, { useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { apiPost } from '@/utils/fetchInterceptor';
-import { ConfigTemplate, TemplateImportResult } from '@/types';
+import { ConfigTemplate, TemplateImportDetail, TemplateImportResult } from '@/types';
 
 interface TemplateImportFormProps {
   onSuccess: () => void;
   onCancel: () => void;
 }
+
+// #2038：有失败项或缺变量的服务器需要用户跟进——此时不自动关闭表单。
+const needsAttention = ({ action, missingEnvVars }: TemplateImportDetail): boolean =>
+  action === 'failed' || Boolean(missingEnvVars?.length);
 
 const TemplateImportForm: React.FC<TemplateImportFormProps> = ({ onSuccess, onCancel }) => {
   const { t } = useTranslation();
@@ -15,6 +19,8 @@ const TemplateImportForm: React.FC<TemplateImportFormProps> = ({ onSuccess, onCa
   const [isImporting, setIsImporting] = useState(false);
   const [result, setResult] = useState<TemplateImportResult | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const waiting = result?.details.filter((detail) => detail.missingEnvVars?.length) ?? [];
+  const failed = result?.details.filter((detail) => detail.action === 'failed') ?? [];
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     setError(null);
@@ -75,9 +81,12 @@ const TemplateImportForm: React.FC<TemplateImportFormProps> = ({ onSuccess, onCa
       const response = await apiPost('/templates/import', template);
 
       if (response.data) {
-        setResult(response.data as TemplateImportResult);
-        if (response.data.success) {
+        const imported = response.data as TemplateImportResult;
+        setResult(imported);
+        if (imported.success) {
           onSuccess();
+          // #2038：全部服务器就绪（无失败/缺变量）→ 自动关闭表单。
+          if (!imported.details.some(needsAttention)) onCancel();
         }
       } else {
         setError(response.message || t('template.importFailed'));
@@ -118,15 +127,31 @@ const TemplateImportForm: React.FC<TemplateImportFormProps> = ({ onSuccess, onCa
                 groupsSkipped: result.groupsSkipped,
               })}
             </p>
-            {result.requiredEnvVars.length > 0 && (
-              <div className="mt-2 p-2 bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-700/60 rounded">
-                <p className="text-sm font-medium text-orange-800 dark:text-orange-300">
-                  {t('template.envVarsNeeded')}
+            {/* #2038：per-server 等待凭据分区（替换原全局 requiredEnvVars 提示）。 */}
+            {waiting.length > 0 && (
+              <div className="mt-2 p-2 bg-orange-50 dark:bg-orange-900/20 border border-orange-200 dark:border-orange-700/60 rounded text-sm">
+                <p className="font-medium text-orange-800 dark:text-orange-300">
+                  {t('template.serversWaiting')}
                 </p>
-                <ul className="mt-1 text-sm text-orange-700 dark:text-orange-300">
-                  {result.requiredEnvVars.map((v) => (
-                    <li key={v} className="font-mono">
-                      {v}
+                <ul className="mt-1 text-orange-700 dark:text-orange-300">
+                  {waiting.map(({ name, missingEnvVars }) => (
+                    <li key={name}>
+                      {name}: <span className="font-mono">{missingEnvVars?.join(', ')}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {failed.length > 0 && (
+              <div className="mt-2 p-2 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-700/60 rounded text-sm">
+                <p className="font-medium text-red-800 dark:text-red-300">
+                  {t('template.serversFailed')}
+                </p>
+                <ul className="mt-1 text-red-700 dark:text-red-300">
+                  {failed.map(({ name, message }) => (
+                    <li key={name}>
+                      {name}
+                      {message ? `: ${message}` : ''}
                     </li>
                   ))}
                 </ul>

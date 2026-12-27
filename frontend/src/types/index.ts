@@ -1564,6 +1564,8 @@ export interface TemplateImportDetail {
   name: string;
   action: 'created' | 'skipped' | 'failed';
   message?: string;
+  /** #2038：该服务器引用但环境无值的 ${VAR} 名——非空 = 等待凭据/环境值。 */
+  missingEnvVars?: string[];
 }
 
 // Context Footprint cost DTOs

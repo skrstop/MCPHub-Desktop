@@ -2679,6 +2679,8 @@
     "groups": "Groups",
     "serversInGroup": "server(s)",
     "envVarsNeeded": "Required Environment Variables — set these before using the imported servers:",
+    "serversWaiting": "Waiting for credentials — these servers were imported but stay disconnected until values are set:",
+    "serversFailed": "Failed to import:",
     "importResult": "Servers: {{serversCreated}} created, {{serversSkipped}} skipped. Groups: {{groupsCreated}} created, {{groupsSkipped}} skipped."
   },
   "cost": {

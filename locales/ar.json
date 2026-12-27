@@ -2931,6 +2931,8 @@
     "groups": "المجموعات",
     "serversInGroup": "خادم/خوادم",
     "envVarsNeeded": "متغيرات البيئة المطلوبة — عيّنها قبل استخدام الخوادم المستوردة:",
+    "serversWaiting": "في انتظار بيانات الاعتماد — تم استيراد هذه الخوادم لكنها تبقى غير متصلة حتى يتم تعيين القيم:",
+    "serversFailed": "فشل الاستيراد:",
     "importResult": "الخوادم: تم إنشاء {{serversCreated}}، وتم تخطي {{serversSkipped}}. المجموعات: تم إنشاء {{groupsCreated}}، وتم تخطي {{groupsSkipped}}."
   },
   "cost": {

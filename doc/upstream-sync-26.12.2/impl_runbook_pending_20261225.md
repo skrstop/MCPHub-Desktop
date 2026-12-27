@@ -514,16 +514,26 @@
 
 > 建议顺序：T25.1（数据）→ T25.2（Rust+UI 中卡）。
 
-### T25.1 catalog 并入 7 条目（#2029/#2056/#2052/#2050/#2045/#2060/#2061，数据卡）
+### T25.1 ✅ catalog 并入 7 条目（#2029/#2056/#2052/#2050/#2045/#2060/#2061，数据卡）——2026-12-27 完成
+- **实现**：7 单文件逐字节拷入（foragent/carbium/chroma-audio/gradually-ai-benchmarks/whichprogram/agentschat/warmr），423 → **430**（与上游 `ls servers/*.json | wc -l` 对齐）；逐文件 diff identical；build.rs 重聚合产物 430 键、7 新键全在。
+- **验证**：cargo market 25 passed；vitest marketInstallation 431 passed。
 - **目标**：从上游 `servers/` 逐字节拷贝 7 个单文件到 `src-tauri/runtimes/servers/`：foragent（378 行）、carbium（62）、chroma-audio（49）、gradually-ai-benchmarks（155）、whichprogram（66，hosted）、agentschat（67）、warmr（59，hosted）。目录 423 → **430**（与上游对齐）。
 - **前置**：无（T20.9 结构已落位，纯拷文件 + cargo build 重聚合）。
 - **验收**：目录计数 430；逐文件与上游 diff identical；聚合产物 JSON 校验；market 测试通过；Market 页七卡可见（hosted 条目安装默认值正确）。
 - **回归**：cargo test --lib market + vitest marketInstallation。
 
-### T25.2 模板导入后自动连接 + per-server 缺变量/失败分区（#2038，Rust+UI 中卡）
+### T25.2 ✅ 模板导入后自动连接 + per-server 缺变量/失败分区（#2038，Rust+UI 中卡）——2026-12-27 完成
+- **实现**：
+  - 后端 `config_template.rs`：①TemplateImportDetail +`missing_env_vars`（camelCase，skip none）；②`find_missing_variables`（桌面等价 findMissingVariables）——收集 env 值/headers 值/args/url 中的 `${VAR}` 引用（去重保序），进程环境无值（含空串，对齐上游 `!values[name]`）即缺失；disabled 服务器跳过探测；③导入循环：created 且无缺失 → `created_to_connect`，循环后 tokio::spawn 逐台 `pool::connect_server`（fire-and-forget，日志记 connected）；有缺失保持断连；④requiredEnvVars 非字符串数组 → 整体拒绝（对齐上游 validateTemplate，替换原静默滤除非字符串项）。
+  - 前端：TemplateImportForm——`needsAttention`（failed 或 missingEnvVars 非空）；导入成功且无需关注 → 自动 onCancel 关闭；「等待凭据」橙色分区（per-server 缺失变量列表）+「失败」红色分区（per-server 消息）替换原全局 requiredEnvVars 提示；types TemplateImportDetail +missingEnvVars；GroupsPage onSuccess 改为仅刷新（关闭由表单自管，否则「保持打开」语义被无条件关窗抵消）。
+  - i18n：+2 键（template.serversWaiting/serversFailed）×10 语（2932 键）。
+- **测试**：Rust +2（find_missing_variables 全槽位覆盖/去重/空串缺失、requiredEnvVars 非法拒绝）；vitest +3（自动关闭/等待分区保持打开/失败分区消息）。
+- **验证**：cargo test --lib（excl nlu）**933 passed / 0 failed**；tsc 0 error；vitest **157 files / 2960 tests** 全绿；i18n 2932 ×10 PASS。
 - **目标**：
   - `services/config_template.rs`：①TemplateImportDetail +`missing_env_vars`（Option<Vec<String>>，camelCase missingEnvVars）——导入的服务器逐台探测缺失变量（复用桌面变量探测面：credentialTemplate 槽位/env/headers 占位符 → 环境无值即缺失；disabled 服务器跳过探测）；②导入成功后对 **action=created 且无缺失变量** 的服务器触发连接（复用 pool connect 路径，fire-and-forget 不阻塞导入响应；有缺失变量的保持断连——编辑补值或重启后连接，对齐上游 startImportedServers 语义）；③requiredEnvVars 校验收紧（非字符串数组 → 拒绝，对齐上游 validateTemplate）。
   - `frontend/src/components/TemplateImportForm.tsx`：①`needsAttention`（action=failed 或 missingEnvVars 非空）——导入成功且全部无需关注时自动 onCancel 关闭；②「等待凭据」分区（橙色，per-server 缺失变量列表）+「失败」分区（红色，per-server 错误），替换原全局 requiredEnvVars 提示；③types TemplateImportDetail +missingEnvVars；调用点（GroupsPage 等）适配。
 - **前置**：T21.6/T22.1（已落位）。**落点**：`src-tauri/src/services/config_template.rs`、`src-tauri/src/services/http_server.rs`（如需）、`frontend/src/components/TemplateImportForm.tsx`、`frontend/src/types/index.ts`。
 - **验收**：cargo 单测（missing_env_vars 探测三态：无缺失/有缺失/disabled 跳过；导入后连接触发；requiredEnvVars 非法拒绝）；vitest（表单分区渲染、自动关闭逻辑）；tsc 0 error；全量 cargo test --lib + vitest。
 - **回归**：全量 + 冒烟（导出含 env 占位符服务器的模板 → 导入 → 无缺失服务器自动连接、有缺失服务器出现在等待分区且保持断连）。
+
+- **B25 全量验证（2026-12-27）**：cargo 933 passed / 0 failed（excl nlu——graphrag WIP 挂起测试，非本线）；tsc 0 error；vitest 157 files / 2960 tests；i18n 2932 键 ×10 语；catalog 430 键与上游逐字节一致。

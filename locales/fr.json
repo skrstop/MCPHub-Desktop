@@ -2679,6 +2679,8 @@
     "groups": "Groupes",
     "serversInGroup": "serveur(s)",
     "envVarsNeeded": "Variables d'environnement requises — définissez-les avant d'utiliser les serveurs importés :",
+    "serversWaiting": "En attente d'identifiants — ces serveurs ont été importés mais restent déconnectés jusqu'à la définition des valeurs :",
+    "serversFailed": "Échec de l'import :",
     "importResult": "Serveurs : {{serversCreated}} créés, {{serversSkipped}} ignorés. Groupes : {{groupsCreated}} créés, {{groupsSkipped}} ignorés."
   },
   "cost": {

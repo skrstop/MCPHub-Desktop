@@ -2679,6 +2679,8 @@
     "groups": "Nhóm",
     "serversInGroup": "máy chủ",
     "envVarsNeeded": "Các Biến Môi trường cần thiết — hãy cấu hình chúng trước khi sử dụng các máy chủ vừa nhập:",
+    "serversWaiting": "Đang chờ thông tin xác thực — các máy chủ này đã được nhập nhưng vẫn ngắt kết nối cho đến khi đặt giá trị:",
+    "serversFailed": "Nhập thất bại:",
     "importResult": "Máy chủ: {{serversCreated}} đã tạo, {{serversSkipped}} bỏ qua. Nhóm: {{groupsCreated}} đã tạo, {{groupsSkipped}} bỏ qua."
   },
   "cost": {

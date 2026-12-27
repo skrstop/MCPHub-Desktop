@@ -691,6 +691,20 @@
 
 ---
 
+## 24. B25 批次人工冒烟（2026-12-27：T25.1/T25.2）🔴
+
+### T25.1 catalog ×7
+- [ ] Market 页可见 foragent/carbium/chroma-audio/gradually-ai-benchmarks/whichprogram/agentschat/warmr 七张新卡
+- [ ] hosted 条目（whichprogram/warmr）安装默认值正确（HTTP 形态）
+
+### T25.2 模板导入自动连接（#2038）
+- [ ] 导出含 env 占位符服务器的模板 → 清库导入 → 无缺失变量服务器自动连接（状态 connected）
+- [ ] 有缺失变量服务器出现在「等待凭据」分区（列出变量名）且保持断连
+- [ ] 全部服务器就绪时导入表单自动关闭；有失败/缺变量时保持打开
+- [ ] requiredEnvVars 非字符串数组的模板 → 导入被拒（错误提示）
+
+---
+
 ## 附：快速回归命令（冒烟前先跑一遍确认基线）
 
 ```bash

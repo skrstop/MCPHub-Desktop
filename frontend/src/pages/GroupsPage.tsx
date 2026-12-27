@@ -233,7 +233,8 @@ const GroupsPage: React.FC = () => {
       {showTemplateImport && (
         <TemplateImportForm
           onSuccess={() => {
-            setShowTemplateImport(false);
+            // #2038：仅刷新列表；关闭由表单自管（无失败/缺变量时自动关闭，
+            // 有需关注项时保持打开供用户查看）。
             triggerRefresh();
           }}
           onCancel={() => setShowTemplateImport(false)}

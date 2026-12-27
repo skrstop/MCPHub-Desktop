@@ -2679,6 +2679,8 @@
     "groups": "Gruplar",
     "serversInGroup": "sunucu",
     "envVarsNeeded": "Gerekli Ortam Değişkenleri — içe aktarılan sunucuları kullanmadan önce bunları ayarlayın:",
+    "serversWaiting": "Kimlik bilgileri bekleniyor — bu sunucular içe aktarıldı ancak değerler ayarlanana kadar bağlantı kesik kalır:",
+    "serversFailed": "İçe aktarma başarısız:",
     "importResult": "Sunucular: {{serversCreated}} oluşturuldu, {{serversSkipped}} atlandı. Gruplar: {{groupsCreated}} oluşturuldu, {{groupsSkipped}} atlandı."
   },
   "cost": {

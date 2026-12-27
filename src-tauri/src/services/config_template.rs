@@ -45,6 +45,10 @@ pub struct TemplateImportDetail {
     pub action: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// #2038：该服务器引用但当前环境无值的 `${VAR}` 名（仅 created 且 enabled
+    /// 的服务器探测；disabled 跳过）。非空 = 服务器保持断连等待凭据/环境值。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_env_vars: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -341,6 +345,50 @@ fn sanitize_server_config(
     Ok(())
 }
 
+/// #2038 findMissingVariables（桌面等价）：收集服务器配置引用的 `${VAR}` 占位符
+/// （env 值 / headers 值 / args / url），返回当前进程环境无值的变量名（去重、
+/// 保序）。模板导出的占位符（如 `${SRV_TOKEN}`）在用户绑定凭据或设置环境值前
+/// 一直算缺失——与桌面凭据绑定连接时烘值语义一致。
+fn find_missing_variables(cfg: &ServerConfig) -> Vec<String> {
+    let mut referenced: Vec<String> = Vec::new();
+    let mut push_ref = |value: &str| {
+        let mut rest = value;
+        while let Some(start) = rest.find("${") {
+            if let Some(end_rel) = rest[start + 2..].find('}') {
+                let name = &rest[start + 2..start + 2 + end_rel];
+                if !name.is_empty() && !referenced.iter().any(|r| r == name) {
+                    referenced.push(name.to_string());
+                }
+                rest = &rest[start + 2 + end_rel + 1..];
+            } else {
+                break;
+            }
+        }
+    };
+    if let Some(env) = &cfg.env {
+        for v in env.values() {
+            push_ref(v);
+        }
+    }
+    if let Some(headers) = &cfg.headers {
+        for v in headers.values() {
+            push_ref(v);
+        }
+    }
+    if let Some(args) = &cfg.args {
+        for a in args {
+            push_ref(a);
+        }
+    }
+    if let Some(url) = &cfg.url {
+        push_ref(url);
+    }
+    referenced
+        .into_iter()
+        .filter(|name| std::env::var(name).map(|v| v.is_empty()).unwrap_or(true))
+        .collect()
+}
+
 /// 导入：逐服务器创建（已存在跳过）、逐组创建（同名跳过）。
 pub async fn import_template(
     template: &Value,
@@ -369,13 +417,25 @@ pub async fn import_template(
     };
     let mut ordered: Vec<(&String, &Value)> = servers.iter().collect();
     ordered.sort_by_key(|(_, v)| if is_route_def(v) { 1 } else { 0 });
-    if let Some(vars) = template.get("requiredEnvVars").and_then(|v| v.as_array()) {
-        result.required_env_vars = vars
-            .iter()
-            .filter_map(|v| v.as_str().map(|s| s.to_string()))
-            .collect();
+    // #2038：requiredEnvVars 必须是字符串数组（对齐上游 validateTemplate）——
+    // 非法形态整体拒绝，不再静默滤掉非字符串项。
+    if let Some(vars) = template.get("requiredEnvVars") {
+        match vars.as_array() {
+            Some(arr) if arr.iter().all(|v| v.is_string()) => {
+                result.required_env_vars = arr
+                    .iter()
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .collect();
+            }
+            _ => {
+                return Err("template.requiredEnvVars must be an array of strings".to_string());
+            }
+        }
     }
 
+    // #2038：created 且 enabled 的服务器记录缺失变量；无缺失者在导入事务后
+    // 自动连接（fire-and-forget，不阻塞响应）。
+    let mut created_to_connect: Vec<String> = Vec::new();
     for (name, config_value) in ordered {
         match crate::services::server_service::get_by_name(name).await {
             Ok(Some(_)) => {
@@ -385,6 +445,7 @@ pub async fn import_template(
                     name: name.clone(),
                     action: "skipped".to_string(),
                     message: Some("already exists".to_string()),
+                    missing_env_vars: None,
                 });
                 continue;
             }
@@ -393,14 +454,25 @@ pub async fn import_template(
         let mut config: ServerConfig = serde_json::from_value(config_value.clone())
             .map_err(|e| format!("server '{name}': invalid config: {e}"))?;
         config.name = name.clone();
+        // #2038：缺失变量在创建前探测（disabled 服务器跳过——不参与连接）。
+        let missing_env_vars = if config.enabled {
+            let missing = find_missing_variables(&config);
+            if missing.is_empty() { None } else { Some(missing) }
+        } else {
+            None
+        };
         match crate::services::server_service::add_server_service(config, principal).await {
             Ok(_) => {
                 result.servers_created += 1;
+                if missing_env_vars.is_none() {
+                    created_to_connect.push(name.clone());
+                }
                 result.details.push(TemplateImportDetail {
                     kind: "server".to_string(),
                     name: name.clone(),
                     action: "created".to_string(),
                     message: None,
+                    missing_env_vars,
                 });
             }
             Err(e) => {
@@ -409,9 +481,32 @@ pub async fn import_template(
                     name: name.clone(),
                     action: "failed".to_string(),
                     message: Some(e),
+                    missing_env_vars: None,
                 });
             }
         }
+    }
+
+    // #2038：导入完成后连接无缺失变量的新建服务器（不 await——连接耗时远超
+    // 导入本身；有缺失变量的保持断连，编辑补值或重启后连接）。
+    if !created_to_connect.is_empty() {
+        tokio::spawn(async move {
+            for name in created_to_connect {
+                match crate::services::server_service::get_by_name(&name).await {
+                    Ok(Some(cfg)) => {
+                        let status = crate::mcp::pool::connect_server(&cfg).await;
+                        log::info!(
+                            "[template-import] auto-connect '{}' → connected={}",
+                            name,
+                            status.connected
+                        );
+                    }
+                    _ => {
+                        log::warn!("[template-import] auto-connect '{name}': config not found");
+                    }
+                }
+            }
+        });
     }
 
     if let Some(groups) = template.get("groups").and_then(|g| g.as_array()) {
@@ -434,6 +529,7 @@ pub async fn import_template(
                     name: gname,
                     action: "skipped".to_string(),
                     message: Some("already exists".to_string()),
+                    missing_env_vars: None,
                 });
                 continue;
             }
@@ -453,6 +549,7 @@ pub async fn import_template(
                         name: gname,
                         action: "failed".to_string(),
                         message: Some("group instructions must be a string".to_string()),
+                        missing_env_vars: None,
                     });
                     result.success = false;
                     continue;
@@ -485,6 +582,7 @@ pub async fn import_template(
                         name: gname,
                         action: "created".to_string(),
                         message: None,
+                        missing_env_vars: None,
                     });
                 }
                 Err(e) => {
@@ -493,6 +591,7 @@ pub async fn import_template(
                         name: gname,
                         action: "failed".to_string(),
                         message: Some(e.to_string()),
+                        missing_env_vars: None,
                     });
                 }
             }
@@ -736,5 +835,70 @@ mod tests {
             })
         );
         assert!(required.is_empty(), "route config must not mint placeholders");
+    }
+
+    /// T25.2（#2038）：缺失变量探测——env/headers/args/url 中的 `${VAR}` 引用，
+    /// 进程环境无值即缺失；有值/重复引用不算。
+    #[test]
+    fn find_missing_variables_covers_all_slots() {
+        let mut cfg = ServerConfig {
+            name: "m".into(),
+            env: Some(
+                [
+                    ("A".to_string(), "${MISSING_A}".to_string()),
+                    ("B".to_string(), "${PRESENT_B}".to_string()),
+                    ("C".to_string(), "${MISSING_A}".to_string()), // 重复引用去重
+                ]
+                .into_iter()
+                .collect(),
+            ),
+            headers: Some(
+                [("x-k".to_string(), "Bearer ${MISSING_H}".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+            args: Some(vec!["--t=${MISSING_ARG}".to_string()]),
+            url: Some("http://h/${MISSING_URL}/x".to_string()),
+            ..Default::default()
+        };
+        std::env::set_var("PRESENT_B", "yes");
+        let missing = find_missing_variables(&cfg);
+        for name in ["MISSING_A", "MISSING_H", "MISSING_ARG", "MISSING_URL"] {
+            assert!(missing.contains(&name.to_string()), "must contain {name}");
+        }
+        assert!(!missing.contains(&"PRESENT_B".to_string()));
+        assert_eq!(
+            missing.iter().filter(|n| *n == "MISSING_A").count(),
+            1,
+            "duplicate refs dedup"
+        );
+        // 无占位符 → 空。
+        cfg.env = Some([("A".to_string(), "plain".to_string())].into_iter().collect());
+        cfg.headers = None;
+        cfg.args = None;
+        cfg.url = Some("http://h/x".to_string());
+        assert!(find_missing_variables(&cfg).is_empty());
+        // 环境值存在但为空串 → 仍算缺失（对齐上游 !values[name] 语义）。
+        std::env::set_var("EMPTY_VAR", "");
+        cfg.env = Some([("A".to_string(), "${EMPTY_VAR}".to_string())].into_iter().collect());
+        assert!(find_missing_variables(&cfg).contains(&"EMPTY_VAR".to_string()));
+    }
+
+    /// T25.2（#2038）：requiredEnvVars 非字符串数组 → 整体拒绝（对齐上游
+    /// validateTemplate，不再静默滤掉非字符串项）。
+    #[tokio::test]
+    async fn import_rejects_non_string_required_env_vars() {
+        use crate::services::data_scope::DataPrincipal;
+        let template = json!({
+            "version": "1.0",
+            "name": "bad-vars",
+            "servers": {},
+            "groups": [],
+            "requiredEnvVars": ["OK", 42]
+        });
+        let err = import_template(&template, &DataPrincipal::admin())
+            .await
+            .expect_err("must reject");
+        assert!(err.contains("requiredEnvVars"), "got: {err}");
     }
 }
