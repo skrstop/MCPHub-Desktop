@@ -10,6 +10,18 @@ use tauri::{AppHandle, Manager};
 
 static DB_POOL: OnceLock<SqlitePool> = OnceLock::new();
 
+/// App data dir recorded at `initialize` — lets non-handle code (e.g. the
+/// secret-encryption keyfile) resolve the SAME directory the DB lives in
+/// (tauri `app_data_dir()` = bundle-identifier dir, NOT runtime_env's
+/// hardcoded `mcphub-desktop` dir).
+static APP_DATA_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
+
+/// The app data dir the DB was initialized in (None before `initialize`,
+/// e.g. in unit tests).
+pub fn app_data_dir() -> Option<std::path::PathBuf> {
+    APP_DATA_DIR.get().cloned()
+}
+
 pub fn pool() -> &'static SqlitePool {
     DB_POOL.get().expect("Database not initialized")
 }
@@ -82,6 +94,7 @@ pub async fn initialize(app: &AppHandle) -> Result<()> {
         .map_err(|e| anyhow::anyhow!("Failed to resolve app data dir: {e}"))?;
 
     std::fs::create_dir_all(&app_dir)?;
+    let _ = APP_DATA_DIR.set(app_dir.clone());
     let db_path = app_dir.join("mcphub.db");
     let db_url = format!("sqlite://{}?mode=rwc", db_path.display());
 
