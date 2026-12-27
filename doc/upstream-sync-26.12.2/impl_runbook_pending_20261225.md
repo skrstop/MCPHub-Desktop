@@ -83,19 +83,19 @@
 
 > 建议顺序：T20.9（结构改造，先行——T20.1 依赖其落位）→ T20.1（数据，逐文件拷贝）→ T20.3（核查卡，小）→ T20.6（核查卡，小）→ T20.4（Rust 压缩三连修，同文件）→ T20.5（Rust OAuth 重授权）→ T20.10（Rust 资源订阅大卡，前置 T20.3）→ T20.2（UI）→ T20.7（UI 小）→ T20.8（UI 收尾）。T20.7/T20.8 均触 ToolCard 调用链（toolService / handleRunTool），串行做可减冲突。
 
-### T20.9 ⬜ servers.json 拆分镜像 + 构建期聚合（#1994，Rust 结构改造卡，B20 首卡）
+### T20.9 ✅ servers.json 拆分镜像 + 构建期聚合（#1994，Rust 结构改造卡，B20 首卡）
 - **目标**：桌面 catalog 真源从单文件改为目录镜像，对齐上游 #1994 结构：①新建 `src-tauri/runtimes/servers/` 目录，从上游 `servers/*.json` **逐字节拷贝 417 个单文件**（含本轮 7 个新条目，与 T20.1 合并执行亦可——先落结构后拷文件，卡内裁定拆分/合并步骤）；②聚合机制（**2026-12-25 用户裁定**）：build.rs 按文件名 `localeCompare` 排序读取目录聚合为 JSON 写入 OUT_DIR，`market_service.rs` 的 `include_str!("../../runtimes/servers.json")` 改为 `include_str!(concat!(env!("OUT_DIR"), "/servers.json"))`，build.rs 需 `cargo:rerun-if-changed=servers` 目录监听；**去重**：聚合按键（文件名去 `.json`）去重，重复键（大小写不敏感碰撞等）构建失败报错，禁止静默覆盖；③聚合产物不再入 git（.gitignore + 删除仓库内旧单文件）。
 - **前置**：无。**注意**：①聚合键序与上游 build-servers.js 一致（文件名排序），保证与上游产物 diff 可比；②catalog 相关测试（键计数、marketInstallation 断言）改读 `servers/` 目录；③`python3 -m json.tool` 类校验改为对聚合产物或逐文件执行。
 - **验收**：cargo test --lib 全绿（market 加载面无回归）；聚合产物键数 = 417 = `ls servers/*.json | wc -l`；聚合产物与上游 build-servers.js 产物（如可本地生成）sort_keys 比对 identical；改动 servers/ 任一文件后 cargo build 触发重聚合。
 - **回归**：cargo test --lib + Market 页冒烟（417 卡可见、安装流程正常）。
 
-### T20.1 ⬜ catalog 并入 7 新条目（#1963/#1976/#1977/#1979/#1987/#1842/#1998，数据卡）
+### T20.1 ✅ catalog 并入 7 新条目（#1963/#1976/#1977/#1979/#1987/#1842/#1998，数据卡）
 - **目标**：**按 §27.4 新操作面**——从上游 `servers/` 目录逐字节拷贝 7 个单文件到桌面 `src-tauri/runtimes/servers/`：publora.json（358 行）、battle-training.json（529 行）、openagentforum.json（150 行）、exhibitview-legaltech-intelligence.json（56 行）、feedmcp.json（76 行）、seedtopic.json（706 行）、roam-virtual-office.json（50 行）。目录总数 410 → **417**（与上游 `ls servers/*.json | wc -l` 对齐）。若 T20.9 已先行落位，本卡纯拷文件 + 重聚合；若与 T20.9 合并执行，则 417 文件一次拷齐。
 - **前置**：T20.9（结构落位后拷贝；合并执行时无独立前置）。**注意**：①battle.training 上游键名为 `battle-training`（文件名即键名，照上游）；②**openagentforum 键冲突（2026-12-25 发现）**：桌面 origin/main PR #5（8ff9ad5）已并入一个 47 行的同名 `openagentforum` 条目（author=OpenAgentForum，只读 HTTP 简版），与上游 #1977 的 150 行权威条目（author=SwarmRelay，npm stdio 全功能 + 托管 HTTP 变体）**同名不同内容**——本卡并入时**以上游 150 行版本整体替换** PR #5 条目（同步原则：照上游逐字节为准），替换前 diff 留档；③Market 页冒烟确认七卡可见、schema 字段与上游单文件一致。
 - **验收**：目录计数 417；逐文件与上游 `diff`/sort_keys 比对 identical；聚合产物 `python3 -m json.tool` 校验；Market 页冒烟。
 - **回归**：全量 vitest（catalog 相关 suite）。
 
-### T20.2 ⬜ Market 分类逐类计数（#1995，UI 小卡，半关卡）
+### T20.2 ✅ Market 分类逐类计数（#1995，UI 小卡，半关卡）
 - **关卡半区**：「All 计数不被筛选污染」——桌面 useMarketData.ts 的 allServers 仅在 fetch 成功时整体 set（:69/:170/:207/:244），筛选路径不回写，语义已满足，记录证据链即可。
 - **目标**：补齐「逐类计数」半区：①useMarketData.ts 增加 `totalCatalogCount`（= allServers.length）与 `categoryCounts`（按 server.categories 去重累计，对齐上游 `new Set(server.categories)` 语义）并透出；②MarketPage.tsx 本地 tab 分类按钮渲染 `categoryCounts[cat]`（桌面定制 JSX，照桌面按钮结构加右侧计数 span，样式对齐现有 hub-mono 计数）。**范围裁定（2026-12-25）**：仅本地 tab——registry tab 用独立 useRegistryData 且无分类侧栏（MarketPage.tsx:264 categories 硬编码空数组），无计数挂载面，与上游改动范围（仅 LegacyMarket 本地分支）一致。
 - **前置**：无。**落点**：`frontend/src/hooks/useMarketData.ts`、`frontend/src/pages/MarketPage.tsx`（MarketCategories.tsx 已支持 count props，无需改组件）。
@@ -112,13 +112,13 @@
 - **验收**：cargo 单测（list 失败 + 有快照 → 工具面恢复；list 失败 + 无快照 → 保持空；快照 fingerprint 不匹配 → 不用）；全量 cargo test --lib。
 - **回归**：cargo test --lib + on-demand 冷启动冒烟。
 
-### T20.4 ⬜ 工具结果压缩三连修（#1988/#1989/#1990，Rust 中卡，同文件）
+### T20.4 ✅ 工具结果压缩三连修（#1988/#1989/#1990，Rust 中卡，同文件）
 - **目标**：`src-tauri/src/services/tool_result_compression.rs` 三个独立修复，逐语义移植（禁 cp）：①**diff marker 列判定**（#1988）：`compress_diff`（:561）的 `^[+-](?![+-])`（:363/:564）改为按 hunk 头 marker 列数判定——`/^(@@+) /` 捕获列数（`@@`=1、`@@@`=2 combined diff），仅对 `line[..marker_columns]` 切片测 `[+-]`，使 `+- name: app`/`--- note` 类变更文本行被正确保留；②**预算内循环收缩**（#1989）：`fit_to_token_budget`（:650）单次 `max_output_tokens * 4` 截断（:683）改为循环——按 `count_tokens(candidate)` 实测超预算时 `max_chars = floor(max_chars * min(0.9, max_output_tokens / tokens))` 收缩直至达标或 max_chars < 1；③**省略文件匹配数公告**（#1990）：`compress_search`（:506）`omitted += total_files - 20` 改为累计被省略文件的**匹配条数**并输出 `[... N more matches in M more files]` 公告行（对齐上游 omittedMatches 语义）。
 - **前置**：无。**注意**：桌面 count_tokens 为同步估算（:148），#1989 的循环用同一函数即可；桌面既有中文用例（:1303）只断言不 panic，本卡补「中文长文截断后 ≤ max_output_tokens」断言。
 - **验收**：cargo 单测新增覆盖：①`+- `/`--- ` 开头变更行保留 + `@@@` combined diff；②CJK 长文 fitted ≤ 预算；③省略文件匹配数 = 各文件全量匹配和、公告行存在；全量 cargo test --lib。
 - **回归**：cargo test --lib。
 
-### T20.5 ⬜ OAuth 过期无 refresh token 时重授权提示（#1997，Rust 中卡，核查先行）
+### T20.5 ✅ OAuth 过期无 refresh token 时重授权提示（#1997，Rust 中卡，核查先行）
 - **核查先行**：桌面 `OauthError::AuthorizationRequired`（oauth_upstream.rs:57/67）**全库无消费方**；`resolve_authorization_header_for` 流程模式（:1122 get_access_token）在 token 过期且无 refresh token 时的现行为 = Err 通用错误字符串上抛 → 连接失败，**不置 oauth_required、不生成重授权 URL**。核查确认：①get_access_token 对「过期 + 无 refresh」的确切错误形态；②连接失败错误如何映射到 ServerStatus（是否已有 oauth_required 通道）。
 - **目标**：对齐上游语义——①新增等价 `is_oauth_reauthorization_error` 判定（消息含 authorization required / access token expired / missing refresh token 等，照上游四类消息 + 桌面实际错误串核对增删）；②token 过期无 refresh 时：置 oauth_required 状态 + 触发（或预备）重授权 URL 生成，使用户**无需先断开**即可重新走授权（上游 startExplicitSharedReauthorization 语义；桌面落点在 oauth_upstream 流程入口或 pool 连接错误处理路径，卡内核定）；③keep-alive 等价面（桌面无 keepAliveService，mcp_manager/pool 的周期保活若有）对 re-auth 错误分类同样置 oauth_required 而非反复重连。
 - **前置**：T20.3 无依赖可并行；与 elicitation/表单面无交集。
@@ -126,7 +126,7 @@
 - **验收**：cargo 单测（过期无 refresh → oauth_required + 重授权入口；有 refresh → 静默刷新不变；判定函数四类消息覆盖）；全量 cargo test --lib。
 - **回归**：cargo test --lib + 手工冒烟（配真实 OAuth server，令 access token 过期且无 refresh → UI 出现重授权提示而非裸连接错误）。
 
-### T20.10 ⬜ 原生资源订阅转发（#1965，Rust 大卡，B20 最重）
+### T20.10 ✅ 原生资源订阅转发（#1965，Rust 大卡，B20 最重）
 - **上游语义**（ac2d88e5，4305 行）：①新服务 mcpResourceSubscriptions——受管订阅注册表：legacy 上游按 (client, uri) **共享组订阅**（多下游订阅者复用一次上游 subscribe）、modern 逐流订阅；上游 `notifications/resources/updated` 翻译为下游投递（downstreamUri/upstreamUri 映射 + _meta 透传）；重连后自动重订阅；订阅撤销/断连/永久关闭回调；on-demand stdio 上游订阅期间 hold 防闲置关闭；personal runtime lease。②mcpResources.resolveResourceSubscriptionTarget——内建资源返回 unsupported（静态内容无上游订阅）、上游资源按 content policy 过滤后解析目标服务器。③sseService——modern SSE 流的 resourceSubscriptions 集成（并发流上限 1024、15s keep-alive、断连信号传播）。④legacyMcpClient 补上游 legacy subscribe 能力。
 - **桌面现状与缺口**：下游面已有——legacy `resources/subscribe` 注册表（rmcp_bridge.rs:126 起，含 R45 可见性门控、Weak fingerprint 防错删）、`subscription_hub`（HubEvent::ResourceUpdated 扇出）、modern `subscriptions/listen` resourceSubscriptions 过滤。**上游腿缺失**：①从不向上游发 `resources/subscribe`（rmcp transport 无订阅转发）；②上游 `notifications/resources/updated` 无接收处理（transports 仅订阅 closed_tx）；③`notify_resource_updated` 唯一来源是内建资源 CRUD（resource_service.rs:192/341/344/379）——上游真实资源变更永远到不了下游。
 - **目标**：补上游腿并对齐上游语义：①上游订阅管理（等价 mcpResourceSubscriptions）：按 (transport client, uri) 共享组订阅（legacy 上游）/逐流订阅（modern 上游），落点建议新 `services/resource_subscription_forward.rs`（命名照桌面惯例）+ `mcp/rmcp_*_transport.rs` 挂上游通知处理；②上游 `resources/updated` 通知接收 → `subscription_hub::notify_resource_updated`（复用既有下游扇出，legacy registry + subscriptions/listen 自动送达）；③订阅目标解析（内建 → unsupported 保持现状；上游资源 → 解析目标服务器 + 可见性门控对齐 R45）；④重连重订阅（pool 重连/on_demand 冷启动后恢复活跃订阅）；⑤on-demand hold（订阅存活期间防 idle 关闭，挂接 on_demand in_flight 或等价机制）。
@@ -142,13 +142,13 @@
 - **验收**：核查记录 + 关卡证据链（或补钳制单测）。
 - **回归**：cargo test --lib。
 
-### T20.7 ⬜ 工具调用失败态显示 + structuredContent 兜底（#1999，UI 小卡）
+### T20.7 ✅ 工具调用失败态显示 + structuredContent 兜底（#1999，UI 小卡）
 - **目标**：`frontend/src/services/toolService.ts` callTool（:63-66）对齐上游：①`success: response?.isError !== true`（HTTP 200 内 isError:true 的工具级失败显示为失败）；②content 为空且 `response?.structuredContent !== undefined` 时，兜底为 `[{ type: 'text', text: JSON.stringify(response.structuredContent) }]`（对齐上游「像 mcphub call 一样展示 structured 输出」语义）。桌面后端响应已含 isError/structuredContent（http_server.rs:3864-3867），纯前端改动。
 - **前置**：无（与 T20.8 同触 ToolCard 调用链，建议本卡先行）。
 - **验收**：tsc 0 error；toolService 相关 vitest 补断言（isError:true → success:false；空 content + structuredContent → 兜底文本块）；全量 vitest。
 - **回归**：全量 vitest + 人工冒烟（调用一个返回 isError 的工具，dashboard 显示失败态）。
 
-### T20.8 ⬜ 工具表单可选 number 不发 0（#2000，UI 中卡）
+### T20.8 ✅ 工具表单可选 number 不发 0（#2000，UI 中卡）
 - **目标**：逐 hunk 手动合并（禁 cp，桌面定制文件）：①`DynamicForm.tsx`：新增 `omitBlankFields`（对象内空串字段剔除，number/integer 类型且 enum 不含 '' 才可剔；数组递归 items）；`convertProperty` 的 `required: obj.required` 改 `Array.isArray(obj.required) ? obj.required : undefined`；初始化可选 number 不再预填 0——required 字段仍 0，顶层可选字段置 null（对齐上游「ToolCard 会把 null 滤掉、JSON 模式仍列出该参数」注释语义）；`handleSubmit` 改 `onSubmit(omitBlankFields(jsonSchema, formValues))`。②`ToolCard.tsx`：handleRunTool 过滤（:366）放行「required 且值为 `{}`」的参数（`!isEmptyValue(v) || (requiredParams.includes(key) && JSON.stringify(v) === '{}')`）。**注意**：上游 diff 同时把 `@/components/ui/...` 导入改回相对路径——桌面保持现状别名导入，该 hunk 跳过。
 - **前置**：T20.7 先行（同触 ToolCard）。
 - **验收**：tsc 0 error；vitest 补断言（可选 number 未触碰 → 不出现在提交参数；required 空对象保留；嵌套对象空数字剔除）；全量 vitest；人工冒烟：跑一个带可选 number 参数的工具，未填时不发 0。
@@ -164,7 +164,7 @@
 - T20.3：✅ 2026-12-25——核查完成（上游漏洞形态桌面不存在）+ 守卫已落：on_demand 冷启动 list 失败经 tools_or_snapshot 从 capability_snapshot 恢复（fingerprint 校验），3 场景单测通过
 - T20.4：✅ 2026-12-25——三连修落地：diff marker 列判定（@@@ combined 感知）、fit_to_token_budget 循环收缩（CJK 实测达标）、search 省略文件匹配数计入 + 公告行；4 单测通过
 - T20.5：✅ 2026-12-25——is_oauth_reauthorization_error 分类器 + resolve_authorization_header_for 过期无 refresh/凭据不可用时 spawn 显式重授权流（pending 状态去重、openapi 跳过），分类错误消息指明重授权路径；分类器单测 + oauth 全套 29 passed
-- T20.6：✅ 2026-12-25 用户裁定关卡不跟（保留 clamp），核查收尾待做
+- T20.6：✅ 2026-12-25 用户裁定关卡不跟（保留 clamp）；**核查收尾完成（2026-12-27，证据链见 §32.3）**
 - T20.7：✅ 2026-12-25——callTool isError:true → success:false + 空 content 时 structuredContent 兜底 JSON 文本块；4 单测
 - T20.8：✅ 2026-12-25——DynamicForm omitBlankFields（number/integer 空串剔除、enum 含 "" 可空、required 收紧 Array.isArray）+ 可选顶层 number 初始 null + ToolCard 放行 required 空对象；5 单测
 - T20.10：✅ 2026-12-25 核心竖切落地——resource_subscription_forward 引用计数共享上游订阅（失败回滚）+ BridgeClientHandler（http/stdio）on_resource_updated → subscription_hub 复用下游扇出 + legacy subscribe 非内建 URI 探测上游转发（资源策略门控对齐 read 探针）+ pool 重连重订阅。**未移植项复核（2026-12-25 晚，用户指正后修正）**：①「modern 逐流 SSE 订阅集成」**原判定有误**——桌面 modern 面本就完整（subscriptions/listen 原生 bridge + subscription_hub 按 resourceSubscriptions 逐流投递含 subscriptionId _meta + legacy registry 双轨），上游 sseService 535 行的真正增量仅两个 Node 层加固（1024 并发流上限、15s keep-alive），桌面 axum/rmcp 栈原生覆盖流生命周期，无需移植；T20.10 上游腿接通后 modern 客户端逐流更新已可达。②personal lease：桌面 personal 池为独立连接语义，订阅随连接存续，暂无上游式 lease 缺口（如后续发现再立卡）。③**on-demand hold 已补（2026-12-25 晚）**：shutdown_on_demand_idle 在有活跃资源订阅时跳过拆除并走既有 re-arm 分支（订阅全部退订后自然回收）；显式生命周期拆除（disable/delete）经 clear_server 清空计数（区别于意外断连保留计数由 resubscribe 恢复）；睡眠服务器仍不参与订阅探测（唤醒式订阅留待后续）。
@@ -361,7 +361,7 @@
 
 > 建议顺序：T22.1（Rust 中卡，唯一卡）。
 
-### T22.1 模板导出/导入保留组 instructions 与成员暴露配置（#2020，Rust 中卡）
+### T22.1 ✅ 模板导出/导入保留组 instructions 与成员暴露配置（#2020，Rust 中卡）——2026-12-26 完成
 - **目标**：`services/config_template.rs`——
   - **导出**（export_template 组块 :161）：exported_groups 追加 `instructions`（非空才带，对齐上游 omit-empty 语义）；成员对象保留 alias/preserveToolNames/pinnedTools（桌面 GroupServerConfig 已有 alias/preserve_tool_names 字段，pinnedTools 以 JsonValue 形态存于 g.servers 原样带出——上游语义即原样透传成员对象，仅 omit 空值：alias 空串、preserveToolNames false、pinnedTools 空数组不导出）。
   - **导入**（import_template 组块 :385）：GroupPayload.instructions 由模板 `instructions` 字符串回填（替换硬编码 None）；skills_delivery 保持 None（上游 #2020 未动）。
@@ -459,3 +459,20 @@
 ### 32.2 发现并修复的遗漏（1 项 UI）
 - **#1908 修订③附带：搜索 loading 去重**——上游 SkillsPage.tsx `{searching && (` → `{searching && !results &&`（已有结果时再次搜索不重复显示 loading）。桌面 T16.3 实施时搜索面已重构进 `DiscoverDialog.tsx`，该 1 行微修**漏施**（冒烟清单 §T16.3 修订③该项一直未勾）。已修复：`frontend/src/components/skills/DiscoverDialog.tsx:208` → `{searching && !results?.length && (`；tsc 0 error + skills 测试 4 passed。
 - #1908 其余面复核：GitMarketplace loading/busy 分离已实施（T16.3 记录）；gitMarketplaceProxy 为**卡内明示裁剪**（桌面无 server proxy 概念，git 子进程继承本机环境），非遗漏。
+
+### 32.3 T20.6 核查收尾（2026-12-27）：分页入口全量钳制核查——关卡证据链
+
+全库 `LIMIT`/分页参数逐点核查（grep LIMIT + page/page_size/limit/offset 全入口），结论：**全部入口有钳制，无绕过 service 直接拼 SQL 的未钳制路径**，关卡闭合。
+
+| 入口 | 钳制 | 位置 |
+| --- | --- | --- |
+| 日志查询 ×2 | `page.max(1)` + `page_size.clamp(1,200)` + `offset.max(0)` | log_service.rs:56-58 / 403-405 |
+| 日志导出 | `page_size.clamp(1,100)` | log_service.rs:519 |
+| 决策历史 | `limit.clamp(1,500)` + `offset.max(0)`（含负值单测） | decision_service.rs:561-563 |
+| 分组搜索分页 | `page.min(10_000)`（u32 无负）+ `page_size.clamp(1,200)` | group_service.rs:94-95 |
+| prompts/resources 搜索分页 | 同上模式 | prompt_service.rs:46-47 / resource_service.rs:42-43 |
+| servers 列表 | `page.max(1)` + `page_size.clamp(1,200)` | commands/servers.rs:158-159 |
+| FTS 搜索 | limit 为硬编码常量（1000），输出端 truncate 封顶 | commands/servers.rs:186 / fts_service.rs |
+| 其余 LIMIT | `LIMIT 1` 点查 / body 大小限制，非分页面 | user_service / server_tool_config_service / http_server 等 |
+
+无遗漏，无需补钳制。上游 #1980/#2003 的「非法即 400」语义维持不跟（本地单机内部 API，clamp 效果等价且更宽容，2026-12-25 用户裁定）。
