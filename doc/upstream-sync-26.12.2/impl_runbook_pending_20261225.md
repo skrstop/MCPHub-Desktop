@@ -446,3 +446,16 @@
 
 - **完成（2026-12-27）**：types +MarketServerCapability + MarketServer.capabilities；新 CapabilityBadges.tsx（apps/skills/events，icon/label 双形态，未知能力值忽略不崩）；MarketServerCard（icon 徽标）/MarketServerDetail（label 徽标）接入；HostedMarket capability 筛选（Select + URL 参数 + CatalogServer.capabilities 透传 + featured 条件同步）；后端 registry catalog_query_params/get_hosted_market_catalog +capability 参数透传（测试调用点适配 6 参）；2 i18n 键（server.mcpAppLabel、registry.capability）×10 语。新增 CapabilityBadges.test.tsx 4 测试。
 - **B24 全量验证（2026-12-27）**：cargo test --lib 976 passed / 0 failed（31 ignored）；tsc 0 error；vitest 156 files / 2950 tests 全绿；i18n 2930 键 ×10 语 PASS。测试报告见 TEST_REPORT_B24_20261227.md。
+
+## §32 复查（2026-12-27）：上游遗漏审计
+
+> 触发：用户要求复查 mcphub-origin 是否有遗漏/未做项（含 UI）。方法：上游 origin/main 最近 260 commit 逐 SHA/PR 号与全部 runbook（20261214/20261221/20261222/20261224/20261225）交叉比对。
+
+### 32.1 覆盖面结论
+- 上游 head 仍为 `ed2ddf8c`（增量十九末尾），**无新 commit**。
+- 最近 260 commit 全部有审计记录（SHA 或 PR 号）；仅 3 个纯上游 README/文档 commit（5bde99be/b66ed45a/ea4c6499）未入册——正确豁免（桌面不镜像上游 README）。
+- 历史 ⛔/关卡判定复核：CLI 域（#1743/#1984/#1985/#2002/#2010/#2022）、crate 内部域（#1760/#1981/#1982/#1913）、无端点域（#2007/#2011/#2039）、架构不同域（#2033/#2041）——判定依据均仍成立，无翻案。
+
+### 32.2 发现并修复的遗漏（1 项 UI）
+- **#1908 修订③附带：搜索 loading 去重**——上游 SkillsPage.tsx `{searching && (` → `{searching && !results &&`（已有结果时再次搜索不重复显示 loading）。桌面 T16.3 实施时搜索面已重构进 `DiscoverDialog.tsx`，该 1 行微修**漏施**（冒烟清单 §T16.3 修订③该项一直未勾）。已修复：`frontend/src/components/skills/DiscoverDialog.tsx:208` → `{searching && !results?.length && (`；tsc 0 error + skills 测试 4 passed。
+- #1908 其余面复核：GitMarketplace loading/busy 分离已实施（T16.3 记录）；gitMarketplaceProxy 为**卡内明示裁剪**（桌面无 server proxy 概念，git 子进程继承本机环境），非遗漏。

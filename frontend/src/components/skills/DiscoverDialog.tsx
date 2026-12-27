@@ -205,7 +205,8 @@ const DiscoverDialog: React.FC<Props> = ({ onClose, onImported }) => {
         </form>
 
         <div className="flex-1 overflow-y-auto" style={{ padding: '10px 18px 16px' }}>
-          {searching && (
+          {/* #1908：已有结果时再次搜索不重复显示 loading（上游 SkillsPage 同款去重）。 */}
+          {searching && !results?.length && (
             <div className="flex items-center gap-2 text-[13px] py-6 justify-center" style={{ color: 'var(--hub-ink-3)' }}>
               <Loader2 size={14} className="animate-spin" /> {t('common.loading')}
             </div>
