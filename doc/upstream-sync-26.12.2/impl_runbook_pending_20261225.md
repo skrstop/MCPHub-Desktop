@@ -476,3 +476,54 @@
 | 其余 LIMIT | `LIMIT 1` 点查 / body 大小限制，非分页面 | user_service / server_tool_config_service / http_server 等 |
 
 无遗漏，无需补钳制。上游 #1980/#2003 的「非法即 400」语义维持不跟（本地单机内部 API，clamp 效果等价且更宽容，2026-12-25 用户裁定）。
+
+---
+
+## §33 增量二十核查（2026-12-27 晚；基线 ed2ddf8c → d33ed8c6，12 commit）
+
+### 33.1 逐 commit 判定
+
+| # | commit | PR | 判定 | 说明（桌面落点/证据） |
+| --- | --- | --- | --- | --- |
+| 1 | 5eb64825 | #2029 | ✅ 做 → **T25.1** | catalog +foragent（OAuth 2.1 personal authorization，378 行）——桌面无该键 |
+| 2 | 36e86fe4 | #2056 | ✅ 做 → **T25.1** | catalog +carbium（62 行） |
+| 3 | b7940d79 | #2052 | ✅ 做 → **T25.1** | catalog +chroma-audio（remote MCP，49 行） |
+| 4 | b50bb441 | #2050 | ✅ 做 → **T25.1** | catalog +gradually-ai-benchmarks（155 行） |
+| 5 | d26df8ba | #2045 | ✅ 做 → **T25.1** | catalog +whichprogram（hosted，66 行） |
+| 6 | 8f73df1b | #2060 | ✅ 做 → **T25.1** | catalog +agentschat（67 行） |
+| 7 | 21dc4c12 | #2061 | ✅ 做 → **T25.1** | catalog +warmr（hosted，59 行）——上游 430 键，桌面 423 → **430** |
+| 8 | 0c8e7fc8 | #2038 | ✅ 做 → **T25.2** | 模板导入后自动连接 + per-server missingEnvVars + UI 等待/失败分区——桌面有真实缺口：config_template import 后**不触发连接**（仅建行），TemplateImportForm 无 per-server 缺变量/失败分区、无自动关闭 |
+| 9 | ea770849 | #2043 | ⛔ 不做 | 原生资源更新桥接到 opt-in `resource.updated` 事件（mcpEventsService/SSE 事件流/webhook 重试体系）——桌面**无 MCP Events 订阅推送系统**（grep mcpEvents/eventStream 零命中）；桌面资源更新面 = T20.10 的下游 `notifications/resources/updated` MCP 通知转发（subscription_hub），语义层不同（agent 事件流 vs MCP 会话通知），无对应落点 |
+| 10 | b9805e90 | #2046 | ⛔ 不做 | serverController 路由参数二次解码（Express 已解码一次，decodeURIComponent 再解码破坏 % 字面量）——桌面 axum `Path` 单次解码，无二次解码面（#2039 判例） |
+| 11 | fc474f52 | #2047 | ⛔ 不做 | openApiController 同款二次解码——同上判例 |
+| 12 | d33ed8c6 | #2051 | ⛔ 不做 | discovery install limit 参数十进制数字校验（`/^[0-9]+$/`，防 `0x10`/`1.5`/`1abc`）——桌面无 discovery 端点（#2002 判例） |
+
+### 33.2 UI 变更专项结论
+
+**本轮 UI 变更 2 个**：
+- **#2038**（前端半）：TemplateImportForm 重构——①导入成功且无「需关注」明细（failed / missingEnvVars）时自动关闭表单；②新增「等待凭据」橙色分区（per-server 缺失变量列表）与「失败」红色分区（per-server 错误消息），替换原全局 requiredEnvVars 提示；③GroupsPage 调用点适配 + types TemplateImportDetail +missingEnvVars → **T25.2**。
+- **#2043**（前端半）：McpEventsSection +resourceUpdates toggle + 2 i18n 键（settings.mcpEvents.resourceUpdates/resourceUpdatesHelp）——随 #2043 ⛔（桌面无 McpEvents 设置面）。
+
+### 33.3 安全专项结论
+
+本轮无 GHSA 安全合并。#2051 为 discovery 端点入参加固（桌面无该端点）；#2046/#2047 为路由解码加固（桌面 axum 单次解码无缺陷面）。
+
+---
+
+## 批次 B25 —— 增量二十（2026-12-27 晚立项）
+
+> 建议顺序：T25.1（数据）→ T25.2（Rust+UI 中卡）。
+
+### T25.1 catalog 并入 7 条目（#2029/#2056/#2052/#2050/#2045/#2060/#2061，数据卡）
+- **目标**：从上游 `servers/` 逐字节拷贝 7 个单文件到 `src-tauri/runtimes/servers/`：foragent（378 行）、carbium（62）、chroma-audio（49）、gradually-ai-benchmarks（155）、whichprogram（66，hosted）、agentschat（67）、warmr（59，hosted）。目录 423 → **430**（与上游对齐）。
+- **前置**：无（T20.9 结构已落位，纯拷文件 + cargo build 重聚合）。
+- **验收**：目录计数 430；逐文件与上游 diff identical；聚合产物 JSON 校验；market 测试通过；Market 页七卡可见（hosted 条目安装默认值正确）。
+- **回归**：cargo test --lib market + vitest marketInstallation。
+
+### T25.2 模板导入后自动连接 + per-server 缺变量/失败分区（#2038，Rust+UI 中卡）
+- **目标**：
+  - `services/config_template.rs`：①TemplateImportDetail +`missing_env_vars`（Option<Vec<String>>，camelCase missingEnvVars）——导入的服务器逐台探测缺失变量（复用桌面变量探测面：credentialTemplate 槽位/env/headers 占位符 → 环境无值即缺失；disabled 服务器跳过探测）；②导入成功后对 **action=created 且无缺失变量** 的服务器触发连接（复用 pool connect 路径，fire-and-forget 不阻塞导入响应；有缺失变量的保持断连——编辑补值或重启后连接，对齐上游 startImportedServers 语义）；③requiredEnvVars 校验收紧（非字符串数组 → 拒绝，对齐上游 validateTemplate）。
+  - `frontend/src/components/TemplateImportForm.tsx`：①`needsAttention`（action=failed 或 missingEnvVars 非空）——导入成功且全部无需关注时自动 onCancel 关闭；②「等待凭据」分区（橙色，per-server 缺失变量列表）+「失败」分区（红色，per-server 错误），替换原全局 requiredEnvVars 提示；③types TemplateImportDetail +missingEnvVars；调用点（GroupsPage 等）适配。
+- **前置**：T21.6/T22.1（已落位）。**落点**：`src-tauri/src/services/config_template.rs`、`src-tauri/src/services/http_server.rs`（如需）、`frontend/src/components/TemplateImportForm.tsx`、`frontend/src/types/index.ts`。
+- **验收**：cargo 单测（missing_env_vars 探测三态：无缺失/有缺失/disabled 跳过；导入后连接触发；requiredEnvVars 非法拒绝）；vitest（表单分区渲染、自动关闭逻辑）；tsc 0 error；全量 cargo test --lib + vitest。
+- **回归**：全量 + 冒烟（导出含 env 占位符服务器的模板 → 导入 → 无缺失服务器自动连接、有缺失服务器出现在等待分区且保持断连）。
