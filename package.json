@@ -5,7 +5,7 @@
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
-    "build": "node scripts/gen-model-resources.mjs && tauri build --config src-tauri/tauri.models.json"
+    "build": "node scripts/download-bundled-models.mjs && node scripts/gen-model-resources.mjs && tauri build --config src-tauri/tauri.models.json"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"
