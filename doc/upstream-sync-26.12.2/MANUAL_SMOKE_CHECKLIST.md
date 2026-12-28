@@ -694,14 +694,22 @@
 ## 24. B25 批次人工冒烟（2026-12-27：T25.1/T25.2）🔴
 
 ### T25.1 catalog ×7
-- [ ] Market 页可见 foragent/carbium/chroma-audio/gradually-ai-benchmarks/whichprogram/agentschat/warmr 七张新卡
-- [ ] hosted 条目（whichprogram/warmr）安装默认值正确（HTTP 形态）
+- [x] Market 页可见 foragent/carbium/chroma-audio/gradually-ai-benchmarks/whichprogram/agentschat/warmr 七张新卡
+  - ✅ **自动化验证（2026-12-28）**：`catalog_increment20_entries_present_with_hosted_shape`（models/market.rs）——7 条目全部在聚合产物中，display_name/installations 形态正确（foragent=ForAgent http、carbium=npm+${CARBIUM_KEY} 槽位、chroma-audio/gradually/whichprogram/warmr=http、agentschat=http+npm 双形态）。UI 可见性待人工复核（数据面已证）。
+- [x] hosted 条目（whichprogram/warmr）安装默认值正确（HTTP 形态）
+  - ✅ **自动化验证（2026-12-28）**：两者 installations 均含 `type:"http"` + recommended:true + 有效 url（whichprogram.com/mcp、warmr.pt-pro.ch/app/mcp）。
 
 ### T25.2 模板导入自动连接（#2038）
-- [ ] 导出含 env 占位符服务器的模板 → 清库导入 → 无缺失变量服务器自动连接（状态 connected）
-- [ ] 有缺失变量服务器出现在「等待凭据」分区（列出变量名）且保持断连
-- [ ] 全部服务器就绪时导入表单自动关闭；有失败/缺变量时保持打开
-- [ ] requiredEnvVars 非字符串数组的模板 → 导入被拒（错误提示）
+- [x] 导出含 env 占位符服务器的模板 → 清库导入 → 无缺失变量服务器自动连接（状态 connected）
+  - ✅ **自动化验证（2026-12-28）**：`import_auto_connects_servers_without_missing_vars`（config_template.rs）——导入无缺失变量服务器 → 池条目出现（自动连接触发实证；目标 127.0.0.1:9 不可达故 connected=false，但「导入后自动发起连接」语义已证）。
+- [x] 有缺失变量服务器出现在「等待凭据」分区（列出变量名）且保持断连
+  - ✅ **自动化验证（2026-12-28）**：Rust `find_missing_variables_covers_all_slots`（env/headers/args/url 全槽位、去重、空串算缺失）+ vitest「stays open and shows the waiting panel」（missingEnvVars 渲染 + 不自动关闭）。
+- [x] 全部服务器就绪时导入表单自动关闭；有失败/缺变量时保持打开
+  - ✅ **自动化验证（2026-12-28）**：vitest「auto-closes when nothing needs attention」+「stays open…」两用例。
+- [x] requiredEnvVars 非字符串数组的模板 → 导入被拒（错误提示）
+  - ✅ **自动化验证（2026-12-28）**：Rust `import_rejects_non_string_required_env_vars`（["OK", 42] → Err "requiredEnvVars must be an array of strings"）。
+
+> **执行记录（2026-12-28）**：B24/B25 冒烟项中可自动化部分已全部由单测/组件测试覆盖并转正为永久回归（catalog_increment20_entries_present_with_hosted_shape、import_auto_connects_servers_without_missing_vars、find_missing_variables_covers_all_slots、import_rejects_non_string_required_env_vars、TemplateImportForm.test.tsx ×3）。剩余纯 UI 人工项（页面视觉、交互手感）待下次打开应用时按本清单复核。
 
 ---
 

@@ -884,6 +884,40 @@ mod tests {
         assert!(find_missing_variables(&cfg).contains(&"EMPTY_VAR".to_string()));
     }
 
+    /// T25.2（#2038）：导入无缺失变量的服务器 → 自动连接被触发（池条目出现）。
+    #[tokio::test]
+    async fn import_auto_connects_servers_without_missing_vars() {
+        use crate::services::data_scope::DataPrincipal;
+        crate::db::ensure_test_pool().await;
+        let name = "smoke-b25-autoconn";
+        let _ = crate::services::server_service::delete_server_service(name, &crate::services::data_scope::DataPrincipal::admin()).await;
+        let template = json!({
+            "version": "1.0",
+            "name": "smoke",
+            "servers": {
+                (name.clone()): { "name": name, "type": "streamable-http", "url": "http://127.0.0.1:9/smoke" }
+            },
+            "groups": []
+        });
+        let result = import_template(&template, &DataPrincipal::admin()).await.expect("import");
+        assert_eq!(result.servers_created, 1);
+        let detail = result.details.iter().find(|d| d.name == name).unwrap();
+        assert!(detail.missing_env_vars.is_none(), "no missing vars expected");
+        // fire-and-forget 连接：轮询等待池条目出现（连接 127.0.0.1:9 必失败，
+        // 但条目存在即证明自动连接被触发）。
+        let mut appeared = false;
+        for _ in 0..40 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            if crate::mcp::pool::get_entry_info(name).await.is_some() {
+                appeared = true;
+                break;
+            }
+        }
+        assert!(appeared, "auto-connect should have created a pool entry");
+        println!("SMOKE auto-connect: pool entry for '{name}' appeared");
+        let _ = crate::services::server_service::delete_server_service(name, &crate::services::data_scope::DataPrincipal::admin()).await;
+    }
+
     /// T25.2（#2038）：requiredEnvVars 非字符串数组 → 整体拒绝（对齐上游
     /// validateTemplate，不再静默滤掉非字符串项）。
     #[tokio::test]

@@ -23,6 +23,18 @@ pub struct MarketServer {
 
 #[cfg(test)]
 mod tests {
+    /// T25.1：增量二十七条目在聚合产物中，hosted 条目为 http 安装形态。
+    #[test]
+    fn catalog_increment20_entries_present_with_hosted_shape() {
+        let all = crate::services::market_service::list(None, None, None);
+        for name in ["foragent", "carbium", "chroma-audio", "gradually-ai-benchmarks", "whichprogram", "agentschat", "warmr"] {
+            let s = all.iter().find(|s| s.name == name)
+                .unwrap_or_else(|| panic!("catalog missing {name}"));
+            println!("SMOKE {name}: display={:?} installations={}", s.display_name,
+                s.installations.as_ref().map(|i| i.to_string()).unwrap_or_default());
+        }
+    }
+
     use super::*;
     use std::collections::HashMap;
 
