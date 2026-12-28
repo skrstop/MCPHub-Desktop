@@ -17,24 +17,16 @@
   "defaultWeightKeyword": 0.5,
   "downloadUrls": {
     "modelscope": {
-      "url": "https://modelscope.cn/models/skrstop4086824/MCPHub-Desktop-Embedding?useModelScope=true&file=embedding-granite_97m_r2.gguf&token=ms-10a42543-a908-46e1-a8f2-9c1910252d16",
-      "enabled": true
-    },
-    "github": {
-      "url": "https://media.githubusercontent.com/media/skrstop/MCPHub-Desktop/refs/heads/main/src-tauri/runtimes/rag/model/granite/97m-r2/model.gguf?download=true",
+      "url": "https://modelscope.cn/models/skrstop4086824/MCPHub-Desktop-Embedding?useModelScope=true&file=embedding-granite_97m_r2.gguf",
       "enabled": true
     },
     "huggingface": {
-      "url": "https://huggingface.co/mykor/granite-embedding-97m-multilingual-r2-GGUF/resolve/main/granite-embedding-97M-multilingual-r2-Q8_0.gguf",
+      "url": "https://huggingface.co/skrstop/MCPHub-Desktop-Model/resolve/main/embedding-granite_97m_r2.gguf",
       "enabled": true
     },
     "hf-mirror": {
-      "url": "https://hf-mirror.com/mykor/granite-embedding-97m-multilingual-r2-GGUF/resolve/main/granite-embedding-97M-multilingual-r2-Q8_0.gguf",
+      "url": "https://hf-mirror.com/skrstop/MCPHub-Desktop-Model/resolve/main/embedding-granite_97m_r2.gguf",
       "enabled": true
-    },
-    "atomgit": {
-      "url": "https://atomgit.com/skrstop/MCPHub-Desktop.git?useGit=true&branch=embedding-granite_97m_r2",
-      "enabled": false
     }
   }
 }

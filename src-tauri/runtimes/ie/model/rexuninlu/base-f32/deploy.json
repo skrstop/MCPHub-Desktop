@@ -8,15 +8,22 @@
   "default": false,
   "sort": 1,
   "downloadUrls": {
-    "github": {
-      "url": "https://media.githubusercontent.com/media/skrstop/MCPHub-Desktop/refs/heads/ie-rexuninlu_base/ie-rexuninlu_base.zip",
+    "modelscope": {
+      "url": "https://modelscope.cn/models/skrstop4086824/MCPHub-Desktop-Embedding?useModelScope=true&file=ie-rexuninlu_base.zip",
       "enabled": true,
       "archive": "zip",
       "sha256": "287ada63ad78e0211c286be31194c8b112effd4df8e3714d04f2395dc07d6e4e",
       "size": 394016568
     },
-    "modelscope": {
-      "url": "https://modelscope.cn/models/skrstop4086824/MCPHub-Desktop-Embedding?useModelScope=true&file=ie-rexuninlu_base.zip&token=ms-10a42543-a908-46e1-a8f2-9c1910252d16",
+    "huggingface": {
+      "url": "https://huggingface.co/skrstop/MCPHub-Desktop-Model/resolve/main/ie-rexuninlu_base.zip",
+      "enabled": true,
+      "archive": "zip",
+      "sha256": "287ada63ad78e0211c286be31194c8b112effd4df8e3714d04f2395dc07d6e4e",
+      "size": 394016568
+    },
+    "hf-mirror": {
+      "url": "https://hf-mirror.com/skrstop/MCPHub-Desktop-Model/resolve/main/ie-rexuninlu_base.zip",
       "enabled": true,
       "archive": "zip",
       "sha256": "287ada63ad78e0211c286be31194c8b112effd4df8e3714d04f2395dc07d6e4e",

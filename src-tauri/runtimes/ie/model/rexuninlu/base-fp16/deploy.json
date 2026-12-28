@@ -1,22 +1,29 @@
 {
   "platform": "AUTO",
   "description": {
-    "zh": "RexUniNLU-base 信息抽取模型 fp16 版（~188MB，精度与 fp32 无损）。本地实体/关系/共指抽取，驱动知识图谱构建。推荐使用。",
-    "en": "RexUniNLU-base information extraction model, fp16 (~188MB, lossless vs fp32). Local entity/relation/coreference extraction for knowledge graph building. Recommended."
+    "zh": "RexUniNLU-base 信息抽取模型 fp16 版（~188MB，默认）。本地实体/关系/共指抽取，驱动知识图谱构建。优点：体积减半（fp32 的 1/2）、内存峰值低（~484MB，比 fp32 少约 56%）、抽取结果与 fp32 无损（88 篇多域语料 F1=1.000）。缺点：CPU 单次前向慢约 37%（~63ms，但全量抽取任务整体仅慢约 2.4%）、需要 onnxruntime 支持 fp16（极老版本可能不兼容）。",
+    "en": "RexUniNLU-base information extraction model, fp16 (~188MB, default). Local entity/relation/coreference extraction for knowledge graph building. Pros: half the size of fp32, lower peak memory (~484MB, ~56% less than fp32), lossless vs fp32 in extraction results (F1=1.000 on 88 multi-domain docs). Cons: CPU forward pass ~37% slower (~63ms, though full extraction jobs are only ~2.4% slower overall), requires onnxruntime fp16 support (very old runtimes may be incompatible)."
   },
   "bundle": false,
   "default": true,
   "sort": 0,
   "downloadUrls": {
-    "github": {
-      "url": "https://media.githubusercontent.com/media/skrstop/MCPHub-Desktop/refs/heads/ie-rexuninlu_base_fp16/ie-rexuninlu_base_fp16.zip",
+    "modelscope": {
+      "url": "https://modelscope.cn/models/skrstop4086824/MCPHub-Desktop-Embedding?useModelScope=true&file=ie-rexuninlu_base_fp16.zip",
       "enabled": true,
       "archive": "zip",
       "sha256": "0d37b1dfc551abe53ca589c4f5e43de2057a47c4db8f62ba13eedce8f10cbdf3",
       "size": 197612060
     },
-    "modelscope": {
-      "url": "https://modelscope.cn/models/skrstop4086824/MCPHub-Desktop-Embedding?useModelScope=true&file=ie-rexuninlu_base_fp16.zip&token=ms-10a42543-a908-46e1-a8f2-9c1910252d16",
+    "huggingface": {
+      "url": "https://huggingface.co/skrstop/MCPHub-Desktop-Model/resolve/main/ie-rexuninlu_base_fp16.zip",
+      "enabled": true,
+      "archive": "zip",
+      "sha256": "0d37b1dfc551abe53ca589c4f5e43de2057a47c4db8f62ba13eedce8f10cbdf3",
+      "size": 197612060
+    },
+    "hf-mirror": {
+      "url": "https://hf-mirror.com/skrstop/MCPHub-Desktop-Model/resolve/main/ie-rexuninlu_base_fp16.zip",
       "enabled": true,
       "archive": "zip",
       "sha256": "0d37b1dfc551abe53ca589c4f5e43de2057a47c4db8f62ba13eedce8f10cbdf3",

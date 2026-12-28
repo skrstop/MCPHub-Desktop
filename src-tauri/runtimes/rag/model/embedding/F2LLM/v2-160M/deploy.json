@@ -17,16 +17,16 @@
   "defaultWeightKeyword": 0.5,
   "downloadUrls": {
     "modelscope": {
-      "url": "https://modelscope.cn/models/skrstop4086824/MCPHub-Desktop-Embedding?useModelScope=true&file=embedding-F2LLM_v2_160M.gguf&token=ms-10a42543-a908-46e1-a8f2-9c1910252d16",
+      "url": "https://modelscope.cn/models/skrstop4086824/MCPHub-Desktop-Embedding?useModelScope=true&file=embedding-F2LLM_v2_160M.gguf",
       "enabled": true
     },
-    "github": {
-      "url": "https://media.githubusercontent.com/media/skrstop/MCPHub-Desktop/refs/heads/main/src-tauri/runtimes/rag/model/F2LLM/v2-160M/model.gguf?download=true",
+    "huggingface": {
+      "url": "https://huggingface.co/skrstop/MCPHub-Desktop-Model/resolve/main/embedding-F2LLM_v2_160M.gguf",
       "enabled": true
     },
-    "atomgit": {
-      "url": "https://atomgit.com/skrstop/MCPHub-Desktop.git?useGit=true&branch=embedding-F2LLM_v2_160M",
-      "enabled": false
+    "hf-mirror": {
+      "url": "https://hf-mirror.com/skrstop/MCPHub-Desktop-Model/resolve/main/embedding-F2LLM_v2_160M.gguf",
+      "enabled": true
     }
   }
 }

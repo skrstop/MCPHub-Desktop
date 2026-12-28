@@ -12,11 +12,15 @@
   "sort": 1,
   "downloadUrls": {
     "modelscope": {
-      "url": "https://modelscope.cn/models/skrstop4086824/MCPHub-Desktop-Embedding?useModelScope=true&file=decision-statim_multilingual-base.gguf&token=ms-10a42543-a908-46e1-a8f2-9c1910252d16",
+      "url": "https://modelscope.cn/models/skrstop4086824/MCPHub-Desktop-Embedding?useModelScope=true&file=decision-statim_multilingual-base.gguf",
       "enabled": true
     },
-    "github": {
-      "url": "https://github.com/skrstop/MCPHub-Desktop.git?useGit=true&branch=decision-statim_multilingual-base",
+    "huggingface": {
+      "url": "https://huggingface.co/skrstop/MCPHub-Desktop-Model/resolve/main/decision-statim_multilingual-base.gguf",
+      "enabled": true
+    },
+    "hf-mirror": {
+      "url": "https://hf-mirror.com/skrstop/MCPHub-Desktop-Model/resolve/main/decision-statim_multilingual-base.gguf",
       "enabled": true
     }
   }
